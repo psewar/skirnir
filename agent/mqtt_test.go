@@ -33,6 +33,7 @@ func (f *fakeClient) SubscribeMultiple(map[string]byte, paho.MessageHandler) pah
 }
 func (f *fakeClient) Unsubscribe(...string) paho.Token        { return nil }
 func (f *fakeClient) AddRoute(string, paho.MessageHandler)    {}
+func (f *fakeClient) DeleteRoute(string)                      {} // part of paho.Client since v1.5.2
 func (f *fakeClient) OptionsReader() paho.ClientOptionsReader { return paho.ClientOptionsReader{} }
 
 // last returns the last published payload for an objID (or "" if never sent).
