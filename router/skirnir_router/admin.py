@@ -9,12 +9,12 @@ import time
 
 from aiohttp import ClientTimeout, web
 
-from . import auth, config, perf, state, values
+from . import auth, config, hosting, perf, state, values
 from . import admission, cloud, cost_keys, decision, metrics, ops, problems
 from .outcome import failed, invalid
 from .decision.base import DecisionRequest
 from . import request as request_mod
-from .common import VERSION, GIB, log, read_json, split_listen
+from .common import VERSION, GIB, log, read_json
 
 
 UI_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui.html")   # ui.html sits next to router.py, one level above the package
@@ -482,8 +482,7 @@ async def handle_try(request):
     rt = {k: v for k, v in (b.get("routing") or {}).items() if v not in (None, "", [])}   # UI: execution, data_class, priority, require
     rid = f"ui-{int(time.time() * 1000)}"
     body["routing"] = {**rt, "request_id": rid}   # always a block -> routing info in the response
-    h, p = split_listen(state.CFG.listen)
-    url = f"{'https' if state.CFG.api_tls else 'http'}://127.0.0.1:{p}/api/chat"   # Self-call; certificate is for the hostname -> ssl=False
+    url = hosting.self_url("/api/chat")   # Self-call; certificate is for the hostname -> ssl=False
     t0 = time.time()
     hdrs = {"Authorization": "Bearer " + state.INTERNAL_TOKEN} if state.INTERNAL_TOKEN else {}   # eigene Identitaet skirnir-ui (enforce)
     try:
@@ -530,8 +529,7 @@ async def handle_loadtest(request):
     model = b.get("model") or "standard:latest"
     prompt = b.get("prompt") or "Antworte nur mit OK."
     probe = bool(b.get("probe_interactive"))
-    h, p = split_listen(state.CFG.listen)
-    url = f"{'https' if state.CFG.api_tls else 'http'}://127.0.0.1:{p}/api/chat"
+    url = hosting.self_url("/api/chat")
     hdrs = {"Authorization": "Bearer " + state.INTERNAL_TOKEN} if state.INTERNAL_TOKEN else {}
     results, probes = [], []
 

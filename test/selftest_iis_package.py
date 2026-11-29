@@ -101,6 +101,8 @@ class WebConfigTests(unittest.TestCase):
                 ws = root.find("system.webServer")
                 handler = ws.find("handlers/add")
                 self.assertEqual((handler.get("modules"), handler.get("responseBufferLimit")), (module, "0"), "streaming unbuffered")
+                self.assertEqual({r.get("name") for r in ws.findall("handlers/remove")}, {"aspNetCore", "httpPlatformHandler"},
+                                 "below another site (ADR-0157) the parent's handlers must not answer first")
                 proc = ws.find(element)
                 self.assertEqual(proc.get("processPath"), ".\\python\\python.exe")
                 self.assertEqual(proc.get("arguments"), '.\\router\\router.py "C:\\skirnir\\config & more.yaml"', "escaped")

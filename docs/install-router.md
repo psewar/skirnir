@@ -316,6 +316,7 @@ router:
     listen: 127.0.0.1:18434            # loopback only
     # listen_env: HTTP_PLATFORM_PORT   # optional: the port a hosting module passes in this environment variable
     control_prefix: /control           # default
+    # base_path: /skirnir/dev          # optional: the path the proxy publishes the router under (ADR-0157)
     trusted_proxies: ["127.0.0.1/32", "::1/128"]
     client_address_header: X-Forwarded-For   # default
   public_url: https://ai.example.org/control
@@ -325,6 +326,12 @@ router:
   before. The web UI, `/admin/*`, `/metrics` and the agents' paths move under the prefix: the UI is
   `https://ai.example.org/control/`, agents set `router.url: https://ai.example.org/control` and need no other change.
   `router.listen`, `router.control_listen` and TLS settings are not used in this mode.
+- **Base path.** A proxy that publishes the router below a path of an existing site (e.g. an IIS application
+  `/skirnir/dev`) forwards that path; set `base_path` to it. Then everything lives below it:
+  `https://www.example.org/skirnir/dev/v1/...` for clients, `/skirnir/dev/control/` for the UI,
+  `router.url: https://www.example.org/skirnir/dev/control` for agents, and `public_url` ends with `/control` after
+  the base path ([ADR-0157](adr/0157-the-router-can-run-under-a-base-path-behind-a-proxy.md)). Ollama clients that
+  accept only a host name need a host of their own.
 - **Client address.** Only a request whose socket peer lies in `trusted_proxies` has its header read; the router takes
   the right-most address in it that is no trusted proxy. IP client identities, `admin_networks`,
   `agent_enrollment_networks` and the login failure counter use that address. An entry may carry the client's port
@@ -386,7 +393,9 @@ All three need the IIS feature *WebSocket Protocol* (agent tunnel).
    ```
 4. Application pool: *No Managed Code*, start mode *AlwaysRunning*, idle time-out 0, no periodic recycling, overlapped
    recycle disabled (`disallowOverlappingRotation`); the router refuses a second instance on the same state folder.
-5. A site or application with its own host name and certificate, so the API is at the host root.
+5. A site with a host name and certificate of its own (API at the host root), or an application below an existing
+   site: then `router.hosting.base_path` is the application's path (e.g. `/skirnir/dev`), and clients and agents use
+   URLs with it. The site's certificate and its renewal apply.
 6. For an update: stop the application pool, replace the application folder, `verify`, render `web.config` again,
    start the pool. Configuration and state stay where they are.
 

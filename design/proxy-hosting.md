@@ -2,7 +2,8 @@
 
 > Decisions and reasons: [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md),
 > [ADR-0154](../docs/adr/0154-the-router-runs-on-iis-as-a-self-contained-package.md) (IIS package),
-> [ADR-0155](../docs/adr/0155-a-forwarded-client-address-may-carry-a-port.md) (ports in forwarded entries).
+> [ADR-0155](../docs/adr/0155-a-forwarded-client-address-may-carry-a-port.md) (ports in forwarded entries),
+> [ADR-0157](../docs/adr/0157-the-router-can-run-under-a-base-path-behind-a-proxy.md) (base path).
 > Operator guide: [install-router](../docs/install-router.md#behind-a-reverse-proxy). Code: `router/skirnir_router/hosting.py`,
 > `router/iis/package.py`.
 
@@ -16,14 +17,15 @@ Kubernetes ingress. Routing, roles, the agent protocol and the client APIs are t
 | | `standalone` | `proxy` |
 |---|---|---|
 | Listeners | API `listen` (11434) and control `control_listen` (11435) | one loopback listener (`hosting.listen`, port optionally from `listen_env`) |
-| Paths | API and control both at `/` on their own port | API at `/`, control app under `control_prefix` |
+| Paths | API and control both at `/` on their own port | API at `/` or under `base_path`, control app under `control_prefix` below it |
 | TLS | router (`control_tls`, `api_tls`) | the proxy; plain HTTP on loopback |
 | Client address | socket peer | forwarded address when the peer is a trusted proxy |
 | Instances | one per unit | one per state folder (`router.lock`) |
-| Public URL | `https://router.example.org:11435` | `https://ai.example.org/control` |
+| Public URL | `https://router.example.org:11435` | `https://ai.example.org/control`, or `https://www.example.org/skirnir/dev/control` with a base path |
 
-In `proxy` the configuration sets `listen` and `control_listen` to the one listener, so everything that calls the
-router itself (the UI's *Try it* and load test, the decision engine's local LLM) reaches it without change.
+In `proxy` the configuration sets `listen` and `control_listen` to the one listener. Everything that calls the router
+itself (the UI's *Try it* and load test, the decision engine's local LLM) builds its URL with `hosting.self_url`:
+loopback, that listener's port and the base path.
 
 ## One port, two audiences
 
@@ -49,8 +51,19 @@ exemption for `/v1/` and the CSRF guard for `/admin/`.
 - **The web UI** derives its base from the path it was loaded from (`BASE` in `ui.js`) and loads its icon and logo
   relative to the page, so the same files work at `/` and under the prefix.
 
-The API stays at the host root because many Ollama clients assume it there; the router therefore wants a host name of
-its own on the proxy rather than a sub-path of another site.
+## Base path
+
+A proxy may publish the router below a path of an existing site instead of a host name of its own, for example IIS
+applications `/skirnir/dev` and `/skirnir/test` below one site, which then share its host name, certificate and
+certificate renewal. IIS forwards the full path. With `router.hosting.base_path: /skirnir/dev`, `app.mount` mounts the
+API app (with the control app under its prefix) under that path in an otherwise empty root app; nothing answers
+outside it, and the redirect to the control root keeps it.
+
+`hosting.app_path` is the path without the base. The client authentication's exemptions (`/`, `/api/version`), the
+error format chosen by path, the rights of clients without inference, the control app's path checks, the memory
+gateway and the path forwarded to a node use it; logs and audit lines keep the full path. Clients and agents use URLs
+with the base path (`https://www.example.org/skirnir/dev/v1`, `router.url: https://www.example.org/skirnir/dev/control`).
+Ollama clients that accept only a host name need a host of their own (no base path).
 
 ## Client address
 

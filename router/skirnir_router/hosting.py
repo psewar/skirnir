@@ -15,10 +15,12 @@ from .values import LOOPBACK_HOSTS, in_networks, ip_address, ip_network
 
 STANDALONE, PROXY = "standalone", "proxy"
 MODES = (STANDALONE, PROXY)
-FIELDS = ("mode", "listen", "listen_env", "control_prefix", "trusted_proxies", "client_address_header")
+FIELDS = ("mode", "listen", "listen_env", "base_path", "control_prefix", "trusted_proxies", "client_address_header")
 DEFAULT_PREFIX = "/control"
 DEFAULT_HEADER = "X-Forwarded-For"
 PREFIX = re.compile(r"/[a-z0-9][a-z0-9_-]{0,31}")
+# ADR-0157: the path under which the proxy publishes the router, e.g. an IIS application /skirnir/dev; one to four segments
+BASE_PATH = re.compile(r"(?:/[a-z0-9][a-z0-9_.-]{0,63}){1,4}")
 # first path segments the API answers (app.build_apps; sessions and memory live under /v1/skirnir): the control prefix
 # must not be one of them; app.mount checks the built routes again
 API_SEGMENTS = frozenset({"api", "v1", "rerank", "info"})
@@ -36,6 +38,7 @@ class Hosting:
     control_prefix: str = ""          # proxy: path of the control app on that listener
     trusted_proxies: tuple = ()       # proxy: networks whose forwarded header is believed
     client_address_header: str = ""   # proxy: header that carries the client address
+    base_path: str = ""               # proxy: path the proxy publishes the router under ("" = the host root, ADR-0157)
 
     @property
     def proxied(self):
@@ -97,9 +100,13 @@ def parse_hosting(raw, environ=None):
     header = raw.get("client_address_header", DEFAULT_HEADER)
     if not isinstance(header, str) or not HEADER.fullmatch(header):
         return invalid("router.hosting.client_address_header must be a header name such as X-Forwarded-For")
+    base = raw.get("base_path", "")
+    if base != "" and (not isinstance(base, str) or not BASE_PATH.fullmatch(base)):
+        return invalid("router.hosting.base_path must be the path the proxy publishes the router under, such as /skirnir/dev "
+                       "(lower case, one to four segments, no trailing slash), or empty for the host root")
     if env is not None and env in environ:
         p = int(environ[env])   # the hosting module chose the port
-    return Hosting(PROXY, f"{host}:{p}", prefix, tuple(trusted), header)   # common.split_listen takes ::1:port as is
+    return Hosting(PROXY, f"{host}:{p}", prefix, tuple(trusted), header, base)   # common.split_listen takes ::1:port as is
 
 
 def check_proxy_config(cfg):
@@ -167,15 +174,37 @@ def forwarded(request):
     return h.proxied and in_networks(request.remote or "", h.trusted_proxies) and h.client_address_header in request.headers
 
 
+def app_path(request):
+    """The request's path as the router's routes name it: without router.hosting.base_path (ADR-0157). The full path
+    stays in logs and audit lines; every check and every forwarded path uses this one."""
+    base = _hosting().base_path
+    path = request.path
+    if base and (path == base or path.startswith(base + "/")):
+        return path[len(base):] or "/"
+    return path
+
+
 def in_control(request):
     """Whether the request belongs to the control app mounted under the prefix (mode: proxy)."""
     h = _hosting()
-    return h.proxied and (request.path == h.control_prefix or request.path.startswith(h.control_prefix + "/"))
+    path = app_path(request)
+    return h.proxied and (path == h.control_prefix or path.startswith(h.control_prefix + "/"))
 
 
 def control_path(request):
-    """The request's path as the control app sees it: without the prefix in mode proxy, unchanged otherwise."""
-    return request.path[len(_hosting().control_prefix):] if in_control(request) else request.path
+    """The request's path as the control app sees it: without base path and prefix in mode proxy, unchanged otherwise."""
+    return app_path(request)[len(_hosting().control_prefix):] if in_control(request) else request.path
+
+
+def self_url(path, cfg=None):
+    """URL of the router's own API on its listener, for the router's calls to itself (UI Try it, load test, the decision
+    engine's local LLM): loopback, the listener's port, and the base path behind a proxy."""
+    from . import state
+    from .common import split_listen
+    cfg = cfg or state.CFG
+    _, port = split_listen(cfg.listen)
+    base = getattr(getattr(cfg, "hosting", None), "base_path", "") or ""
+    return f"{'https' if cfg.api_tls else 'http'}://127.0.0.1:{port}{base}{path}"
 
 
 def acquire_lock(state_dir):

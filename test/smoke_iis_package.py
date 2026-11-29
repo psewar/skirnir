@@ -4,7 +4,7 @@
 
 Checks the embedded interpreter and its locked packages, router.py --check with the starting configuration
 (iis/config.iis.yaml), web-config and its refusal, the manifest, a start as the ASP.NET Core Module would do it (port
-in ASPNETCORE_PORT), the web UI under the control prefix, a clean stop on Ctrl+Break, and that running wrote nothing into
+in ASPNETCORE_PORT) below a base path, the web UI under the control prefix, a clean stop on Ctrl+Break, and that running wrote nothing into
 the package. Synthetic credentials, loopback only.
 """
 import base64
@@ -22,6 +22,7 @@ import yaml
 PKG = os.path.abspath(sys.argv[1])
 PY = os.path.join(PKG, "python", "python.exe")
 PORT = "28435"
+BASE = "/skirnir/dev"   # published as an IIS application below another site (ADR-0157)
 PASSWORD = "synthetic-smoke-password"
 results = []
 
@@ -36,7 +37,7 @@ def run(*args, env=None):
 
 
 def get(path, headers=None):
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", headers=headers or {})
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{BASE}{path}", headers=headers or {})
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, r.read().decode(errors="replace")
@@ -56,6 +57,7 @@ def main():
         raw["router"]["state_dir"] = os.path.join(tmp, "state")
         os.makedirs(raw["router"]["state_dir"])
         raw["router"]["control_auth"]["users"] = {"admin": stored}
+        raw["router"]["hosting"]["base_path"] = BASE
         cfg = os.path.join(tmp, "config.yaml")
         with open(cfg, "w", encoding="utf-8") as f:
             yaml.safe_dump(raw, f)
