@@ -68,3 +68,6 @@ test/deletions.jsonl
 # or TEMP; transcripts left by older versions in a checkout must never be committed.
 /agent/Set-OllamaLoopback-*.log
 /agent/Move-OllamaProtected-*.log
+
+# router/iis/package.py build writes the IIS package here by default (ADR-0154); packages are built, not committed
+/dist/

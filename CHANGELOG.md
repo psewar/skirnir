@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.46.0 (router 0.46.0; agent unchanged)
+
+- **Forwarded addresses with a port** (ADR-0155, refines ADR-0153): behind a proxy, a forwarded entry `IPv4:port`,
+  `[IPv6]:port` or `[IPv6]` now counts as its address, as IIS writes it by default (ARR's `includePortInXForwardedFor`,
+  the ASP.NET Core Module). Before, such entries gave no address, so behind IIS no IP identity or network list matched.
+  Names, networks, `unknown`, ports above 65535 and unbalanced brackets still give no address.
+- **IIS package** (ADR-0154): `python router/iis/package.py build` writes `skirnir-router-iis-<version>-win-amd64` (folder
+  and `.zip`): the router's program files, the Windows embeddable CPython 3.14.10 pinned by SHA-256
+  (`router/iis/python-embed.json`), the container lock's closure as win_amd64 wheels (`--require-hashes`, without the
+  Linux-only uvloop), a closed `._pth`, `MANIFEST.sha256` and `BUILD-INFO.json`. In the package,
+  `iis\package.py web-config --variant ancm|httpplatform|arr` checks the router configuration and renders web.config
+  (ASP.NET Core Module, HttpPlatformHandler, or URL Rewrite/ARR), and `iis\package.py verify` checks the folder against
+  its manifest. Starting configuration `iis/config.iis.yaml`. Guide: `docs/install-router.md#iis`.
+- CI: new job *Router IIS package* builds the package on Windows and starts the packaged router
+  (`test/smoke_iis_package.py`); new self-test `test/selftest_iis_package.py`.
+- The YAML examples write the IPv6 loopback network quoted (`["127.0.0.1/32", "::1/128"]`): unquoted, YAML cannot read
+  `::1/128` in a list.
+
 ## v0.45.0 (router 0.45.0; agent unchanged)
 
 - **Behind a reverse proxy** (ADR-0153, TM-02/TM-03): new optional `router.hosting` with `mode: proxy` runs the router as

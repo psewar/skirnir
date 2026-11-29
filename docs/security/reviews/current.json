@@ -2,15 +2,18 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "47a634e691603259cc2e3bfbafa1bd309e416de9",
- "change_digest": "1b0dc1eeafad86ba0db6d422abbb174d8ef40f0d6194c91291b95916c9600846",
+ "base_sha": "cede1dd99fb01b66232bc9c00492f60dc800bf05",
+ "change_digest": "4a3accb6dc94f63b1af5119df2aa71efced9cbb8c86b5ff411515ee98a282777",
  "reviewed_paths": [
+  ".gitignore",
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
   "README.de.md",
   "README.md",
   "design/proxy-hosting.md",
   "docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md",
+  "docs/adr/0154-the-router-runs-on-iis-as-a-self-contained-package.md",
+  "docs/adr/0155-a-forwarded-client-address-may-carry-a-port.md",
   "docs/adr/README.md",
   "docs/install-router.de.md",
   "docs/install-router.md",
@@ -19,82 +22,70 @@
   "docs/security/threat-model.md",
   "docs/security/reviews/current.json",
   "router/config.example.yaml",
-  "router/skirnir_router/app.py",
-  "router/skirnir_router/auth.py",
+  "router/iis/config.iis.yaml",
+  "router/iis/package.py",
+  "router/iis/python-embed.json",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/config.py",
   "router/skirnir_router/hosting.py",
-  "router/skirnir_router/posture.py",
-  "router/skirnir_router/registry.py",
-  "router/skirnir_router/state.py",
-  "router/ui.html",
-  "router/ui.js",
+  "test/selftest_iis_package.py",
   "test/selftest_proxy_hosting.py",
-  "router/skirnir_router/browser_headers.py",
-  "router/skirnir_router/values.py",
-  "router/skirnir_router/admin.py",
-  "router/skirnir_router/decision/local_llm.py",
-  "router/skirnir_router/settings.py",
+  "test/smoke_iis_package.py",
   "router/Dockerfile",
-  "router/install.sh",
-  "agent/tunnel.go",
-  "test/selftest_admin_networks.py"
+  "router/requirements.txt",
+  "router/requirements-container-lock.txt",
+  "router/skirnir_router/auth.py",
+  "router/skirnir_router/registry.py",
+  "tools/security/lock_requirements.py",
+  "test/check_pinned_references.py"
  ],
  "risk_ids": [
   "TM-01",
-  "TM-02",
   "TM-03",
-  "TM-07"
+  "TM-16"
  ],
  "boundaries": [
   "B1",
   "B2",
-  "B3"
+  "B8",
+  "B9"
  ],
- "summary": "Router 0.45.0 implements ADR-0153 (accepted): optional router.hosting.mode proxy. Traced: (1) Client address (B1/B2/B3): hosting.client_address replaces every use of the socket peer found by search (auth.resolve_client IP identities, unauthenticated-source statistics, basic_auth_middleware admin networks and the login failure counter, registry enrollment networks, tunnel log and registered address); in standalone it returns the socket peer, so nothing changes there. In proxy the header is read only when the peer lies in trusted_proxies, walked from the right skipping trusted entries; no header, a port, brackets, a network, 'unknown' or only trusted entries give no address (fail closed: no IP identity, outside every network list). The internal UI identity additionally requires that no trusted proxy forwarded the request. (2) Routing (B1/B2): the control app is mounted with add_subapp under the prefix; aiohttp runs the root app's middlewares too, so client_auth_middleware lets the prefix through and the control app's own basic_auth_middleware (users, admin networks, CSRF on /admin/ via the prefix-free path) and browser headers apply. A path whose decoded form starts with the prefix but whose routing form does not (encoded slash) resolves to 404, never to an API handler; the prefix-free path keeps ADR-0143's /v1/ exemption semantics unchanged; dot segments and encoded slashes under the prefix resolve to no admin handler (tested). An API route under the prefix stops the start. (3) Configuration (TM-02): proxy refuses a non-loopback listener (a client reaching it directly could forge the header), api_tls/control_tls, allow_unauthenticated_loopback (every proxied request is loopback, ADR-0053), missing control users, empty trusted_proxies, API prefixes, and IP identities on loopback or a proxy; the check runs on every reload, so the web UI's client edits cannot add such an identity; router.hosting is not in settings.EDITABLE. (4) Finding fixed before publication: in proxy the listener is loopback, so the posture report would never have named an admin part open to every network although the proxy publishes it; admin_from_any_network now also fires in proxy without admin_networks (tested). The misleading 'basic auth without TLS' start warning is not logged in proxy. (5) Process: an exclusive lock on router.lock in state_dir (flock/msvcrt) refuses a second instance in proxy; on Windows SIGINT/SIGBREAK set the stop event so the closing saves run; state_dir accepts a Windows drive path (os.path.isabs), unchanged on POSIX. (6) Web UI: assets relative and fetches prefixed with the page's folder; CSP unchanged (connect-src 'self'). (7) ci.yml only adds the new self-test to the existing list; flagged for maintainer review as a workflow change. Residual, documented as operating requirement: a proxy that passes a client's X-Forwarded-For through without appending its own entry lets the client choose its address; a proxy that omits the header makes all its clients share the '?' failure-counter key.",
- "findings": [
-  {
-   "id": "posture-proxy-admin-open",
-   "evidence": "posture.findings only reported admin_from_any_network for a non-loopback control listener; in mode proxy the listener is always loopback while the proxy publishes the admin part.",
-   "resolution": "admin_from_any_network also fires when hosting is proxy and admin_networks is empty; test_the_report_names_tls_at_the_proxy asserts it and its absence with a list.",
-   "disposition": "fixed"
-  }
- ],
+ "summary": "Router 0.46.0. (1) Forwarded entries with a port (ADR-0155, B1/B2, TM-01/TM-03): hosting.forwarded_host maps IPv4:port, [IPv6]:port and [IPv6] to the address and then requires ip_address() to parse it; a port above 65535, an empty port, unbalanced brackets, names, networks and 'unknown' still give no address. The trust walk of ADR-0153 is unchanged: only a trusted peer's header is read, trusted entries (also in brackets or with a port) are skipped from the right, the first other entry is the client, a malformed entry ends the walk with no address. A client can still not choose its address unless the proxy passes the client's own header through, which remains the documented operator requirement. The bracket form admits IPv4 inside brackets ([127.0.0.1]:4711), which is then treated as that IPv4 address (a trusted proxy entry is skipped as before, tested). (2) IIS package (ADR-0154, B8/B9, TM-16): router/iis/package.py downloads the embeddable CPython only from the python.org URL of the pinned version and refuses it unless its SHA-256 equals python-embed.json (taken from python.org's release-file API); it installs router/requirements-container-lock.txt with --require-hashes --no-deps --only-binary=:all: --no-compile for win_amd64, dropping only entries router/requirements.txt marks sys_platform != win32 (uvloop); no new lock, no new dependency source. The ._pth lists only python3XX.zip, the interpreter folder, Lib/site-packages and ../router, without import site, so PYTHONPATH and user site folders are not read (sys.flags.isolated=1 observed). MANIFEST.sha256 covers every file; verify reports missing, changed and added files and ignores only __pycache__/*.pyc (the rendered web.config sets PYTHONDONTWRITEBYTECODE, and the smoke test shows the manifest unchanged after a run). web-config loads the router configuration through the router's own parser and refuses unless hosting.mode is proxy with the listener the variant needs; paths are written with quoteattr (escaping tested with '&'); a configuration path with a double quote is refused for the process variants because it ends up inside the arguments attribute's quoted argument. The rendered web.config contains no secrets. BUILD-INFO.json and the zip contain no host-specific data except the optional source commit. (3) Workflow change, flagged for maintainer review: ci.yml adds selftest_iis_package to the list and a job iis-package on windows-latest with the already pinned checkout and setup-python actions (persist-credentials false); it downloads from python.org and PyPI under the pins above and runs the package's smoke test; no secrets, no publication. (4) YAML examples now quote the IPv6 loopback network; unquoted, yaml cannot parse it in a flow list (found when the starting configuration failed to load). No finding remains open.",
+ "findings": [],
  "tests": [
   {
    "command": "python test/selftest_proxy_hosting.py",
    "result": "passed",
-   "evidence": "20 tests (Windows): client address rules incl. spoofed left-most entry, ports, brackets, repeated header lines; admin networks and agents' paths under the prefix; per-client failure counter (429 for one, other client allowed); CSRF under the prefix; IP identity and internal token; enrollment refusal; every configuration refusal; mounted route table; API route under prefix refused; lock; Windows stop handler; posture."
+   "evidence": "21 tests: ported and bracketed entries give their address, also in a chain with a ported trusted proxy; a port above 65535, an empty port, unbalanced brackets, names, networks give no address; all earlier rejected cases still rejected."
   },
   {
-   "command": "every python test/selftest_*.py named in .github/workflows (Windows, local venv from requirements-ci-lock without uvloop)",
+   "command": "python test/selftest_iis_package.py",
    "result": "passed",
-   "evidence": "98 run, 93 passed; selftest_init, selftest_key_rotation, selftest_log_hygiene, selftest_memory_review and selftest_threat_review fail identically on an unchanged origin/main worktree on this Windows host (POSIX-specific checks), so they are environment failures, not caused by this change; CI runs them on Linux."
+   "evidence": "10 tests: pin shape, program files equal the Dockerfile COPY list, Windows lock drops exactly uvloop and keeps every hash block, closed ._pth, three web.config variants parsed (unbuffered, timeout > 600 s, body limit, escaping), configuration check per variant and the CLI refusal with empty stdout, manifest detects changed/missing/added files and ignores bytecode."
   },
   {
-   "command": "python test/run_tests.py (end-to-end suite, standalone mode)",
+   "command": "python router/iis/package.py build (Windows, local) and python\\python.exe test\\smoke_iis_package.py <package>",
    "result": "passed",
-   "evidence": "0 failures, run twice (before and after the posture fix)."
+   "evidence": "router 0.46.0, Python 3.14.10 (hash matched), 16 locked packages, 667 files; smoke 10/10: imports, --check, web-config and refusal, verify, start on ASPNETCORE_PORT, 401 then 200 for the UI under /control with a ported X-Forwarded-For, Ctrl+Break exit 0, manifest unchanged after the run."
   },
   {
-   "command": "live smoke test: router in mode proxy on Windows with listen_env port, requests with and without X-Forwarded-For, WebSocket tunnel, second instance, Ctrl+Break",
+   "command": "every python test/selftest_*.py named in .github/workflows (Windows, local venv)",
    "result": "passed",
-   "evidence": "18/18: 308 /control -> /control/; UI and ui.js under the prefix with CSP; 403 outside admin_networks, 403 for a spoofed left-most address and for a header-less request; 200 inside with login, 401 Basic without; API 401 Bearer without token, 200 with token; tunnel challenge under the prefix, none at the root; audit and tunnel log show the forwarded addresses; second instance exits 2 (router.lock is locked); Ctrl+Break exit 0 with usage.json saved. Script kept outside the repository (synthetic credentials)."
+   "evidence": "99 run, 94 passed; the same 5 as on unchanged main fail on this Windows host (selftest_init, selftest_key_rotation, selftest_log_hygiene, selftest_memory_review, selftest_threat_review: POSIX-specific); CI runs them on Linux."
   },
   {
-   "command": "ruff check . ; python router/router.py --check router/config.example.yaml --pure ; config.minimal.yaml ; python test/selftest_control_flow.py && python test/check_control_flow.py ; python test/check_adr_index.py ; python test/check_pinned_references.py",
+   "command": "python test/run_tests.py (end-to-end suite)",
    "result": "passed",
-   "evidence": "all clean; control flow 0 findings (the one new except carries exception-ok: OS lock contention)."
+   "evidence": "0 failures."
   },
   {
-   "command": "python tools/security/review.py check --base HEAD --head HEAD --baseline-only",
+   "command": "ruff check . ; router.py --check config.example.yaml --pure ; check_adr_index ; check_control_flow ; check_pinned_references ; lock_requirements.py check ; review.py check --baseline-only",
    "result": "passed",
-   "evidence": "threat model and risk register (TM-02 controls and test_refs updated) validate."
+   "evidence": "all clean (155 ADRs, 0 control-flow findings, 0 pinned-reference findings, 0 lock problems, threat model and register valid)."
   },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "first run flagged three private-range addresses (10.x) in the new self-test; replaced by documentation ranges (198.51.100.128/25 as a second trusted proxy network) and re-run after staging this record."
+   "evidence": "run after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -102,14 +93,19 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "bash test/smoke_container.sh ; behind a real IIS, nginx or ingress",
+   "command": "IIS itself (ASP.NET Core Module, HttpPlatformHandler, ARR) in front of the package",
    "result": "not_run",
-   "evidence": "no Docker/Podman rootful Linux environment used for the image smoke here and no IIS on this host; the image copies the whole skirnir_router package, so hosting.py is included. Proxy behaviour (buffering, WebSockets, timeouts, header) is documented as operator requirements."
+   "evidence": "no IIS on this host; the smoke test starts the packaged router the way the modules do (port in the environment variable, Ctrl+Break), and the XML is checked structurally. Module behaviour (buffering, WebSockets, header format, stop signal) must be confirmed on the first server."
+  },
+  {
+   "command": "CI job iis-package on windows-latest",
+   "result": "not_run",
+   "evidence": "runs on the pull request; the same build and smoke script passed locally on Windows."
   }
  ],
  "limitations": [
-  "Tested on Windows only; Linux CI runs the self-tests and the end-to-end suite. The flock branch of acquire_lock runs in CI on Linux via selftest_proxy_hosting.",
-  "No real reverse proxy was placed in front: the smoke test played the proxy by sending X-Forwarded-For from loopback. Whether a given IIS/ARR, HttpPlatformHandler or nginx setup appends the header without a port, streams unbuffered and passes WebSockets must be verified per installation.",
-  "Session, memory and cloud handlers were not re-traced; they take client identity from the middleware and use no socket address themselves (searched)."
+  "The ASP.NET Core Module's and HttpPlatformHandler's exact X-Forwarded-For format and stop behaviour are taken from documentation and common reports; both the ported and the plain form are accepted, but a module that sends neither (or a different header) leaves requests without an address until client_address_header is set accordingly.",
+  "The embeddable CPython pin must be refreshed by hand when the 3.14 line gets security fixes; no automated freshness check covers python-embed.json yet.",
+  "The arr variant leaves process supervision to the operator (scheduled task or service wrapper); not tested."
  ]
 }

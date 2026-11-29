@@ -109,7 +109,8 @@ one-off container, then `docker compose up -d` with [router/compose.yaml](router
 digest-pinned and hash-locked; steps in [docs/install-router.md#container](docs/install-router.md#container).
 
 **Or behind a reverse proxy** (IIS, nginx, an ingress) on one loopback port, with the proxy's certificate:
-`router.hosting.mode: proxy`, see [docs/install-router.md#behind-a-reverse-proxy](docs/install-router.md#behind-a-reverse-proxy).
+`router.hosting.mode: proxy`, see [docs/install-router.md#behind-a-reverse-proxy](docs/install-router.md#behind-a-reverse-proxy);
+on IIS as a self-contained package without a Python installation ([docs/install-router.md#iis](docs/install-router.md#iis)).
 
 **3. Add a GPU node.** Install Ollama and keep it on loopback (`OLLAMA_HOST=127.0.0.1`), then pull the model of the role:
 `ollama pull qwen3:8b`. Download the agent from the [release](https://github.com/psewar/skirnir/releases):
