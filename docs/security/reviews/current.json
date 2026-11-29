@@ -2,70 +2,54 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "e3d9119800c087db365b095d192a797a65a2f4c6",
- "change_digest": "5314b1bece3dab4170924e0ea1c51a63065c69ccd8555978272abe27b702bc90",
+ "base_sha": "47a634e691603259cc2e3bfbafa1bd309e416de9",
+ "change_digest": "16f0dafc156357cfa567de322538ab9202643779a2d3a16c5d452c326610c690",
  "reviewed_paths": [
-  "CHANGELOG.md",
-  "design/shared-memory-interoperability.de.md",
-  "design/shared-memory-interoperability.md",
-  "docs/adr/0150-report-the-aggregate-state-of-multi-project-recall.md",
-  "docs/adr/0151-verification-of-an-accepted-memory-write-ends-at-its-deadline-also-when-its-status-is-unreadable.md",
-  "docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md",
+  "design/proxy-hosting.md",
+  "docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md",
   "docs/adr/README.md",
-  "docs/clients.de.md",
-  "docs/clients.md",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/memory.py",
-  "router/skirnir_router/memory_backend.py",
-  "router/skirnir_router/memory_gateway.py",
-  "router/skirnir_router/memory_outbox.py",
-  "router/skirnir_router/provenance.py",
-  "test/selftest_interoperability.py",
-  "test/selftest_verified_delivery.py",
   "docs/security/reviews/current.json",
-  "router/skirnir_router/hindsight.py",
-  "router/skirnir_router/reliability_store.py",
-  "router/skirnir_router/session_api.py",
-  "docs/adr/0030-shared-memory-scopes-and-agent-interoperability.md",
-  "docs/adr/0076-deletion-lifecycle-across-stores-and-restores.md"
+  "router/skirnir_router/app.py",
+  "router/skirnir_router/auth.py",
+  "router/skirnir_router/registry.py",
+  "router/skirnir_router/agentupdate.py",
+  "router/skirnir_router/metrics.py",
+  "router/skirnir_router/poll.py",
+  "router/ui.html",
+  "agent/tunnel.go",
+  "docs/adr/0007-tls-on-every-link.md",
+  "docs/adr/0053-control-port-requires-users-even-on-loopback.md",
+  "docs/adr/0136-new-agents-enroll-only-from-configured-networks.md",
+  "docs/adr/0143-the-admin-part-of-the-control-port-answers-only-configured-networks.md",
+  "docs/security/threat-model.md"
  ],
  "risk_ids": [
-  "TM-08",
-  "TM-09",
-  "TM-10",
-  "TM-12"
+  "TM-01",
+  "TM-02",
+  "TM-03"
  ],
  "boundaries": [
-  "B4",
-  "B5"
+  "B1",
+  "B2",
+  "B3"
  ],
- "summary": "Re-review of the whole pull request after review fixes. (1) Deletion lifecycle (B5, TM-12): the pull request let the deletion worker delete a document after an upstream 'cancelled'. HindsightBackend.operation passes Hindsight's status string through unchanged, and Hindsight documents cancellation of running work as cooperative and not immediate (docs 1.3, Operations, 'Cancel an operation'): the row is marked cancelled at once while the worker may still finish and write, and its terminal status writes are guarded WHERE status <> 'cancelled'. A deletion after 'cancelled' could therefore be refilled by the same attempt while the router reports it deleted. Fixed before publication: deletion again requires completed or failed; the OpState contract says cancelled does not end an attempt's writes; recorded as rejected ADR-0152; test shows no document deletion after cancelled. The router itself never cancels an upstream operation (only document DELETE), so the waiting deletion is rare and ends as a visible stuck deletion. (2) Verification deadline (B4/B5, TM-08): an unreadable status now ends at verify_timeout_s like a readable pending one, with the last lookup error, and never triggers a resubmission (ADR-0151); a 403 still revokes at once. Fixed before publication: a row without accepted_at (PostgreSQL rows from before migration 4) raised TypeError in unconfirmed(), which would end the outbox TaskGroup and stop all memory delivery; it now counts from created_at (tested). The behaviour change for backend outages longer than the deadline is named in the changelog. (3) aggregate_state (TM-10): computed only from the authorized primary and further-project outcomes already in the answer; no new fact, project or error text; memory_state and the HTTP error policy unchanged; REST and gateway use the same recall_response. (4) Provenance refactor (TM-09): make_provenance keeps the field allowlist, bounds and kind rules byte for byte and still takes origin_client from the authenticated principal; memory_gateway.provenance remains as an alias for existing callers. Docs: ADR-0150 completed to MADR form, ADR-0151 and ADR-0152 added, German design document updated.",
+ "summary": "Documentation only: a proposed design (design/proxy-hosting.md) and a proposed ADR-0153 for running the router behind a reverse proxy on one loopback port, plus the regenerated ADR index. No code, configuration, dependency, workflow or review-policy file changes, so no runtime behaviour changes. Because the proposal moves trust boundaries once implemented, the design itself was checked against the current code: every use of the socket peer (auth.resolve_client IP identities and the internal-token loopback rule, client_auth_middleware unauthenticated statistics, basic_auth_middleware admin_networks, the ADR-0053 loopback switch and the login failure counter, registry enrollment networks and tunnel address) is listed with its proxy behaviour. The proposal closes the dangerous combinations at configuration load: behind a local proxy every request is loopback, so ADR-0053's allow_unauthenticated_loopback would open Control to all proxied traffic (TM-02) and is refused in proxy mode; forwarded headers are trusted only from configured proxy addresses and only the right-most untrusted address is used, so a client cannot choose its address to pass admin or enrollment networks (TM-03, B3); IP identities on loopback or proxy addresses are refused (TM-01); the listener must be loopback so the header cannot be forged by direct access; control users are required. The single-port layout keeps the control app under a fixed prefix because the API's /v1/{rest} catch-all would otherwise match /v1/tunnel (checked in app.build_apps); each app keeps its own middleware. The agent appends /v1/tunnel to router.url (agent/tunnel.go) and agent download links come from public_url (agentupdate.py), so the prefix needs no agent change. The documented trade-off that TLS ends at the proxy (ADR-0007) is stated as a consequence. No finding is introduced by this change.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_verified_delivery.py",
+   "command": "python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "13 tests: unreadable status stays accepted with the error, then dead with it after the deadline, single send; deletion after failed deletes the document, after cancelled the job stays delete_pending with remote_pending and nothing is deleted (fails with the pull request's previous code); a row without accepted_at is bounded by created_at and does not raise (fails with the previous code)."
-  },
-  {
-   "command": "python test/selftest_interoperability.py",
-   "result": "passed",
-   "evidence": "43 tests, 1 SDK case skipped: aggregate_state available (missing private, answering team), bank_missing (both missing), partial for an unavailable and for a denied further project; provenance validation."
-  },
-  {
-   "command": "every python test/... and tools/... command of all workflows (Windows), ruff, check_control_flow, check_adr_index",
-   "result": "passed",
-   "evidence": "107 commands, 1 failed: lock_requirements.py outdated refuses Windows by design; ruff and check_control_flow (0 findings) pass."
-  },
-  {
-   "command": "python test/run_tests.py (end-to-end suite)",
-   "result": "passed",
-   "evidence": "First run 336 PASS, 1 FAIL: the known flaky 'Residency: rank-1 prewarmed again after evictor idle' (unrelated to memory, flaked before on 2026-11-09 and 2026-11-25); rerun 337 PASS, 0 failures."
+   "evidence": "ADR index ok: 153 ADRs (after --write)."
   },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "0 findings; manual review of the added lines found no private host names, addresses or identifiers (examples use example.org and loopback)."
+  },
+  {
+   "command": "python test/selftest_english_names.py",
+   "result": "not_run",
+   "evidence": "aiohttp is not installed in the local Python; the test checks router interface names, which this documentation-only change does not touch. CI runs it."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -73,13 +57,14 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "PostgreSQL store integrations",
+   "command": "planned test/selftest_proxy_hosting.py",
    "result": "not_run",
-   "evidence": "no disposable PostgreSQL locally; CI's sessions-postgres job runs them. No store statement changed."
+   "evidence": "the design names the rejected-case tests the implementation must bring; nothing is implemented yet."
   }
  ],
  "limitations": [
-  "Hindsight's cancellation semantics come from its documentation (version 1.3) and a partial read of its worker (hindsight_api/worker/poller.py); the cancel handler itself was not read. No live Hindsight was used.",
-  "A backend outage longer than verify_timeout_s leaves dead letters for writes the backend may still finish; the operator retries them (documented in the changelog and ADR-0151)."
+  "Documentation-only review: the proposed behaviour is not implemented, so none of its controls exist or are tested yet; the implementing pull request needs its own review and the negative tests listed in the design.",
+  "IIS module behaviour (response buffering, WebSocket pass-through, request timeouts, stop notification, forwarded headers) comes from vendor documentation and community reports, not from a test; the design leaves it to a spike before ADR-0153 is accepted.",
+  "Session, memory and cloud paths were not re-traced; the proposal does not change them, but their address-based audit fields would also follow the new client-address helper."
  ]
 }
