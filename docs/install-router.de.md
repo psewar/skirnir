@@ -324,6 +324,7 @@ router:
     listen: 127.0.0.1:18434            # nur Loopback
     # listen_env: HTTP_PLATFORM_PORT   # optional: der Port, den ein Hosting-Modul in dieser Umgebungsvariable übergibt
     control_prefix: /control           # Vorgabe
+    # base_path: /skirnir/dev          # optional: der Pfad, unter dem der Proxy den Router veröffentlicht (ADR-0157)
     trusted_proxies: ["127.0.0.1/32", "::1/128"]
     client_address_header: X-Forwarded-For   # Vorgabe
   public_url: https://ai.example.org/control
@@ -333,6 +334,12 @@ router:
   den Host des Proxys. Web-UI, `/admin/*`, `/metrics` und die Pfade der Agenten liegen unter dem Präfix: die UI unter
   `https://ai.example.org/control/`, Agenten setzen `router.url: https://ai.example.org/control` und brauchen sonst
   keine Änderung. `router.listen`, `router.control_listen` und die TLS-Einstellungen gelten in diesem Modus nicht.
+- **Basispfad.** Veröffentlicht der Proxy den Router unter einem Pfad einer bestehenden Site (z. B. als IIS-Anwendung
+  `/skirnir/dev`), reicht er diesen Pfad weiter; dann `base_path` auf ihn setzen. Alles liegt darunter:
+  `https://www.example.org/skirnir/dev/v1/...` für Clients, `/skirnir/dev/control/` für die UI,
+  `router.url: https://www.example.org/skirnir/dev/control` für Agenten, und `public_url` endet nach dem Basispfad mit
+  `/control` ([ADR-0157](adr/0157-the-router-can-run-under-a-base-path-behind-a-proxy.md)). Ollama-Clients, die nur
+  einen Hostnamen annehmen, brauchen einen eigenen Host.
 - **Client-Adresse.** Nur bei einer Anfrage, deren Socket-Gegenstelle in `trusted_proxies` liegt, wird der Header
   gelesen; der Router nimmt darin die Adresse ganz rechts, die kein vertrauenswürdiger Proxy ist. IP-Identitäten,
   `admin_networks`, `agent_enrollment_networks` und der Zähler für Fehlanmeldungen nutzen diese Adresse. Ein Eintrag
@@ -396,7 +403,9 @@ Alle drei brauchen das IIS-Feature *WebSocket-Protokoll* (Agent-Tunnel).
 4. Anwendungspool: *Kein verwalteter Code*, Startmodus *AlwaysRunning*, Leerlauf-Timeout 0, kein periodisches
    Recycling, überlappendes Recycling aus (`disallowOverlappingRotation`); der Router startet nicht als zweite Instanz
    auf demselben Datenordner.
-5. Eine Site oder Anwendung mit eigenem Hostnamen und Zertifikat, damit die API an der Wurzel des Hosts liegt.
+5. Eine Site mit eigenem Hostnamen und Zertifikat (API an der Wurzel des Hosts), oder eine Anwendung unterhalb einer
+   bestehenden Site: Dann ist `router.hosting.base_path` der Pfad der Anwendung (z. B. `/skirnir/dev`), und Clients und
+   Agenten nutzen URLs mit diesem Pfad. Es gelten Zertifikat und Erneuerung der Site.
 6. Für ein Update: Anwendungspool stoppen, Anwendungsordner ersetzen, `verify`, `web.config` neu erzeugen, Pool
    starten. Konfiguration und Daten bleiben, wo sie sind.
 

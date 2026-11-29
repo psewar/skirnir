@@ -324,6 +324,75 @@ class AppTests(unittest.TestCase):
         self.assertIn("also an API path", problem.message)
 
 
+class BasePathTests(unittest.TestCase):
+    """ADR-0157: the proxy publishes the router under a path (an IIS application such as /skirnir/dev) and forwards it."""
+    BASE = "/skirnir/dev"
+
+    def setUp(self):
+        self.previous = state.CFG
+        state.CFG = load(lambda raw: raw["router"]["hosting"].update(base_path=self.BASE))
+        self.assertFalse(failed(state.CFG), getattr(state.CFG, "message", ""))
+
+    def tearDown(self):
+        state.CFG = self.previous
+
+    def test_invalid_base_paths_are_refused(self):
+        for bad in ("skirnir", "/Skirnir", "/skirnir/", "/a//b", "/a/b/c/d/e", "/a b", 5, "/../x"):
+            with self.subTest(bad=bad):
+                problem = load(lambda raw, bad=bad: raw["router"]["hosting"].update(base_path=bad))
+                self.assertTrue(failed(problem))
+                self.assertIn("base_path", problem.message)
+        problem = load(lambda raw: raw["router"].update(hosting={"mode": "standalone", "base_path": "/x"}))
+        self.assertIn("applies only with mode: proxy", problem.message)
+        self.assertEqual(load(lambda raw: None).hosting.base_path, "", "absent: the host root, as before")
+
+    def test_the_path_the_routes_see(self):
+        for path, app_path, control in (("/skirnir/dev/api/tags", "/api/tags", False), ("/skirnir/dev", "/", False),
+                                        ("/skirnir/dev/control/admin/state", "/control/admin/state", True),
+                                        ("/skirnir/devx/api/tags", "/skirnir/devx/api/tags", False),
+                                        ("/api/tags", "/api/tags", False)):
+            with self.subTest(path=path):
+                request = Request(path, "127.0.0.1")
+                self.assertEqual(hosting.app_path(request), app_path)
+                self.assertEqual(hosting.in_control(request), control)
+        self.assertEqual(hosting.control_path(Request("/skirnir/dev/control/v1/tunnel", "127.0.0.1")), "/v1/tunnel",
+                         "the admin networks' /v1/ exemption keeps working under the base path")
+        self.assertEqual(hosting.self_url("/api/chat"), "http://127.0.0.1:18434/skirnir/dev/api/chat")
+
+    def test_health_check_and_identity_under_the_base_path(self):
+        state.CFG.client_auth["mode"] = "enforce"
+        handler = AsyncMock(return_value="allowed")
+        self.assertEqual(asyncio.run(auth.client_auth_middleware(via_proxy(self.BASE + "/api/version", "203.0.113.9"), handler)),
+                         "allowed", "/api/version stays exempt for health checks")
+        result = asyncio.run(auth.client_auth_middleware(via_proxy(self.BASE + "/api/tags", "203.0.113.9"), AsyncMock()))
+        self.assertEqual(result.status, 401)
+        result = asyncio.run(auth.client_auth_middleware(via_proxy(self.BASE + "/v1/models", "203.0.113.9"), AsyncMock()))
+        self.assertEqual(result.content_type, "application/json")
+        self.assertIn(b'"error"', result.body, "the OpenAI error format is chosen from the path without the base")
+
+    def test_everything_is_mounted_under_the_base_path(self):
+        async def build():
+            api, ctl = app.build_apps()
+            root = app.mount(api, ctl)
+            self.assertFalse(failed(root))
+            root.freeze()
+            found = {}
+            for path in (self.BASE + "/api/tags", self.BASE + "/control/v1/tunnel", self.BASE + "/control/",
+                         self.BASE + "/control", "/api/tags", "/control/v1/tunnel", "/skirnir/devx/api/tags"):
+                info = await root.router.resolve(make_mocked_request("GET", path, app=root))
+                found[path] = info.http_exception.status if info.http_exception else info.handler
+            redirect = await found[self.BASE + "/control"](make_mocked_request("GET", self.BASE + "/control", app=root))
+            return found, redirect
+        found, redirect = asyncio.run(build())
+        self.assertEqual(found[self.BASE + "/api/tags"].__name__, "handle_tags")
+        self.assertIs(found[self.BASE + "/control/v1/tunnel"], registry.handle_tunnel_v2)
+        self.assertEqual(found[self.BASE + "/control/"].__name__, "handle_ui")
+        self.assertEqual(redirect.headers["Location"], self.BASE + "/control/", "the redirect keeps the base path")
+        for path in ("/api/tags", "/control/v1/tunnel", "/skirnir/devx/api/tags"):
+            with self.subTest(path=path):
+                self.assertEqual(found[path], 404, "nothing answers outside the base path")
+
+
 class ProcessTests(unittest.TestCase):
     def test_one_router_per_state_folder(self):
         with tempfile.TemporaryDirectory() as tmp:

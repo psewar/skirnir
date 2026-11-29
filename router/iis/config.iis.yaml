@@ -13,6 +13,8 @@ router:
     mode: proxy
     listen: 127.0.0.1:18434            # loopback; with ancm/httpplatform IIS picks the port (listen_env)
     listen_env: ASPNETCORE_PORT        # variant ancm; HTTP_PLATFORM_PORT for httpplatform; remove for arr
+    # base_path: /skirnir/dev          # as an IIS application below an existing site: its path (ADR-0157); public_url then
+    #                                  # is https://<site>/skirnir/dev/control
     control_prefix: /control
     trusted_proxies: ["127.0.0.1/32", "::1/128"]   # IIS forwards from loopback
     client_address_header: X-Forwarded-For

@@ -166,7 +166,7 @@ def error_format(path):
 
 
 def _deny(request, status, msg, why=None):
-    resp = error_format(request.path)(status, msg, why)
+    resp = error_format(hosting.app_path(request))(status, msg, why)
     if status == 401:
         resp.headers["WWW-Authenticate"] = 'Bearer realm="skirnir-router"'
     return resp
@@ -194,7 +194,7 @@ def client_limits(spec):
 @web.middleware
 async def client_auth_middleware(request, handler):
     """API port: identify client, check rate limit, reject unknowns in enforce mode."""
-    if request.path in EXEMPT_PATHS or hosting.in_control(request):
+    if hosting.app_path(request) in EXEMPT_PATHS or hosting.in_control(request):
         # behind a proxy the control app is mounted under the API app; it has its own login (basic_auth_middleware)
         return await handler(request)
     cfg = client_auth_cfg()
@@ -276,7 +276,7 @@ NON_INFERENCE_ALLOWED = {("POST", "/rerank"), ("GET", "/info")}
 
 def inference_refusal(spec, request):
     """None = allowed, else the problem (403, kind inference_disabled)."""
-    if spec.get("inference", True) or (request.method, request.path) in NON_INFERENCE_ALLOWED:
+    if spec.get("inference", True) or (request.method, hosting.app_path(request)) in NON_INFERENCE_ALLOWED:
         return None
     return Problem(403, "client may only use POST /rerank and GET /info (inference: false)", "inference_disabled")
 

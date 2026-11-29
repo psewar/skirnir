@@ -17,7 +17,7 @@ from uuid import UUID
 
 from aiohttp import web
 
-from . import auth, memory, session_api
+from . import auth, hosting, memory, session_api
 from .common import log
 from .memory_outbox import upstream_id
 from .provenance import make_provenance as provenance
@@ -77,7 +77,7 @@ async def handle(request):
 
 async def dispatch(request):
     service = request.app.get(memory.SERVICE_KEY)
-    gateway = request.path.startswith(GATEWAY + "/")
+    gateway = hosting.app_path(request).startswith(GATEWAY + "/")
     if service is None or not service.active() or (gateway and not service.cfg.gateway_enabled):
         return session_api.fail(404, "memory gateway disabled")
     principal, via = auth.resolve_client(request)

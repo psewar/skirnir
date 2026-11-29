@@ -110,20 +110,26 @@ def build_apps():
 def mount(api, ctl):
     """mode proxy (ADR-0153): one app for the one loopback listener. The API keeps its paths at the root, the control app
     answers under the prefix with its own middlewares (Basic Auth, admin networks, browser headers); the API's client
-    authentication lets the prefix through (auth.client_auth_middleware). Returns the app, or a Problem when an API
-    route would lie under the prefix."""
+    authentication lets the prefix through (auth.client_auth_middleware). With router.hosting.base_path (ADR-0157) both
+    are mounted under it, so the proxy may forward its full path. Returns the app, or a Problem when an API route would
+    lie under the prefix."""
     prefix = state.CFG.hosting.control_prefix
+    base = state.CFG.hosting.base_path
     clash = sorted(r.resource.canonical for r in api.router.routes()
                    if r.resource is not None and (r.resource.canonical == prefix or r.resource.canonical.startswith(prefix + "/")))
     if clash:
         return invalid(f"router.hosting.control_prefix {prefix} is also an API path ({clash[0]})")
 
     async def to_control_root(request):
-        return web.Response(status=308, headers={"Location": prefix + "/"})
+        return web.Response(status=308, headers={"Location": base + prefix + "/"})
 
     api.router.add_get(prefix, to_control_root)
     api.add_subapp(prefix, ctl)
-    return api
+    if not base:
+        return api
+    root = web.Application()   # no middlewares of its own: the API's and the control app's apply below the base path
+    root.add_subapp(base, api)
+    return root
 
 
 def install_uvloop():
