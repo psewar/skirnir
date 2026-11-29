@@ -11,7 +11,7 @@ from collections import deque
 
 from aiohttp import web
 
-from . import state, values
+from . import hosting, state, values
 from .common import (AUDIT_LOG_KEEP_DEFAULT, BODY_PREREAD, BODY_READ, BODY_TOO_LARGE, anthropic_error, basic_credentials, log, ollama_error,
                      open_private, openai_error, read_body_bounded, with_body_limit)
 from .outcome import Problem
@@ -139,9 +139,10 @@ def resolve_client(request):
         # Anthropic-Clients: Claude Code schickt ANTHROPIC_AUTH_TOKEN als Bearer, ANTHROPIC_API_KEY als x-api-key
         token, key_via = request.headers["x-api-key"].strip(), "x-api-key"
     if token:
-        # Router-own identity for UI self-call: only with the startup random AND only from localhost
+        # Router-own identity for UI self-call: only with the startup random AND only from localhost; behind a proxy
+        # the self-call goes to the listener directly, so a request the proxy forwarded never gets it (ADR-0153)
         if state.INTERNAL_TOKEN and not user and (request.remote or "") in ("127.0.0.1", "::1") \
-                and hmac.compare_digest(token, state.INTERNAL_TOKEN):
+                and not hosting.forwarded(request) and hmac.compare_digest(token, state.INTERNAL_TOKEN):
             return state.INTERNAL_CLIENT, "internal"
         h = hashlib.sha256(token.encode("utf-8")).hexdigest()
         for name, c in clients.items():
@@ -150,7 +151,7 @@ def resolve_client(request):
             if c.get("token_sha256") and hmac.compare_digest(h, c["token_sha256"]):
                 return name, ("basic" if user else key_via)
         return None, "bad_token"
-    ip = request.remote or ""
+    ip = hosting.client_address(request)   # behind a trusted proxy: the forwarded client address (ADR-0153)
     for name, c in clients.items():
         if ip and ip in c.get("ip", []):
             return name, "ip"
@@ -193,7 +194,8 @@ def client_limits(spec):
 @web.middleware
 async def client_auth_middleware(request, handler):
     """API port: identify client, check rate limit, reject unknowns in enforce mode."""
-    if request.path in EXEMPT_PATHS:
+    if request.path in EXEMPT_PATHS or hosting.in_control(request):
+        # behind a proxy the control app is mounted under the API app; it has its own login (basic_auth_middleware)
         return await handler(request)
     cfg = client_auth_cfg()
     if not cfg.get("clients") and client_auth_mode() != "enforce":
@@ -202,7 +204,7 @@ async def client_auth_middleware(request, handler):
     now = time.time()
     name, via = resolve_client(request)
     if name is None:
-        ip = request.remote or "?"
+        ip = hosting.client_address(request) or "?"
         u = _unauth_source(ip)
         u["total"] += 1
         u["last_seen"], u["last_path"], u["user_agent"] = now, request.path, request.headers.get("User-Agent", "")[:80]
@@ -417,10 +419,12 @@ async def basic_auth_middleware(request, handler):
     """UI, /admin/* and /metrics require Basic Auth and, with router.admin_networks, an address from those networks
     (ADR-0143). The agents' paths (/v1/...) keep their own checks: tunnel identity, enrollment networks, heartbeat token.
     aiohttp matches routes on the literal path (no dot-segment folding), so no /v1/ path reaches an admin handler."""
-    if request.path.startswith("/v1/"):
+    path = hosting.control_path(request)   # behind a proxy without the control prefix (ADR-0153)
+    if path.startswith("/v1/"):
         return await handler(request)
+    address = hosting.client_address(request)
     networks = getattr(state.CFG, "admin_networks", None) or []
-    if networks and not values.in_networks(request.remote, networks):
+    if networks and not values.in_networks(address, networks):
         # before any login check: an address outside gets no password attempt and uses no failure slot
         return web.json_response({"error": "admin access is not allowed from this address (router.admin_networks)"},
                                  status=403)
@@ -434,7 +438,7 @@ async def basic_auth_middleware(request, handler):
             return await handler(request)
         return web.json_response({"error": "control authentication is not configured"}, status=503)
     auth = request.headers.get("Authorization", "")
-    remote = request.remote or "?"
+    remote = address or "?"   # failures counted per client, also behind a proxy
     ok = False
     if auth.startswith("Basic "):
         user, pw = basic_credentials(auth[6:]) or (None, None)
@@ -454,7 +458,7 @@ async def basic_auth_middleware(request, handler):
         return web.json_response({"error": "authentication required"}, status=401,
                                  headers={"WWW-Authenticate": 'Basic realm="skirnir-router", charset="UTF-8"'})
     # Cross-origin HTML forms cannot set this non-simple request header.
-    if request.path.startswith("/admin/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+    if path.startswith("/admin/") and request.method not in ("GET", "HEAD", "OPTIONS"):
         if request.headers.get("X-Skirnir-UI") != "1" or request.headers.get("Sec-Fetch-Site") == "cross-site":
             return web.json_response({"error": "CSRF protection: X-Skirnir-UI required"}, status=403)
     return await handler(request)

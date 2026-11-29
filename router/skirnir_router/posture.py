@@ -103,7 +103,10 @@ def findings(cfg, environ=None, view=None):
         out.append(Finding("control_on_network", INFO, "TM-03",
                            "control port listens on a network address (needed for remote agents and the web UI).",
                            "firewall it to your GPU nodes and admin machines"))
-    if not _loopback(control_host) and not getattr(cfg, "admin_networks", None):
+    hosted = getattr(cfg, "hosting", None)
+    proxied = hosted is not None and hosted.proxied
+    # behind a proxy the listener is loopback, but the proxy publishes the admin part to everyone it serves (ADR-0153)
+    if (proxied or not _loopback(control_host)) and not getattr(cfg, "admin_networks", None):
         # ADR-0143: the agents need the control port, the admin part need not answer their networks. Information like
         # control_on_network: --init cannot know the admin networks and writes no medium finding (ADR-0067).
         out.append(Finding("admin_from_any_network", INFO, "TM-03",
@@ -114,7 +117,15 @@ def findings(cfg, environ=None, view=None):
     if getattr(cfg, "control_open_loopback", False):
         out.append(Finding("control_open_loopback", MEDIUM, "TM-03", "control port is open without login from loopback.",
                            "remove router.control_auth.allow_unauthenticated_loopback (development only)"))
-    if not getattr(cfg, "api_tls", False):
+    if proxied:
+        # ADR-0153: one loopback listener behind a reverse proxy; TLS and the public port belong to the proxy
+        out.append(Finding("tls_terminated_by_proxy", INFO, "TM-02",
+                           f"behind a reverse proxy: TLS ends at the proxy, the router listens on {hosted.listen} and takes "
+                           f"client addresses from {hosted.client_address_header} of "
+                           + ", ".join(str(n) for n in hosted.trusted_proxies) + ".",
+                           "serve HTTPS at the proxy, let only it reach the listener, and make it set or append the "
+                           "header (docs/install-router.md#behind-a-reverse-proxy)"))
+    elif not getattr(cfg, "api_tls", False):
         out.append(Finding("api_without_tls", MEDIUM, "TM-01", "API port serves plain HTTP: tokens cross the network unencrypted.",
                            "set router.api_tls: true with control_tls certificates"))
     # TM-11: transport to the backends the router talks to directly

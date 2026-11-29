@@ -17,7 +17,7 @@ if importlib.util.find_spec("cryptography") is not None:   # Debian: python3-cry
 else:  # pragma: no cover
     InvalidSignature = Ed25519PublicKey = None
 
-from . import agentupdate, nodes, ollamaupdate, state, tunnel, values
+from . import agentupdate, hosting, nodes, ollamaupdate, state, tunnel, values
 from .common import BASE64, VERSION, log, normalize_mac, open_private, read_env_value, read_json, safe_node_name
 from .outcome import Problem, failed, invalid, unauthenticated
 from .waker_config import check_choice as check_waker_choice
@@ -326,29 +326,31 @@ async def handle_tunnel_v2(request):
     """WebSocket endpoint for agents with key identity: Challenge -> signed Hello -> Status."""
     if Ed25519PublicKey is None:
         return web.json_response({"error": "python3-cryptography is missing on the router"}, status=503)
+    # the agent's address for the enrollment networks (ADR-0136) and the log; behind a proxy the forwarded one (ADR-0153)
+    remote = hosting.client_address(request)
     ws = web.WebSocketResponse(heartbeat=20, max_msg_size=2 * 1024 * 1024)
     await ws.prepare(request)
     nonce = secrets.token_bytes(32)
     await ws.send_json({"t": "challenge", "nonce": base64.b64encode(nonce).decode(), "router": VERSION})
     hello = await receive_hello(ws, nonce)
     if failed(hello):
-        log.warning("tunnel: sign-in from %s refused: %s", request.remote, hello.message)
+        log.warning("tunnel: sign-in from %s refused: %s", remote, hello.message)
         await ws.close(code=4001, message=b"auth failed")
         return ws
     pub, name, hello = hello
     fp = hashlib.sha256(pub).hexdigest()
-    refusal = enrollment_denial(fp, request.remote)
+    refusal = enrollment_denial(fp, remote)
     if refusal:
         await ws.send_json({"t": "status", "state": "pending", "message": refusal})
         await ws.close(code=1008, message=b"enrollment refused")
         return ws
     facts = hello.get("facts") or {}
-    e = state.REG.upsert_hello(fp, name or facts.get("hostname") or fp[:12], base64.b64encode(pub).decode(), facts, request.remote)
+    e = state.REG.upsert_hello(fp, name or facts.get("hostname") or fp[:12], base64.b64encode(pub).decode(), facts, remote)
     if e["state"] == "revoked":
         await ws.send_json({"t": "status", "state": "revoked", "node": e["name"], "message": "revoked in the router UI"})
         await ws.close()
         return ws
-    tun = tunnel.Tunnel(None, ws, request.remote)
+    tun = tunnel.Tunnel(None, ws, remote)
     tun.fp = fp
     if e["state"] == "approved":
         node = activate_node(fp)

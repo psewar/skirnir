@@ -17,6 +17,7 @@ from .memory_config import CLIENT_MEMORY_FIELDS, PROJECT_FIELDS, HindsightConfig
 from .rerank_config import RerankConfig, parse_rerank_config
 from .waker_config import FIELDS as WAKER_FIELDS, check_choice as check_waker_choice, parse_wakers
 from .values import LOOPBACK_HOSTS, egress_url, in_networks, ip_network, model_grant
+from .hosting import FIELDS as HOSTING_FIELDS, check_proxy_config, parse_hosting
 from .privacy import FIELDS as PRIVACY_FIELDS, parse_privacy_config
 from . import cost_keys
 from . import settings as settings_mod
@@ -85,6 +86,7 @@ SCHEMA = {
         "ollama_poll_s": None, "heartbeat_interval_s": None, "heartbeat_stale_s": None, "offline_after_misses": None,
         "agent_missing_problem_s": None, "ram_spill_problem_gib": None, "problem_language": None, "expose_concrete_models": None,
         "request_timeout_s": None, "agent_enrollment_networks": None, "admin_networks": None,
+        "hosting": dict.fromkeys(HOSTING_FIELDS),   # since 0.45.0 (ADR-0153): standalone or behind a reverse proxy
         "toolcall_rescue": None,
         # since 0.37.0: the warm benchmark's prompt (perf.py); tok/s depends on its language, so measurements are comparable
         # only with the same prompt
@@ -316,7 +318,8 @@ class Config:
                 return invalid(f"configuration: section {sect} missing")
         self.raw = c
         r = c["router"]
-        for step in (lambda: self._parse_router(r), lambda: self._parse_client_auth(r.get("client_auth") or {})):
+        for step in (lambda: self._parse_router(r), lambda: self._parse_client_auth(r.get("client_auth") or {}),
+                     lambda: check_proxy_config(self)):
             if failed(problem := step()):
                 return problem
         for attr, value in (("session_store", parse_session_config(r.get("session_store"))),
@@ -389,6 +392,13 @@ class Config:
     def _parse_router(self, r):
         self.listen = r.get("listen", "0.0.0.0:11434")
         self.control_listen = r.get("control_listen", "127.0.0.1:11435")
+        # ADR-0153: behind a reverse proxy both apps share one loopback listener; self-calls (UI Try it, the decision
+        # engine's local LLM) read self.listen and so reach that listener
+        self.hosting = parse_hosting(r.get("hosting"))
+        if failed(self.hosting):
+            return self.hosting
+        if self.hosting.proxied:
+            self.listen = self.control_listen = self.hosting.listen
         self.poll_s = float(r.get("ollama_poll_s", _d("router.ollama_poll_s")))
         self.offline_after = int(r.get("offline_after_misses", _d("router.offline_after_misses")))
         self.hb_interval_s = float(r.get("heartbeat_interval_s", _d("router.heartbeat_interval_s")))   # Agent tick (provisioned)
@@ -457,7 +467,8 @@ class Config:
                 return net
             self.admin_networks.append(net)
         listen_host = str(self.control_listen).rpartition(":")[0].strip("[]")
-        if self.admin_networks and listen_host in (*LOOPBACK_HOSTS, "localhost") \
+        # behind a proxy the networks apply to the forwarded client address, so a loopback listener needs no loopback entry
+        if self.admin_networks and not self.hosting.proxied and listen_host in (*LOOPBACK_HOSTS, "localhost") \
                 and not any(in_networks(host, self.admin_networks) for host in LOOPBACK_HOSTS):
             return invalid("router.admin_networks lists no loopback address, but control_listen is on loopback: every "
                            "admin request would be refused (add 127.0.0.1/32, where a local reverse proxy connects from)")
@@ -466,8 +477,8 @@ class Config:
         self.control_tls = (tls.get("cert"), tls.get("key")) if tls.get("cert") and tls.get("key") else None
         self.public_url = r.get("public_url", "")
         sd = r.get("state_dir")
-        if sd is not None and not (isinstance(sd, str) and sd.startswith("/")):
-            return invalid("router.state_dir must be an absolute path")
+        if sd is not None and not (isinstance(sd, str) and (sd.startswith("/") or os.path.isabs(sd))):
+            return invalid("router.state_dir must be an absolute path")   # os.path.isabs: D:\... on a Windows host
         # Stage 1: Request size limits (413 before backend) and session affinity expiry
         lim = r.get("limits") or {}
         self.limits = {k: int(lim.get(k, _d(f"router.limits.{k}"))) for k in ("max_images", "max_tools", "max_messages")}

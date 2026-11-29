@@ -142,7 +142,9 @@ The start log lists the posture findings (lines `posture …`). Then open `https
   networks. List the admin machines, Prometheus and a reverse proxy's address in `router.admin_networks` (CIDR, for
   example `[192.0.2.0/24, 127.0.0.1/32]`). Every other address then gets 403 before the login, while `/v1/` (tunnel,
   agent binary, heartbeat) stays reachable. Include `127.0.0.1/32` when `deploy.py` or a local reverse proxy asks from
-  the router host; behind a proxy the router sees the proxy's address, so segment there. Empty or absent means any
+  the router host. A plain reverse proxy in front of the two ports makes the router see the proxy's address, so segment
+  there; with `router.hosting.mode: proxy` the list applies to the forwarded client address instead (see
+  [Behind a reverse proxy](#behind-a-reverse-proxy)). Empty or absent means any
   address, as before. A loopback `control_listen` needs a loopback entry, otherwise the configuration is refused. Set
   it in `config.yaml`; the web UI cannot change it ([ADR-0143](adr/0143-the-admin-part-of-the-control-port-answers-only-configured-networks.md), TM-03).
 
@@ -299,6 +301,47 @@ decision-embed/` first, endpoint `http://embed:8082`). Agents stay native binari
 
 On a single host the session store needs no PostgreSQL: `SKIRNIR_SESSION_DSN=sqlite:///sessions.db` in `secrets.env` keeps it as an owner-only file in the `state` volume (ADR-0114; the image has Python's `sqlite3`); back it up as `sessions.db` in
 [operations](operations.md#what-to-back-up).
+
+## Behind a reverse proxy
+
+On a shared web server (IIS on Windows, nginx, a Kubernetes ingress) the web server owns the public port and the
+certificate. `router.hosting.mode: proxy` lets the router run there as an application on one loopback port
+([ADR-0153](adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md), design:
+[proxy-hosting](../design/proxy-hosting.md)):
+
+```yaml
+router:
+  hosting:
+    mode: proxy
+    listen: 127.0.0.1:18434            # loopback only
+    # listen_env: HTTP_PLATFORM_PORT   # optional: the port a hosting module passes in this environment variable
+    control_prefix: /control           # default
+    trusted_proxies: [127.0.0.1/32, ::1/128]
+    client_address_header: X-Forwarded-For   # default
+  public_url: https://ai.example.org/control
+```
+
+- **Paths.** The API stays at the root (`https://ai.example.org/api/...`, `/v1/...`), so clients use the proxy's host as
+  before. The web UI, `/admin/*`, `/metrics` and the agents' paths move under the prefix: the UI is
+  `https://ai.example.org/control/`, agents set `router.url: https://ai.example.org/control` and need no other change.
+  `router.listen`, `router.control_listen` and TLS settings are not used in this mode.
+- **Client address.** Only a request whose socket peer lies in `trusted_proxies` has its header read; the router takes
+  the right-most address in it that is no trusted proxy. IP client identities, `admin_networks`,
+  `agent_enrollment_networks` and the login failure counter use that address. A trusted proxy without the header, or
+  with an entry that is no plain address (a port, brackets, `unknown`), gives no address: such a request matches no IP
+  identity and no network list.
+- **What the configuration refuses** in this mode: a listener that is not literal loopback, `api_tls` or `control_tls`,
+  `control_auth.allow_unauthenticated_loopback`, no `control_auth.users`, empty `trusted_proxies`, a prefix the API
+  uses (`/api`, `/v1`, `/rerank`, `/info`), and an IP client identity on loopback or a trusted proxy.
+- **One process.** The router takes a lock on `router.lock` in `state_dir` and refuses to start as a second instance on
+  the same folder. On Windows, Ctrl+C and Ctrl+Break end it with its closing steps; a stop without notice loses at most
+  the last save interval of usage and metrics.
+- **What the proxy must do** (the router cannot check it): pass responses unbuffered (streaming), allow requests of at
+  least `request_timeout_s` (600 s), pass WebSockets (the agent tunnel; IIS needs its *WebSocket Protocol* feature),
+  close the upstream request when the client disconnects, set or append the client address header without a port,
+  accept bodies up to 64 MiB, and run exactly one router process without idle shutdown or overlapping restarts.
+- `router.py --posture` reports `tls_terminated_by_proxy` with the trusted proxies, and `admin_from_any_network` until
+  `admin_networks` lists the admin machines: the proxy publishes the admin part to everyone it serves.
 
 ## Security checklist
 
