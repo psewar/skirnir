@@ -2,24 +2,48 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "bd40e2ac98fce81d6a8cf54ec7ce9b3759b03e61",
- "change_digest": "fc3bd38d6c329ea73f52a67afface3cbca55f746e26eb42c849810b7a8122df9",
+ "base_sha": "96b4108c8227899c7764369b5d27979ea353ac22",
+ "change_digest": "89f308a23896b77b46f7f45a69dbaf87a27f73dcd12645bb3074baff5669cab1",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "docs/adr/0154-the-router-runs-on-iis-as-a-self-contained-package.md",
-  "docs/adr/0155-a-forwarded-client-address-may-carry-a-port.md",
+  "docs/adr/0156-every-role-tier-names-its-context-size.md",
   "docs/adr/README.md",
-  "docs/security/reviews/current.json"
+  "docs/configuration.de.md",
+  "docs/configuration.md",
+  "docs/security/reviews/current.json",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/cloud.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/request.py",
+  "router/skirnir_router/values.py",
+  "test/selftest_role_tiers.py"
  ],
  "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation. (1) CHANGELOG: the entries for router 0.45.0 and 0.46.0 were written as headings named v0.45.0/v0.46.0, which collide with existing tag numbers (tags and router versions are numbered separately); they become the table rows for the next tags v0.50.0 (router 0.45.0) and v0.51.0 (router 0.46.0), agent 0.37.0 unchanged, with the same facts. (2) ADR-0154 and ADR-0155 change status from proposed to accepted after their implementation was merged (maintainer's decision); 'Proposed option' reads 'Chosen option'; the index is regenerated. No code, configuration, workflow or dependency change; no trust boundary moves.",
+ "boundaries": ["B2"],
+ "summary": "Router 0.46.1: Config._parse_roles checks roles, tiers and canary/shadow candidates before using them and returns a Problem 400 naming roles.<r>.tiers[<i>] (or .canary/.shadow) instead of raising KeyError/ValueError/TypeError/AttributeError. A new helper _role_tier requires model (text, in the catalog) and num_ctx (whole number via values.number); canary/shadow percent goes through values.number. Callers traced: Config.load (start, router.py --check) and Config.reload, which parses a deep copy on a probe object first, so a refused configuration leaves the live one unchanged (as before). B2: an authenticated admin's POST /admin/config writes role overrides; admin._tier_from already validated tiers, but canary/shadow were passed through raw, so a non-numeric value made the probe parse raise; it now returns 400. No new endpoint, egress, dependency or permission; cloud.py confirms num_ctx is never sent to a provider, so the decision to keep num_ctx required on cloud tiers (ADR-0156) has no data-flow effect. Accepted configurations load as before except a fractional num_ctx, which int() truncated and which is now refused. ci.yml only gains one self-test step (no permission, trigger or action change). Docs, ADR and changelog describe the behaviour; they contain synthetic model names only.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/check_adr_index.py",
+   "command": "python test/selftest_role_tiers.py",
    "result": "passed",
-   "evidence": "ADR index ok: 155 ADRs (after --write)."
+   "evidence": "21 checks: 15 rejected cases each return Problem 400 naming the place; 5 accepted cases unchanged. Fails on origin/main with KeyError: 'num_ctx'."
+  },
+  {
+   "command": "python test/selftest_config_load.py, selftest_role_options.py, selftest_system_append.py and 30 further CI self-tests that load configurations or roles",
+   "result": "passed",
+   "evidence": "exit 0 each on Windows; selftest_init.py and selftest_log_hygiene.py fail on Windows only on POSIX file modes (0o666 vs 0o600), identically on origin/main."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "0 failures (Windows, loopback ports)."
+  },
+  {
+   "command": "ruff check . ; python router/router.py --check router/config.example.yaml --pure ; python test/check_adr_index.py ; python test/selftest_control_flow.py && python test/check_control_flow.py ; python test/check_pinned_references.py",
+   "result": "passed",
+   "evidence": "All checks passed; configuration ok: 5 roles; ADR index ok: 156; control flow 0 findings; pinned references 0 findings."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -33,6 +57,8 @@
   }
  ],
  "limitations": [
-  "Documentation-only change; the reviewed code is unchanged since the review record of router 0.46.0."
+  "num_ctx has no lower bound; 0 or negative values load as before (pre-existing, outside this change).",
+  "Self-tests and the end-to-end suite were run on Windows only; Linux CI runs the full list.",
+  "The admin API's canary/shadow values are still passed through raw to the loader, which now checks them; admin._tier_from was not changed."
  ]
 }

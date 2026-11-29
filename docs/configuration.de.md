@@ -87,6 +87,11 @@ roles:
     tiers: [...]
 ```
 
+- **Jede Stufe nennt `model` und `num_ctx`**, auch eine Cloud-Stufe ([ADR-0156](adr/0156-every-role-tier-names-its-context-size.md)):
+  Eine Anfrage mit `min_context` überspringt Stufen mit kleinerem `num_ctx`. Eine Cloud-Stufe schickt den Wert nicht
+  an den Anbieter; er entscheidet nur, welche dieser Anfragen die Stufe annimmt. Setze ihn auf den Kontext, den der Anbieter für das Modell gewährt (höchstens sein
+  `context_tokens` im Katalog). `model` muss im Katalog stehen, `num_ctx` eine ganze Zahl sein. Eine fehlende oder
+  fehlerhafte Stufe verhindert das Laden der Konfiguration und nennt ihre Stelle, z. B. `roles.code.tiers[3]: num_ctx missing`.
 - **Sampling-Vorgaben je Rolle** (`roles.<r>.options`, Router 0.30.0, [ADR-0093](adr/0093-sampling-defaults-per-role.md)).
   Schlüssel: `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`, `repeat_penalty`
   (Ollama-Namen). Der Router ergänzt sie in einer Anfrage an die Rolle, wenn der Client sie weglässt; ein Wert des Clients
@@ -156,7 +161,8 @@ roles:
   einem Client nur die Rollen, die er nutzen darf, und konkrete Namen nur mit `models: true` (ADR-0131); seit Router 0.42.10 auch `/api/ps`: Ein Client nur mit Rollen sieht seine geladenen Rollen unter dem Rollennamen, ohne Modell und Knoten (ADR-0133).
 - **Canary** (`roles.<r>.canary: {model, num_ctx, percent}`) leitet einen Anteil des Verkehrs auf einen Kandidaten, auch kalt.
   **Shadow** (`roles.<r>.shadow`) wiederholt einen Anteil der Anfragen nach der Antwort ohne Stream gegen ein zweites Modell auf
-  einem freien Knoten; der Client merkt nichts, Tempo und Fehlerrate landen in der Statistik.
+  einem freien Knoten; der Client merkt nichts, Tempo und Fehlerrate landen in der Statistik. Ohne
+  `num_ctx` bekommt ein Canary oder Shadow den Kontext der ersten Stufe der Rolle.
 
 ## Scheduler, Circuit Breaker, Admission
 
