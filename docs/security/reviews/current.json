@@ -2,48 +2,32 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "96b4108c8227899c7764369b5d27979ea353ac22",
- "change_digest": "89f308a23896b77b46f7f45a69dbaf87a27f73dcd12645bb3074baff5669cab1",
+ "base_sha": "fd6e7a7c9fe7be62b3d0f1d3b7507c75305bc127",
+ "change_digest": "18e96b53adc5f695fda23a87cb5330419f5d864173ff5212e2d8adb276032064",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
-  "CHANGELOG.md",
-  "docs/adr/0156-every-role-tier-names-its-context-size.md",
-  "docs/adr/README.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
+  "monitoring/compose.yaml",
   "docs/security/reviews/current.json",
-  "router/skirnir_router/admin.py",
-  "router/skirnir_router/cloud.py",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/config.py",
-  "router/skirnir_router/request.py",
-  "router/skirnir_router/values.py",
-  "test/selftest_role_tiers.py"
+  "monitoring/README.md",
+  "test/check_pinned_references.py"
  ],
- "risk_ids": [],
- "boundaries": ["B2"],
- "summary": "Router 0.46.1: Config._parse_roles checks roles, tiers and canary/shadow candidates before using them and returns a Problem 400 naming roles.<r>.tiers[<i>] (or .canary/.shadow) instead of raising KeyError/ValueError/TypeError/AttributeError. A new helper _role_tier requires model (text, in the catalog) and num_ctx (whole number via values.number); canary/shadow percent goes through values.number. Callers traced: Config.load (start, router.py --check) and Config.reload, which parses a deep copy on a probe object first, so a refused configuration leaves the live one unchanged (as before). B2: an authenticated admin's POST /admin/config writes role overrides; admin._tier_from already validated tiers, but canary/shadow were passed through raw, so a non-numeric value made the probe parse raise; it now returns 400. No new endpoint, egress, dependency or permission; cloud.py confirms num_ctx is never sent to a provider, so the decision to keep num_ctx required on cloud tiers (ADR-0156) has no data-flow effect. Accepted configurations load as before except a fractional num_ctx, which int() truncated and which is now refused. ci.yml only gains one self-test step (no permission, trigger or action change). Docs, ADR and changelog describe the behaviour; they contain synthetic model names only.",
+ "risk_ids": [
+  "TM-16"
+ ],
+ "boundaries": [
+  "B9"
+ ],
+ "summary": "Dependabot update of the optional monitoring stack, not the router or the agent: the Grafana image in monitoring/compose.yaml moves from 13.3.1 to 13.3.2 and stays pinned by digest (ADR-0055). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101 equals the one Docker Hub reports for grafana/grafana:13.3.2 (tag active, pushed 2026-11-24), so the pin names the official image of that release. Nothing else changes: the service keeps its non-root user, the admin password from a file secret, read-only provisioning, dashboard and secret mounts, restart policy and network; no new port, volume or environment variable. A patch release of the same minor version, no configuration migration.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_role_tiers.py",
+   "command": "Docker Hub registry lookup of grafana/grafana:13.3.2",
    "result": "passed",
-   "evidence": "21 checks: 15 rejected cases each return Problem 400 naming the place; 5 accepted cases unchanged. Fails on origin/main with KeyError: 'num_ctx'."
+   "evidence": "hub.docker.com tag API: digest sha256:81556409... equals the pinned digest; tag_status active."
   },
   {
-   "command": "python test/selftest_config_load.py, selftest_role_options.py, selftest_system_append.py and 30 further CI self-tests that load configurations or roles",
+   "command": "python test/check_pinned_references.py",
    "result": "passed",
-   "evidence": "exit 0 each on Windows; selftest_init.py and selftest_log_hygiene.py fail on Windows only on POSIX file modes (0o666 vs 0o600), identically on origin/main."
-  },
-  {
-   "command": "python test/run_tests.py",
-   "result": "passed",
-   "evidence": "0 failures (Windows, loopback ports)."
-  },
-  {
-   "command": "ruff check . ; python router/router.py --check router/config.example.yaml --pure ; python test/check_adr_index.py ; python test/selftest_control_flow.py && python test/check_control_flow.py ; python test/check_pinned_references.py",
-   "result": "passed",
-   "evidence": "All checks passed; configuration ok: 5 roles; ADR index ok: 156; control flow 0 findings; pinned references 0 findings."
+   "evidence": "run after staging this record."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -54,11 +38,14 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
+  },
+  {
+   "command": "start of the monitoring stack with the new image",
+   "result": "not_run",
+   "evidence": "the monitoring stack runs only in the operator's deployment; CI does not start it."
   }
  ],
  "limitations": [
-  "num_ctx has no lower bound; 0 or negative values load as before (pre-existing, outside this change).",
-  "Self-tests and the end-to-end suite were run on Windows only; Linux CI runs the full list.",
-  "The admin API's canary/shadow values are still passed through raw to the loader, which now checks them; admin._tier_from was not changed."
+  "The new Grafana image was not started; its behaviour with the provisioned dashboards is confirmed only by the next deployment of the monitoring stack."
  ]
 }
