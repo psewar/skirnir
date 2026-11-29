@@ -3,7 +3,7 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "fd6e7a7c9fe7be62b3d0f1d3b7507c75305bc127",
- "change_digest": "db7b3b265b411815305c0e2bf64b834baabd99ba4c8fd5bb1452ee464c6d1e7a",
+ "change_digest": "feae953366953c885b69cb215243c131b8fc0d83838b67a2a9525fdb659b7bd1",
  "reviewed_paths": [
   "CHANGELOG.md",
   "design/proxy-hosting.md",
@@ -12,7 +12,6 @@
   "docs/adr/README.md",
   "docs/install-router.de.md",
   "docs/install-router.md",
-  "docs/security/reviews/current.json",
   "router/config.example.yaml",
   "router/iis/config.iis.yaml",
   "router/iis/package.py",
@@ -27,75 +26,58 @@
   "test/selftest_iis_package.py",
   "test/selftest_proxy_hosting.py",
   "test/smoke_iis_package.py",
-  "router/skirnir_router/registry.py",
-  "router/skirnir_router/openai_api.py",
-  "router/skirnir_router/anthropic_api.py",
-  "router/skirnir_router/session_api.py",
-  "router/skirnir_router/memory_review.py",
-  "router/ui.js"
+  "docs/security/reviews/current.json",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/session_api.py"
  ],
  "risk_ids": [
   "TM-01",
   "TM-02",
-  "TM-03"
+  "TM-03",
+  "TM-08"
  ],
  "boundaries": [
   "B1",
   "B2",
   "B3"
  ],
- "summary": "Router 0.47.0: router.hosting.base_path (ADR-0157), mode proxy only. (1) Routing (B1/B2): with a base path, app.mount mounts the API app (control app below its prefix) as a sub-application of an otherwise empty root app, so routing, middlewares (client authentication of the API app, Basic Auth/admin networks/CSRF/browser headers of the control app) and their order are those of ADR-0153 below the base; nothing answers outside it (tested: /api/tags and /control/v1/tunnel without base are 404). (2) Path semantics: every request.path use that decides something now uses hosting.app_path (path without base): EXEMPT_PATHS, error_format, NON_INFERENCE_ALLOWED, in_control/control_path (admin-networks /v1/ exemption, CSRF), memory gateway prefix, and the path proxy.route_request forwards to a node, so a node never receives the base path. Searched all request.path/rel_url/raw_path uses; the remaining ones are logs, audit lines and endswith checks (memory_review, memory_gateway suffixes) that are unaffected by a prefix. app_path strips only an exact base or base+'/', so /skirnir/devx stays unchanged (tested). Decoded-versus-routing path: app_path uses the decoded request.path like the existing checks; an encoded slash in the base or the control prefix makes routing fail to the 404 of the root app, so no protected handler is reached with an exemption computed from a differently decoded path (same reasoning as ADR-0143's dot-segment tests; aiohttp does not normalise dot segments, so /api/version/.. is not exempt). (3) Self-calls (UI Try it, load test, local LLM decision engine) use hosting.self_url, which keeps loopback and the listener port and adds the base path; the internal identity rule (loopback peer, no forwarded header) is unchanged. (4) Configuration: base_path is validated (1-4 lower-case segments, first character alphanumeric, so '..' cannot be a segment; no trailing slash), only in mode proxy; it is not in settings.EDITABLE. (5) package.py web.config adds <remove> for aspNetCore and httpPlatformHandler before its own handler so a parent site's ASP.NET Core handler does not take the application's requests (which would bypass the router entirely rather than weaken it). No finding.",
+ "summary": "Re-review of the whole pull request (router.hosting.base_path, ADR-0157) after a fix found in it. Finding fixed before publication (TM-08, availability): with a base path, app.mount made a new, empty web.Application the top-level app. aiohttp creates every request with the top-level application's client_max_size and ignores a sub-application's, so the API's 64 MiB limit no longer applied and every request body above aiohttp's default of 1 MiB raised HTTPRequestEntityTooLarge on read; read_json turns that into None, so an inference with an image or a long context answered 400 'invalid json' behind the base path. The root app now takes the API's limit (app.API_BODY_LIMIT, also used by build_apps); a client's max_body_mib still lowers it in the client middleware, and a body above 64 MiB is still refused (413). New test sends 2 MiB and 64 MiB + 1 through a real server under the base path (fails without the fix with 413). Previous review of this pull request, still valid for the unchanged parts: Router 0.47.0: router.hosting.base_path (ADR-0157), mode proxy only. (1) Routing (B1/B2): with a base path, app.mount mounts the API app (control app below its prefix) as a sub-application of an otherwise empty root app, so routing, middlewares (client authentication of the API app, Basic Auth/admin networks/CSRF/browser headers of the control app) and their order are those of ADR-0153 below the base; nothing answers outside it (tested: /api/tags and /control/v1/tunnel without base are 404). (2) Path semantics: every request.path use that decides something now uses hosting.app_path (path without base): EXEMPT_PATHS, error_format, NON_INFERENCE_ALLOWED, in_control/control_path (admin-networks /v1/ exemption, CSRF), memory gateway prefix, and the path proxy.route_request forwards to a node, so a node never receives the base path. Searched all request.path/rel_url/raw_path uses; the remaining ones are logs, audit lines and endswith checks (memory_review, memory_gateway suffixes) that are unaffected by a prefix. app_path strips only an exact base or base+'/', so /skirnir/devx stays unchanged (tested). Decoded-versus-routing path: app_path uses the decoded request.path like the existing checks; an encoded slash in the base or the control prefix makes routing fail to the 404 of the root app, so no protected handler is reached with an exemption computed from a differently decoded path (same reasoning as ADR-0143's dot-segment tests; aiohttp does not normalise dot segments, so /api/version/.. is not exempt). (3) Self-calls (UI Try it, load test, local LLM decision engine) use hosting.self_url, which keeps loopback and the listener port and adds the base path; the internal identity rule (loopback peer, no forwarded header) is unchanged. (4) Configuration: base_path is validated (1-4 lower-case segments, first character alphanumeric, so '..' cannot be a segment; no trailing slash), only in mode proxy; it is not in settings.EDITABLE. (5) package.py web.config adds <remove> for aspNetCore and httpPlatformHandler before its own handler so a parent site's ASP.NET Core handler does not take the application's requests (which would bypass the router entirely rather than weaken it). No finding.",
  "findings": [],
  "tests": [
   {
    "command": "python test/selftest_proxy_hosting.py",
    "result": "passed",
-   "evidence": "25 tests; new BasePathTests: invalid base paths refused (incl. '/../x', trailing slash, capitals, 5 segments), base path only in mode proxy, app_path/in_control/control_path below the base and for /skirnir/devx, self_url with base, /api/version exempt and OpenAI error format below the base, routes/tunnel/UI/redirect Location under the base and 404 outside."
+   "evidence": "26 tests incl. the new body-limit test under the base path (2 MiB answered 200 with all bytes, 64 MiB + 1 refused 413); without the fix the new test fails with 413 for 2 MiB."
   },
   {
-   "command": "python test/selftest_iis_package.py",
+   "command": "every python test/... and tools/... command of all workflows (Windows), ruff, check_control_flow",
    "result": "passed",
-   "evidence": "10 tests; web.config removes aspNetCore and httpPlatformHandler before its handler."
+   "evidence": "110 commands, 1 failed: lock_requirements.py outdated refuses Windows by design; ruff and check_control_flow (0 findings) pass."
   },
   {
-   "command": "router/iis/package.py build + python\\python.exe test\\smoke_iis_package.py (Windows, base path /skirnir/dev)",
+   "command": "python test/run_tests.py (end-to-end suite)",
    "result": "passed",
-   "evidence": "10/10: --check, web-config, verify, start on ASPNETCORE_PORT, /skirnir/dev/api/version 200, /skirnir/dev/control/ 401 then 200 with login, Ctrl+Break exit 0, manifest unchanged."
-  },
-  {
-   "command": "every python test/selftest_*.py named in .github/workflows (Windows)",
-   "result": "passed",
-   "evidence": "100 run, 95 passed; the same 5 POSIX-specific tests as on unchanged main fail on this Windows host (selftest_init, selftest_key_rotation, selftest_log_hygiene, selftest_memory_review, selftest_threat_review); CI runs them on Linux."
-  },
-  {
-   "command": "python test/run_tests.py",
-   "result": "passed",
-   "evidence": "0 failures (standalone)."
-  },
-  {
-   "command": "ruff check . ; router.py --check config.example.yaml --pure ; check_adr_index ; check_control_flow ; check_pinned_references ; review.py check --baseline-only",
-   "result": "passed",
-   "evidence": "all clean."
+   "evidence": "337 PASS, 0 failures."
   },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "0 findings after staging this record."
+   "evidence": "run after staging this record."
   },
   {
-   "command": "python tools/security/review.py check --base origin/main --head HEAD",
+   "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
-   "evidence": "run after committing this record."
+   "evidence": "run after staging this record."
   },
   {
-   "command": "IIS application below an existing site",
+   "command": "router/iis/package.py build + smoke_iis_package.py; IIS application below an existing site",
    "result": "not_run",
-   "evidence": "no IIS here; the deployment pipeline of the operator's IIS servers is the first real run."
+   "evidence": "not repeated in this re-review (the fix touches only app.mount's root app, not the package); the previous record at 1608167 reported the package smoke as passed, CI's IIS package job runs it again."
   }
  ],
  "limitations": [
   "IIS was not run here; that IIS forwards the full application path to the process (ASP.NET Core Module out of process, HttpPlatformHandler) is taken from their documented behaviour and confirmed only by the first deployment.",
   "The base path is case-sensitive in the router; IIS matches applications case-insensitively (documented in ADR-0157).",
-  "The first commit of this branch carried the previous pull request's review record by mistake; this record replaces it in the follow-up commit."
+  "The body-limit test uses a probe route on bare applications mounted by app.mount, not the full router with nodes."
  ]
 }

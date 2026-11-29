@@ -19,7 +19,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import yaml
-from aiohttp.test_utils import make_mocked_request
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 from multidict import CIMultiDict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -391,6 +392,24 @@ class BasePathTests(unittest.TestCase):
         for path in ("/api/tags", "/control/v1/tunnel", "/skirnir/devx/api/tags"):
             with self.subTest(path=path):
                 self.assertEqual(found[path], 404, "nothing answers outside the base path")
+
+    def test_the_api_body_limit_holds_under_the_base_path(self):
+        # aiohttp sizes a request by the top-level application, here the root app.mount adds for the base path. With its
+        # default of 1 MiB an inference with an image (read_json) came back as invalid JSON behind the proxy.
+        async def send(size):
+            api, ctl = web.Application(client_max_size=app.API_BODY_LIMIT), web.Application()
+
+            async def probe(request):
+                return web.json_response({"bytes": len(await request.read())})
+
+            api.router.add_post("/probe", probe)
+            root = app.mount(api, ctl)
+            self.assertFalse(failed(root))
+            async with TestClient(TestServer(root)) as client:
+                response = await client.post(self.BASE + "/probe", data=b"x" * size)
+                return response.status, (await response.json() if response.status == 200 else None)
+        self.assertEqual(asyncio.run(send(2 * 1024 * 1024)), (200, {"bytes": 2 * 1024 * 1024}))
+        self.assertEqual(asyncio.run(send(app.API_BODY_LIMIT + 1))[0], 413, "the API's own limit still applies")
 
 
 class ProcessTests(unittest.TestCase):

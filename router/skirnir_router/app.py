@@ -40,8 +40,13 @@ def keepalive_socket(listen):
     return sock
 
 
+# Largest request body the API accepts (inference with images); a client's max_body_mib can only lower it. aiohttp takes
+# the limit from the top-level application that creates the request, so app.mount gives its root app the same value.
+API_BODY_LIMIT = 64 * 1024 * 1024
+
+
 def build_apps():
-    api = web.Application(client_max_size=64 * 1024 * 1024, middlewares=[unexpected_error_middleware, auth.client_auth_middleware])
+    api = web.Application(client_max_size=API_BODY_LIMIT, middlewares=[unexpected_error_middleware, auth.client_auth_middleware])
     session_api.register(api)
     memory.register(api)
     api.cleanup_ctx.append(context_ops.lifecycle)
@@ -127,7 +132,10 @@ def mount(api, ctl):
     api.add_subapp(prefix, ctl)
     if not base:
         return api
-    root = web.Application()   # no middlewares of its own: the API's and the control app's apply below the base path
+    # No middlewares of its own: the API's and the control app's apply below the base path. The body limit is the API's:
+    # aiohttp sizes every request by the application that creates it, the root here, and ignores the sub-application's
+    # limit; with aiohttp's default of 1 MiB an inference with an image read as invalid JSON behind a base path.
+    root = web.Application(client_max_size=API_BODY_LIMIT)
     root.add_subapp(base, api)
     return root
 
