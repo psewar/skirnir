@@ -1,7 +1,7 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-29
-decision-makers: maintainer (proposed by Claude with the implementation in router 0.46.0)
+decision-makers: maintainer (drafted by Claude, accepted after the implementation in router 0.46.0 was merged)
 ---
 
 # The router runs on IIS as a self-contained package
@@ -39,7 +39,7 @@ or from the hash-locked container closure (image); neither exists on Windows.
 
 ## Decision Outcome
 
-Proposed option: "A self-contained package", because it needs nothing on the server, reuses the image's locked closure
+Chosen option: "A self-contained package", because it needs nothing on the server, reuses the image's locked closure
 and program files, and stays plain files that a manifest can verify.
 
 * `router/iis/package.py build` downloads the embeddable CPython named in `router/iis/python-embed.json` (python.org

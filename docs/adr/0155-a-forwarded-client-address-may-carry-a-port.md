@@ -1,7 +1,7 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-29
-decision-makers: maintainer (proposed by Claude with the implementation in router 0.46.0)
+decision-makers: maintainer (drafted by Claude, accepted after the implementation in router 0.46.0 was merged)
 ---
 
 # A forwarded client address may carry a port
@@ -35,7 +35,7 @@ setting off is a server-wide change on a shared web server.
 
 ## Decision Outcome
 
-Proposed option: "Accept `IPv4:port`, `[IPv6]:port` and `[IPv6]`", because these forms are unambiguous and are what IIS
+Chosen option: "Accept `IPv4:port`, `[IPv6]:port` and `[IPv6]`", because these forms are unambiguous and are what IIS
 writes, while every other form keeps giving no address.
 
 * `hosting.forwarded_host` maps `a.b.c.d:port` to `a.b.c.d`, `[v6]:port` and `[v6]` to `v6`, then requires a valid IP
