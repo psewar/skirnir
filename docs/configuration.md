@@ -87,6 +87,11 @@ roles:
     tiers: [...]
 ```
 
+- **Every tier names `model` and `num_ctx`**, a cloud tier too ([ADR-0156](adr/0156-every-role-tier-names-its-context-size.md)):
+  a request with `min_context` skips tiers whose `num_ctx` is smaller. A cloud tier does not send the value to the
+  provider; it only decides which of these requests the tier takes. Set it to the context the provider grants for the model (at most its `context_tokens` in the catalogue). `model`
+  must be in the catalogue, `num_ctx` a whole number. A missing or malformed tier stops the configuration from loading
+  with its place, e.g. `roles.code.tiers[3]: num_ctx missing`.
 - **Sampling defaults per role** (`roles.<r>.options`, router 0.30.0, [ADR-0093](adr/0093-sampling-defaults-per-role.md)). Keys:
   `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`, `repeat_penalty` (Ollama names). The
   router fills them into a request for the role when the client leaves them out; a value the client sends wins. They go to
@@ -155,7 +160,8 @@ roles:
   client only the roles it may use and concrete names only with `models: true` (ADR-0131); since router 0.42.10 `/api/ps` too: a role-only client sees its loaded roles by role name, without model or node (ADR-0133).
 - **Canary** (`roles.<r>.canary: {model, num_ctx, percent}`) sends a share of the traffic to a candidate, even cold.
   **Shadow** (`roles.<r>.shadow`) repeats a share of the requests after the response, without streaming, against a second model on
-  a free node; the client notices nothing, speed and error rate end up in the statistics.
+  a free node; the client notices nothing, speed and error rate end up in the statistics. Without
+  `num_ctx`, a canary or shadow gets the context of the role's first tier.
 
 ## Scheduler, circuit breaker, admission
 

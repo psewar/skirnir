@@ -123,6 +123,7 @@ jobs:
       - run: python test/selftest_openai_node_release.py
       - run: python test/selftest_openai_node_standby.py
       - run: python test/selftest_role_options.py
+      - run: python test/selftest_role_tiers.py
       - run: python test/selftest_system_append.py
       - run: python test/selftest_cloud_wait_for_load.py
       - run: python test/selftest_fallback_keeps_busy_model.py

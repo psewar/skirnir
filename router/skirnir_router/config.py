@@ -16,7 +16,7 @@ from .context_config import ContextConfig, parse_context_config
 from .memory_config import CLIENT_MEMORY_FIELDS, PROJECT_FIELDS, HindsightConfig, parse_hindsight, parse_client_memory
 from .rerank_config import RerankConfig, parse_rerank_config
 from .waker_config import FIELDS as WAKER_FIELDS, check_choice as check_waker_choice, parse_wakers
-from .values import LOOPBACK_HOSTS, egress_url, in_networks, ip_network, model_grant
+from .values import LOOPBACK_HOSTS, egress_url, in_networks, ip_network, model_grant, number
 from .hosting import FIELDS as HOSTING_FIELDS, check_proxy_config, parse_hosting
 from .privacy import FIELDS as PRIVACY_FIELDS, parse_privacy_config
 from . import cost_keys
@@ -778,12 +778,16 @@ class Config:
     def _parse_roles(self, roles):
         self.roles = {}
         for rname, r in roles.items():
+            if not isinstance(r, dict):
+                return invalid(f"roles.{rname}: must be a mapping with tiers")
+            if not isinstance(r.get("tiers"), list):
+                return invalid(f"roles.{rname}.tiers: missing - a role lists its tiers ({{model, num_ctx}} each)")
             exposed = r.get("exposed_as", f"{rname}:latest")
             tiers = []
-            for t in r["tiers"]:
-                if t["model"] not in self.models:
-                    return invalid(f"role {rname}: tier model {t['model']} missing from the model catalog")
-                tier = {"model": t["model"], "num_ctx": int(t["num_ctx"]), "busy_ok": bool(t.get("busy_ok", False))}
+            for i, t in enumerate(r["tiers"]):
+                tier = _role_tier(f"roles.{rname}.tiers[{i}]", t, self.models)
+                if failed(tier):
+                    return tier
                 if (self.models[t["model"]] or {}).get("cloud"):
                     tier["cloud"] = self.models[t["model"]]["cloud"]   # Stage 5: Cloud tier
                 tiers.append(tier)
@@ -803,13 +807,18 @@ class Config:
             for kind in ("canary", "shadow"):   # Stage 6: Measure candidate model with real traffic
                 spec = r.get(kind)
                 if spec:
-                    if spec.get("model") not in self.models:
-                        return invalid(f"role {rname}: {kind} model {spec.get('model')} missing from the model catalog")
-                    pct = float(spec.get("percent", 0))
+                    where = f"roles.{rname}.{kind}"
+                    # num_ctx may be left out here: the candidate then gets the context of the role's first tier
+                    inherited = tiers[0]["num_ctx"] if tiers else None
+                    candidate = _role_tier(where, {"num_ctx": inherited, **spec}, self.models)
+                    if failed(candidate):
+                        return candidate
+                    pct = number(spec.get("percent", 0), f"{where}.percent")
+                    if failed(pct):
+                        return pct
                     if not 0 <= pct <= 100:
                         return invalid(f"role {rname}: {kind}.percent must be between 0 and 100")
-                    role[kind] = {"model": spec["model"], "num_ctx": int(spec.get("num_ctx", tiers[0]["num_ctx"])), "percent": pct,
-                                  "busy_ok": bool(spec.get("busy_ok", False))}
+                    role[kind] = {**candidate, "percent": pct}
             self.roles[exposed] = role
 
     def _parse_decision(self, de):
@@ -961,6 +970,24 @@ def settings_view(lang="de"):
     cost_keys.normalize_tree(base)
     block = cost_keys.normalize_settings(ov.get("settings") or {})
     return settings_mod.view(state.CFG, base, {} if failed(block) else block, lang=lang)
+
+
+def _role_tier(where, t, catalog):
+    """One tier of a role (also a canary or shadow candidate) as {model, num_ctx, busy_ok}, or a Problem naming `where`.
+    Every tier names its context size, a cloud tier too: requests with min_context are matched against it (ADR-0156)."""
+    if not isinstance(t, dict):
+        return invalid(f"{where}: must be a mapping {{model, num_ctx}}")
+    model = t.get("model")
+    if not isinstance(model, str) or not model:
+        return invalid(f"{where}: model missing - a tier names a model from the catalog")
+    if model not in catalog:
+        return invalid(f"{where}: model {model} missing from the model catalog")
+    if t.get("num_ctx") is None:
+        return invalid(f"{where}: num_ctx missing - every tier names its context size, a cloud tier too (ADR-0156)")
+    ctx = number(t["num_ctx"], f"{where}.num_ctx", integer=True)
+    if failed(ctx):
+        return ctx
+    return {"model": model, "num_ctx": ctx, "busy_ok": bool(t.get("busy_ok", False))}
 
 
 def role_options(role, raw):
