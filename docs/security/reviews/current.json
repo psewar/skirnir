@@ -2,85 +2,24 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "cede1dd99fb01b66232bc9c00492f60dc800bf05",
- "change_digest": "4a3accb6dc94f63b1af5119df2aa71efced9cbb8c86b5ff411515ee98a282777",
+ "base_sha": "bd40e2ac98fce81d6a8cf54ec7ce9b3759b03e61",
+ "change_digest": "fc3bd38d6c329ea73f52a67afface3cbca55f746e26eb42c849810b7a8122df9",
  "reviewed_paths": [
-  ".gitignore",
-  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "README.de.md",
-  "README.md",
-  "design/proxy-hosting.md",
-  "docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md",
   "docs/adr/0154-the-router-runs-on-iis-as-a-self-contained-package.md",
   "docs/adr/0155-a-forwarded-client-address-may-carry-a-port.md",
   "docs/adr/README.md",
-  "docs/install-router.de.md",
-  "docs/install-router.md",
-  "docs/security/risk-register.json",
-  "docs/security/threat-model.de.md",
-  "docs/security/threat-model.md",
-  "docs/security/reviews/current.json",
-  "router/config.example.yaml",
-  "router/iis/config.iis.yaml",
-  "router/iis/package.py",
-  "router/iis/python-embed.json",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/hosting.py",
-  "test/selftest_iis_package.py",
-  "test/selftest_proxy_hosting.py",
-  "test/smoke_iis_package.py",
-  "router/Dockerfile",
-  "router/requirements.txt",
-  "router/requirements-container-lock.txt",
-  "router/skirnir_router/auth.py",
-  "router/skirnir_router/registry.py",
-  "tools/security/lock_requirements.py",
-  "test/check_pinned_references.py"
+  "docs/security/reviews/current.json"
  ],
- "risk_ids": [
-  "TM-01",
-  "TM-03",
-  "TM-16"
- ],
- "boundaries": [
-  "B1",
-  "B2",
-  "B8",
-  "B9"
- ],
- "summary": "Router 0.46.0. (1) Forwarded entries with a port (ADR-0155, B1/B2, TM-01/TM-03): hosting.forwarded_host maps IPv4:port, [IPv6]:port and [IPv6] to the address and then requires ip_address() to parse it; a port above 65535, an empty port, unbalanced brackets, names, networks and 'unknown' still give no address. The trust walk of ADR-0153 is unchanged: only a trusted peer's header is read, trusted entries (also in brackets or with a port) are skipped from the right, the first other entry is the client, a malformed entry ends the walk with no address. A client can still not choose its address unless the proxy passes the client's own header through, which remains the documented operator requirement. The bracket form admits IPv4 inside brackets ([127.0.0.1]:4711), which is then treated as that IPv4 address (a trusted proxy entry is skipped as before, tested). (2) IIS package (ADR-0154, B8/B9, TM-16): router/iis/package.py downloads the embeddable CPython only from the python.org URL of the pinned version and refuses it unless its SHA-256 equals python-embed.json (taken from python.org's release-file API); it installs router/requirements-container-lock.txt with --require-hashes --no-deps --only-binary=:all: --no-compile for win_amd64, dropping only entries router/requirements.txt marks sys_platform != win32 (uvloop); no new lock, no new dependency source. The ._pth lists only python3XX.zip, the interpreter folder, Lib/site-packages and ../router, without import site, so PYTHONPATH and user site folders are not read (sys.flags.isolated=1 observed). MANIFEST.sha256 covers every file; verify reports missing, changed and added files and ignores only __pycache__/*.pyc (the rendered web.config sets PYTHONDONTWRITEBYTECODE, and the smoke test shows the manifest unchanged after a run). web-config loads the router configuration through the router's own parser and refuses unless hosting.mode is proxy with the listener the variant needs; paths are written with quoteattr (escaping tested with '&'); a configuration path with a double quote is refused for the process variants because it ends up inside the arguments attribute's quoted argument. The rendered web.config contains no secrets. BUILD-INFO.json and the zip contain no host-specific data except the optional source commit. (3) Workflow change, flagged for maintainer review: ci.yml adds selftest_iis_package to the list and a job iis-package on windows-latest with the already pinned checkout and setup-python actions (persist-credentials false); it downloads from python.org and PyPI under the pins above and runs the package's smoke test; no secrets, no publication. (4) YAML examples now quote the IPv6 loopback network; unquoted, yaml cannot parse it in a flow list (found when the starting configuration failed to load). No finding remains open.",
+ "risk_ids": [],
+ "boundaries": [],
+ "summary": "Documentation only, release preparation. (1) CHANGELOG: the entries for router 0.45.0 and 0.46.0 were written as headings named v0.45.0/v0.46.0, which collide with existing tag numbers (tags and router versions are numbered separately); they become the table rows for the next tags v0.50.0 (router 0.45.0) and v0.51.0 (router 0.46.0), agent 0.37.0 unchanged, with the same facts. (2) ADR-0154 and ADR-0155 change status from proposed to accepted after their implementation was merged (maintainer's decision); 'Proposed option' reads 'Chosen option'; the index is regenerated. No code, configuration, workflow or dependency change; no trust boundary moves.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_proxy_hosting.py",
+   "command": "python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "21 tests: ported and bracketed entries give their address, also in a chain with a ported trusted proxy; a port above 65535, an empty port, unbalanced brackets, names, networks give no address; all earlier rejected cases still rejected."
-  },
-  {
-   "command": "python test/selftest_iis_package.py",
-   "result": "passed",
-   "evidence": "10 tests: pin shape, program files equal the Dockerfile COPY list, Windows lock drops exactly uvloop and keeps every hash block, closed ._pth, three web.config variants parsed (unbuffered, timeout > 600 s, body limit, escaping), configuration check per variant and the CLI refusal with empty stdout, manifest detects changed/missing/added files and ignores bytecode."
-  },
-  {
-   "command": "python router/iis/package.py build (Windows, local) and python\\python.exe test\\smoke_iis_package.py <package>",
-   "result": "passed",
-   "evidence": "router 0.46.0, Python 3.14.10 (hash matched), 16 locked packages, 667 files; smoke 10/10: imports, --check, web-config and refusal, verify, start on ASPNETCORE_PORT, 401 then 200 for the UI under /control with a ported X-Forwarded-For, Ctrl+Break exit 0, manifest unchanged after the run."
-  },
-  {
-   "command": "every python test/selftest_*.py named in .github/workflows (Windows, local venv)",
-   "result": "passed",
-   "evidence": "99 run, 94 passed; the same 5 as on unchanged main fail on this Windows host (selftest_init, selftest_key_rotation, selftest_log_hygiene, selftest_memory_review, selftest_threat_review: POSIX-specific); CI runs them on Linux."
-  },
-  {
-   "command": "python test/run_tests.py (end-to-end suite)",
-   "result": "passed",
-   "evidence": "0 failures."
-  },
-  {
-   "command": "ruff check . ; router.py --check config.example.yaml --pure ; check_adr_index ; check_control_flow ; check_pinned_references ; lock_requirements.py check ; review.py check --baseline-only",
-   "result": "passed",
-   "evidence": "all clean (155 ADRs, 0 control-flow findings, 0 pinned-reference findings, 0 lock problems, threat model and register valid)."
+   "evidence": "ADR index ok: 155 ADRs (after --write)."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -91,21 +30,9 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
-  },
-  {
-   "command": "IIS itself (ASP.NET Core Module, HttpPlatformHandler, ARR) in front of the package",
-   "result": "not_run",
-   "evidence": "no IIS on this host; the smoke test starts the packaged router the way the modules do (port in the environment variable, Ctrl+Break), and the XML is checked structurally. Module behaviour (buffering, WebSockets, header format, stop signal) must be confirmed on the first server."
-  },
-  {
-   "command": "CI job iis-package on windows-latest",
-   "result": "not_run",
-   "evidence": "runs on the pull request; the same build and smoke script passed locally on Windows."
   }
  ],
  "limitations": [
-  "The ASP.NET Core Module's and HttpPlatformHandler's exact X-Forwarded-For format and stop behaviour are taken from documentation and common reports; both the ported and the plain form are accepted, but a module that sends neither (or a different header) leaves requests without an address until client_address_header is set accordingly.",
-  "The embeddable CPython pin must be refreshed by hand when the 3.14 line gets security fixes; no automated freshness check covers python-embed.json yet.",
-  "The arr variant leaves process supervision to the operator (scheduled task or service wrapper); not tested."
+  "Documentation-only change; the reviewed code is unchanged since the review record of router 0.46.0."
  ]
 }
