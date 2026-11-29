@@ -2,32 +2,62 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "fd6e7a7c9fe7be62b3d0f1d3b7507c75305bc127",
- "change_digest": "18e96b53adc5f695fda23a87cb5330419f5d864173ff5212e2d8adb276032064",
+ "base_sha": "6946bdbd605f023945a1524205cc45c3da0ec5e4",
+ "change_digest": "77eac71c6bafde4f689368bb0afcba83b9579f5acf5b4cedc3bb7e6deb14a5a7",
  "reviewed_paths": [
-  "monitoring/compose.yaml",
+  "CHANGELOG.md",
+  "design/proxy-hosting.md",
+  "docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md",
+  "docs/adr/0157-the-router-can-run-under-a-base-path-behind-a-proxy.md",
+  "docs/adr/README.md",
+  "docs/install-router.de.md",
+  "docs/install-router.md",
+  "router/config.example.yaml",
+  "router/iis/config.iis.yaml",
+  "router/iis/package.py",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/app.py",
+  "router/skirnir_router/auth.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/decision/local_llm.py",
+  "router/skirnir_router/hosting.py",
+  "router/skirnir_router/memory_gateway.py",
+  "router/skirnir_router/proxy.py",
+  "test/selftest_iis_package.py",
+  "test/selftest_proxy_hosting.py",
+  "test/smoke_iis_package.py",
   "docs/security/reviews/current.json",
-  "monitoring/README.md",
-  "test/check_pinned_references.py"
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/session_api.py"
  ],
  "risk_ids": [
-  "TM-16"
+  "TM-01",
+  "TM-02",
+  "TM-03",
+  "TM-08"
  ],
  "boundaries": [
-  "B9"
+  "B1",
+  "B2",
+  "B3"
  ],
- "summary": "Dependabot update of the optional monitoring stack, not the router or the agent: the Grafana image in monitoring/compose.yaml moves from 13.3.1 to 13.3.2 and stays pinned by digest (ADR-0055). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101 equals the one Docker Hub reports for grafana/grafana:13.3.2 (tag active, pushed 2026-11-24), so the pin names the official image of that release. Nothing else changes: the service keeps its non-root user, the admin password from a file secret, read-only provisioning, dashboard and secret mounts, restart policy and network; no new port, volume or environment variable. A patch release of the same minor version, no configuration migration.",
+ "summary": "Re-review of the whole pull request (router.hosting.base_path, ADR-0157) after a fix found in it. Finding fixed before publication (TM-08, availability): with a base path, app.mount made a new, empty web.Application the top-level app. aiohttp creates every request with the top-level application's client_max_size and ignores a sub-application's, so the API's 64 MiB limit no longer applied and every request body above aiohttp's default of 1 MiB raised HTTPRequestEntityTooLarge on read; read_json turns that into None, so an inference with an image or a long context answered 400 'invalid json' behind the base path. The root app now takes the API's limit (app.API_BODY_LIMIT, also used by build_apps); a client's max_body_mib still lowers it in the client middleware, and a body above 64 MiB is still refused (413). New test sends 2 MiB and 64 MiB + 1 through a real server under the base path (fails without the fix with 413). Previous review of this pull request, still valid for the unchanged parts: Router 0.47.0: router.hosting.base_path (ADR-0157), mode proxy only. (1) Routing (B1/B2): with a base path, app.mount mounts the API app (control app below its prefix) as a sub-application of an otherwise empty root app, so routing, middlewares (client authentication of the API app, Basic Auth/admin networks/CSRF/browser headers of the control app) and their order are those of ADR-0153 below the base; nothing answers outside it (tested: /api/tags and /control/v1/tunnel without base are 404). (2) Path semantics: every request.path use that decides something now uses hosting.app_path (path without base): EXEMPT_PATHS, error_format, NON_INFERENCE_ALLOWED, in_control/control_path (admin-networks /v1/ exemption, CSRF), memory gateway prefix, and the path proxy.route_request forwards to a node, so a node never receives the base path. Searched all request.path/rel_url/raw_path uses; the remaining ones are logs, audit lines and endswith checks (memory_review, memory_gateway suffixes) that are unaffected by a prefix. app_path strips only an exact base or base+'/', so /skirnir/devx stays unchanged (tested). Decoded-versus-routing path: app_path uses the decoded request.path like the existing checks; an encoded slash in the base or the control prefix makes routing fail to the 404 of the root app, so no protected handler is reached with an exemption computed from a differently decoded path (same reasoning as ADR-0143's dot-segment tests; aiohttp does not normalise dot segments, so /api/version/.. is not exempt). (3) Self-calls (UI Try it, load test, local LLM decision engine) use hosting.self_url, which keeps loopback and the listener port and adds the base path; the internal identity rule (loopback peer, no forwarded header) is unchanged. (4) Configuration: base_path is validated (1-4 lower-case segments, first character alphanumeric, so '..' cannot be a segment; no trailing slash), only in mode proxy; it is not in settings.EDITABLE. (5) package.py web.config adds <remove> for aspNetCore and httpPlatformHandler before its own handler so a parent site's ASP.NET Core handler does not take the application's requests (which would bypass the router entirely rather than weaken it). No finding. Merged origin/main (the Grafana 13.3.2 update of the monitoring stack, PR #223) into the branch to resolve the conflict in this record file; the reviewed change is unchanged.",
  "findings": [],
  "tests": [
   {
-   "command": "Docker Hub registry lookup of grafana/grafana:13.3.2",
+   "command": "python test/selftest_proxy_hosting.py",
    "result": "passed",
-   "evidence": "hub.docker.com tag API: digest sha256:81556409... equals the pinned digest; tag_status active."
+   "evidence": "26 tests incl. the new body-limit test under the base path (2 MiB answered 200 with all bytes, 64 MiB + 1 refused 413); without the fix the new test fails with 413 for 2 MiB."
   },
   {
-   "command": "python test/check_pinned_references.py",
+   "command": "every python test/... and tools/... command of all workflows (Windows), ruff, check_control_flow",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "110 commands, 1 failed: lock_requirements.py outdated refuses Windows by design; ruff and check_control_flow (0 findings) pass."
+  },
+  {
+   "command": "python test/run_tests.py (end-to-end suite)",
+   "result": "passed",
+   "evidence": "337 PASS, 0 failures."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -40,12 +70,14 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "start of the monitoring stack with the new image",
+   "command": "router/iis/package.py build + smoke_iis_package.py; IIS application below an existing site",
    "result": "not_run",
-   "evidence": "the monitoring stack runs only in the operator's deployment; CI does not start it."
+   "evidence": "not repeated in this re-review (the fix touches only app.mount's root app, not the package); the previous record at 1608167 reported the package smoke as passed, CI's IIS package job runs it again."
   }
  ],
  "limitations": [
-  "The new Grafana image was not started; its behaviour with the provisioned dashboards is confirmed only by the next deployment of the monitoring stack."
+  "IIS was not run here; that IIS forwards the full application path to the process (ASP.NET Core Module out of process, HttpPlatformHandler) is taken from their documented behaviour and confirmed only by the first deployment.",
+  "The base path is case-sensitive in the router; IIS matches applications case-insensitively (documented in ADR-0157).",
+  "The body-limit test uses a probe route on bare applications mounted by app.mount, not the full router with nodes."
  ]
 }

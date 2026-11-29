@@ -7,7 +7,8 @@ decision-makers: maintainer (drafted by Claude, accepted with the implementation
 # The router can run behind a reverse proxy on one loopback port
 
 > Refined by [ADR-0155](0155-a-forwarded-client-address-may-carry-a-port.md) (forwarded entries with a port); IIS
-> package: [ADR-0154](0154-the-router-runs-on-iis-as-a-self-contained-package.md).
+> package: [ADR-0154](0154-the-router-runs-on-iis-as-a-self-contained-package.md); base path:
+> [ADR-0157](0157-the-router-can-run-under-a-base-path-behind-a-proxy.md).
 > Design: [design/proxy-hosting.md](../../design/proxy-hosting.md). Threats: TM-01 (IP identities), TM-02 (local reverse
 > proxy), TM-03 (admin access). Related: [ADR-0007](0007-tls-on-every-link.md),
 > [ADR-0053](0053-control-port-requires-users-even-on-loopback.md),

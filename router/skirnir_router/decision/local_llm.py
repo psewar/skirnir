@@ -14,8 +14,7 @@ import time
 
 from aiohttp import ClientError, ClientTimeout
 
-from .. import state
-from ..common import split_listen
+from .. import hosting, state
 from ..outcome import Problem
 from .base import DecisionEngine, DecisionRequest, DecisionResult, engine_failed
 
@@ -45,8 +44,7 @@ class LocalLLMEngine(DecisionEngine):
         self.descriptions = descriptions or {}
 
     def _url(self):
-        _, port = split_listen(state.CFG.listen)
-        return f"{'https' if state.CFG.api_tls else 'http'}://127.0.0.1:{port}/api/chat"
+        return hosting.self_url("/api/chat")   # behind a proxy also under router.hosting.base_path (ADR-0157)
 
     async def decide(self, req: DecisionRequest) -> DecisionResult | Problem:
         t0 = time.perf_counter()

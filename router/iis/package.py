@@ -243,7 +243,10 @@ def web_config(variant, config_path, logs, listen=None):
         module, element = ("AspNetCoreModuleV2", "aspNetCore") if variant == "ancm" else ("httpPlatformHandler", "httpPlatform")
         extra = ' hostingModel="outofprocess" shutdownTimeLimit="30"' if variant == "ancm" else ' startupRetryCount="3" processesPerApplication="1"'
         stdout = os.path.join(logs, "stdout")
-        inner = (f'<handlers><add name="skirnir-router" path="*" verb="*" modules="{module}" resourceType="Unspecified" '
+        # As an application below another site (base_path, ADR-0157) the parent's handlers are inherited; an ASP.NET Core
+        # or HttpPlatformHandler parent would otherwise answer first. Removing an absent entry is allowed.
+        inner = ('<handlers><remove name="aspNetCore" /><remove name="httpPlatformHandler" />'
+                 f'<add name="skirnir-router" path="*" verb="*" modules="{module}" resourceType="Unspecified" '
                  f'responseBufferLimit="0" /></handlers>'
                  f'<{element} processPath=".\\python\\python.exe" arguments={quoteattr(args)} startupTimeLimit="120" '
                  f'requestTimeout="00:15:00" stdoutLogEnabled="true" stdoutLogFile={quoteattr(stdout)}{extra}>'

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import admission, auth, fallback_observation, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, scheduler, state, toolcall_rescue, wakers
+from . import admission, auth, fallback_observation, hosting, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, scheduler, state, toolcall_rescue, wakers
 from . import request as request_mod
 from .common import VERSION, GIB, log, ollama_error, read_json
 from .outcome import Problem, bad_gateway, failed
@@ -50,7 +50,7 @@ async def handle_infer(request):
     body = await read_json(request)
     if body is None:
         return ollama_error(400, "invalid json")
-    return await route_request(request, request.path, body)
+    return await route_request(request, hosting.app_path(request), body)   # the node's path, without a base path (ADR-0157)
 
 
 async def route_request(request, path, body, shape=None, err=ollama_error):
