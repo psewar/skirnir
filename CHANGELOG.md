@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.45.0 (router 0.45.0; agent unchanged)
+
+- **Behind a reverse proxy** (ADR-0153, TM-02/TM-03): new optional `router.hosting` with `mode: proxy` runs the router as
+  an application of a web server that owns the public port and the certificate (IIS, nginx, an ingress). One loopback
+  listener serves the API at the root and the control app (web UI, `/admin/*`, `/metrics`, agent tunnel) under
+  `control_prefix` (default `/control`); agents set `router.url: https://<host>/control`. IP client identities, admin
+  and enrollment networks and the login failure counter use the client address from `client_address_header` (default
+  `X-Forwarded-For`), read only when the socket peer lies in `trusted_proxies` and taken as the right-most entry that is
+  no trusted proxy; without a usable entry a request has no address. The configuration refuses, in this mode, a
+  non-loopback listener, `api_tls`/`control_tls`, `allow_unauthenticated_loopback`, missing control users, empty
+  `trusted_proxies`, a prefix the API uses and IP identities on loopback or a proxy. The router locks `router.lock` in
+  `state_dir` against a second instance, and `--posture` reports `tls_terminated_by_proxy` (and `admin_from_any_network`
+  while `admin_networks` is empty, since the proxy publishes the admin part). Without `router.hosting`
+  nothing changes. Guide: `docs/install-router.md#behind-a-reverse-proxy`.
+- **Windows:** Ctrl+C and Ctrl+Break now end the router with its closing steps (tunnels closed, registry, usage and
+  metrics saved); `router.state_dir` accepts a drive path such as `D:\skirnir\state`.
+- **Web UI:** the page loads its icon and logo and calls `/admin/*` and `/metrics` relative to where it is served, so it
+  works under the control prefix; on its own port nothing changes.
+- New self-test `test/selftest_proxy_hosting.py` (in CI).
+
 ## Weekly lock freshness check (unreleased; router and agent unchanged)
 
 - The weekly *Security checks* run has a new job `python-lock-freshness` (also on manual dispatch, never on pushes or

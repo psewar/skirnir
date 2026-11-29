@@ -15,11 +15,11 @@ from aiohttp import ClientSession, web
 from . import admin, agentupdate, anthropic_api, auth, cloud, config, ha, metrics, nodes, ollamaupdate, openai_api, perf, poll, proxy, registry, state
 from . import decision, fallback_observation, memory, quiet, rerank, session_api, context_ops
 from .unexpected import unexpected_error_middleware
-from . import posture, process_view
+from . import hosting, posture, process_view
 from . import browser_headers
 from . import unload
 from .common import log, INFER_PATHS, FORBIDDEN_PATHS, split_listen
-from .outcome import failed
+from .outcome import failed, invalid
 
 # TCP keepalive on the API port: first probe after 60 s idle, then every 15 s; connection considered dead after 4 unanswered probes
 KEEPALIVE = (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4))
@@ -107,6 +107,25 @@ def build_apps():
     return api, ctl
 
 
+def mount(api, ctl):
+    """mode proxy (ADR-0153): one app for the one loopback listener. The API keeps its paths at the root, the control app
+    answers under the prefix with its own middlewares (Basic Auth, admin networks, browser headers); the API's client
+    authentication lets the prefix through (auth.client_auth_middleware). Returns the app, or a Problem when an API
+    route would lie under the prefix."""
+    prefix = state.CFG.hosting.control_prefix
+    clash = sorted(r.resource.canonical for r in api.router.routes()
+                   if r.resource is not None and (r.resource.canonical == prefix or r.resource.canonical.startswith(prefix + "/")))
+    if clash:
+        return invalid(f"router.hosting.control_prefix {prefix} is also an API path ({clash[0]})")
+
+    async def to_control_root(request):
+        return web.Response(status=308, headers={"Location": prefix + "/"})
+
+    api.router.add_get(prefix, to_control_root)
+    api.add_subapp(prefix, ctl)
+    return api
+
+
 def install_uvloop():
     """uvloop instead of the standard loop, if installed (Router-CT: python3-uvloop 0.17). Less CPU per connection/frame;
     on Windows (tests, dev env) uvloop is unavailable -> standard loop remains."""
@@ -129,6 +148,13 @@ async def main(cfg_path):
         log.error("router does not start: state folder %s is missing or not writable by this process "
                   "(router.state_dir, ADR-0086)", cfg.state_dir)
         sys.exit(2)
+    if cfg.hosting.proxied:
+        # ADR-0153: a host's overlapping restart could start a second router on the same state folder
+        lock = hosting.acquire_lock(cfg.state_dir)
+        if failed(lock):
+            log.error("router does not start: %s", lock.message)
+            sys.exit(2)
+        state.HOSTING_LOCK = lock   # held, never read: the lock lasts as long as the file stays open
     # ADR-0064: what the configuration allows, as facts on every start; ADR-0083: also with this process's file-system view
     lines, summary = posture.report(cfg, view=process_view.ProcessView.current())
     for line in lines:
@@ -165,7 +191,7 @@ async def main(cfg_path):
         ctl_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctl_ssl.minimum_version = ssl.TLSVersion.TLSv1_2
         ctl_ssl.load_cert_chain(state.CFG.control_tls[0], state.CFG.control_tls[1])
-    elif state.CFG.control_users:
+    elif state.CFG.control_users and not state.CFG.hosting.proxied:   # behind a proxy TLS ends there (ADR-0153)
         log.warning("basic auth without TLS: passwords cross the network in plain text (set control_tls)")
     if not state.CFG.control_users:
         log.warning("control_auth has no users: the control port answers 503%s (ADR-0053)",
@@ -174,8 +200,19 @@ async def main(cfg_path):
     if state.CFG.api_tls and ctl_ssl is None:
         log.error("api_tls: true needs control_tls (certificate) - router does not start")
         sys.exit(2)
-    for app, listen, sslctx, keepalive in ((api, state.CFG.listen, ctl_ssl if state.CFG.api_tls else None, True),
-                                           (ctl, state.CFG.control_listen, ctl_ssl, False)):
+    sites = ((api, state.CFG.listen, ctl_ssl if state.CFG.api_tls else None, True),
+             (ctl, state.CFG.control_listen, ctl_ssl, False))
+    if state.CFG.hosting.proxied:
+        # ADR-0153: one loopback listener for both; the proxy terminates TLS. Keepalive as on the API port.
+        both = mount(api, ctl)
+        if failed(both):
+            log.error("router does not start: %s", both.message)
+            sys.exit(2)
+        sites = ((both, state.CFG.hosting.listen, None, True),)
+        log.info("behind a reverse proxy: API at /, control app at %s/, client addresses from %s of %s",
+                 state.CFG.hosting.control_prefix, state.CFG.hosting.client_address_header,
+                 ", ".join(str(n) for n in state.CFG.hosting.trusted_proxies))
+    for app, listen, sslctx, keepalive in sites:
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         h, p = split_listen(listen)
@@ -206,10 +243,12 @@ async def main(cfg_path):
         decision.ensure()
         log.info("config reloaded")
 
-    if sys.platform != "win32":   # Windows (test env only): the event loop does not support signal handlers
+    if sys.platform != "win32":
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, stop.set)
         loop.add_signal_handler(signal.SIGHUP, on_hup)
+    else:   # the Windows event loop has no signal handlers; console stop events end the router cleanly (ADR-0153)
+        hosting.install_stop_handlers(loop, stop)
     await stop.wait()
     if ha_pub:
         ha_pub.stop()

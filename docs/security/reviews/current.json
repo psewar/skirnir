@@ -3,53 +3,98 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "47a634e691603259cc2e3bfbafa1bd309e416de9",
- "change_digest": "16f0dafc156357cfa567de322538ab9202643779a2d3a16c5d452c326610c690",
+ "change_digest": "1b0dc1eeafad86ba0db6d422abbb174d8ef40f0d6194c91291b95916c9600846",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
+  "CHANGELOG.md",
+  "README.de.md",
+  "README.md",
   "design/proxy-hosting.md",
   "docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md",
   "docs/adr/README.md",
+  "docs/install-router.de.md",
+  "docs/install-router.md",
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md",
   "docs/security/reviews/current.json",
+  "router/config.example.yaml",
   "router/skirnir_router/app.py",
   "router/skirnir_router/auth.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/hosting.py",
+  "router/skirnir_router/posture.py",
   "router/skirnir_router/registry.py",
-  "router/skirnir_router/agentupdate.py",
-  "router/skirnir_router/metrics.py",
-  "router/skirnir_router/poll.py",
+  "router/skirnir_router/state.py",
   "router/ui.html",
+  "router/ui.js",
+  "test/selftest_proxy_hosting.py",
+  "router/skirnir_router/browser_headers.py",
+  "router/skirnir_router/values.py",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/decision/local_llm.py",
+  "router/skirnir_router/settings.py",
+  "router/Dockerfile",
+  "router/install.sh",
   "agent/tunnel.go",
-  "docs/adr/0007-tls-on-every-link.md",
-  "docs/adr/0053-control-port-requires-users-even-on-loopback.md",
-  "docs/adr/0136-new-agents-enroll-only-from-configured-networks.md",
-  "docs/adr/0143-the-admin-part-of-the-control-port-answers-only-configured-networks.md",
-  "docs/security/threat-model.md"
+  "test/selftest_admin_networks.py"
  ],
  "risk_ids": [
   "TM-01",
   "TM-02",
-  "TM-03"
+  "TM-03",
+  "TM-07"
  ],
  "boundaries": [
   "B1",
   "B2",
   "B3"
  ],
- "summary": "Documentation only: a proposed design (design/proxy-hosting.md) and a proposed ADR-0153 for running the router behind a reverse proxy on one loopback port, plus the regenerated ADR index. No code, configuration, dependency, workflow or review-policy file changes, so no runtime behaviour changes. Because the proposal moves trust boundaries once implemented, the design itself was checked against the current code: every use of the socket peer (auth.resolve_client IP identities and the internal-token loopback rule, client_auth_middleware unauthenticated statistics, basic_auth_middleware admin_networks, the ADR-0053 loopback switch and the login failure counter, registry enrollment networks and tunnel address) is listed with its proxy behaviour. The proposal closes the dangerous combinations at configuration load: behind a local proxy every request is loopback, so ADR-0053's allow_unauthenticated_loopback would open Control to all proxied traffic (TM-02) and is refused in proxy mode; forwarded headers are trusted only from configured proxy addresses and only the right-most untrusted address is used, so a client cannot choose its address to pass admin or enrollment networks (TM-03, B3); IP identities on loopback or proxy addresses are refused (TM-01); the listener must be loopback so the header cannot be forged by direct access; control users are required. The single-port layout keeps the control app under a fixed prefix because the API's /v1/{rest} catch-all would otherwise match /v1/tunnel (checked in app.build_apps); each app keeps its own middleware. The agent appends /v1/tunnel to router.url (agent/tunnel.go) and agent download links come from public_url (agentupdate.py), so the prefix needs no agent change. The documented trade-off that TLS ends at the proxy (ADR-0007) is stated as a consequence. No finding is introduced by this change.",
- "findings": [],
+ "summary": "Router 0.45.0 implements ADR-0153 (accepted): optional router.hosting.mode proxy. Traced: (1) Client address (B1/B2/B3): hosting.client_address replaces every use of the socket peer found by search (auth.resolve_client IP identities, unauthenticated-source statistics, basic_auth_middleware admin networks and the login failure counter, registry enrollment networks, tunnel log and registered address); in standalone it returns the socket peer, so nothing changes there. In proxy the header is read only when the peer lies in trusted_proxies, walked from the right skipping trusted entries; no header, a port, brackets, a network, 'unknown' or only trusted entries give no address (fail closed: no IP identity, outside every network list). The internal UI identity additionally requires that no trusted proxy forwarded the request. (2) Routing (B1/B2): the control app is mounted with add_subapp under the prefix; aiohttp runs the root app's middlewares too, so client_auth_middleware lets the prefix through and the control app's own basic_auth_middleware (users, admin networks, CSRF on /admin/ via the prefix-free path) and browser headers apply. A path whose decoded form starts with the prefix but whose routing form does not (encoded slash) resolves to 404, never to an API handler; the prefix-free path keeps ADR-0143's /v1/ exemption semantics unchanged; dot segments and encoded slashes under the prefix resolve to no admin handler (tested). An API route under the prefix stops the start. (3) Configuration (TM-02): proxy refuses a non-loopback listener (a client reaching it directly could forge the header), api_tls/control_tls, allow_unauthenticated_loopback (every proxied request is loopback, ADR-0053), missing control users, empty trusted_proxies, API prefixes, and IP identities on loopback or a proxy; the check runs on every reload, so the web UI's client edits cannot add such an identity; router.hosting is not in settings.EDITABLE. (4) Finding fixed before publication: in proxy the listener is loopback, so the posture report would never have named an admin part open to every network although the proxy publishes it; admin_from_any_network now also fires in proxy without admin_networks (tested). The misleading 'basic auth without TLS' start warning is not logged in proxy. (5) Process: an exclusive lock on router.lock in state_dir (flock/msvcrt) refuses a second instance in proxy; on Windows SIGINT/SIGBREAK set the stop event so the closing saves run; state_dir accepts a Windows drive path (os.path.isabs), unchanged on POSIX. (6) Web UI: assets relative and fetches prefixed with the page's folder; CSP unchanged (connect-src 'self'). (7) ci.yml only adds the new self-test to the existing list; flagged for maintainer review as a workflow change. Residual, documented as operating requirement: a proxy that passes a client's X-Forwarded-For through without appending its own entry lets the client choose its address; a proxy that omits the header makes all its clients share the '?' failure-counter key.",
+ "findings": [
+  {
+   "id": "posture-proxy-admin-open",
+   "evidence": "posture.findings only reported admin_from_any_network for a non-loopback control listener; in mode proxy the listener is always loopback while the proxy publishes the admin part.",
+   "resolution": "admin_from_any_network also fires when hosting is proxy and admin_networks is empty; test_the_report_names_tls_at_the_proxy asserts it and its absence with a list.",
+   "disposition": "fixed"
+  }
+ ],
  "tests": [
   {
-   "command": "python test/check_adr_index.py",
+   "command": "python test/selftest_proxy_hosting.py",
    "result": "passed",
-   "evidence": "ADR index ok: 153 ADRs (after --write)."
+   "evidence": "20 tests (Windows): client address rules incl. spoofed left-most entry, ports, brackets, repeated header lines; admin networks and agents' paths under the prefix; per-client failure counter (429 for one, other client allowed); CSRF under the prefix; IP identity and internal token; enrollment refusal; every configuration refusal; mounted route table; API route under prefix refused; lock; Windows stop handler; posture."
+  },
+  {
+   "command": "every python test/selftest_*.py named in .github/workflows (Windows, local venv from requirements-ci-lock without uvloop)",
+   "result": "passed",
+   "evidence": "98 run, 93 passed; selftest_init, selftest_key_rotation, selftest_log_hygiene, selftest_memory_review and selftest_threat_review fail identically on an unchanged origin/main worktree on this Windows host (POSIX-specific checks), so they are environment failures, not caused by this change; CI runs them on Linux."
+  },
+  {
+   "command": "python test/run_tests.py (end-to-end suite, standalone mode)",
+   "result": "passed",
+   "evidence": "0 failures, run twice (before and after the posture fix)."
+  },
+  {
+   "command": "live smoke test: router in mode proxy on Windows with listen_env port, requests with and without X-Forwarded-For, WebSocket tunnel, second instance, Ctrl+Break",
+   "result": "passed",
+   "evidence": "18/18: 308 /control -> /control/; UI and ui.js under the prefix with CSP; 403 outside admin_networks, 403 for a spoofed left-most address and for a header-less request; 200 inside with login, 401 Basic without; API 401 Bearer without token, 200 with token; tunnel challenge under the prefix, none at the root; audit and tunnel log show the forwarded addresses; second instance exits 2 (router.lock is locked); Ctrl+Break exit 0 with usage.json saved. Script kept outside the repository (synthetic credentials)."
+  },
+  {
+   "command": "ruff check . ; python router/router.py --check router/config.example.yaml --pure ; config.minimal.yaml ; python test/selftest_control_flow.py && python test/check_control_flow.py ; python test/check_adr_index.py ; python test/check_pinned_references.py",
+   "result": "passed",
+   "evidence": "all clean; control flow 0 findings (the one new except carries exception-ok: OS lock contention)."
+  },
+  {
+   "command": "python tools/security/review.py check --base HEAD --head HEAD --baseline-only",
+   "result": "passed",
+   "evidence": "threat model and risk register (TM-02 controls and test_refs updated) validate."
   },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "0 findings; manual review of the added lines found no private host names, addresses or identifiers (examples use example.org and loopback)."
-  },
-  {
-   "command": "python test/selftest_english_names.py",
-   "result": "not_run",
-   "evidence": "aiohttp is not installed in the local Python; the test checks router interface names, which this documentation-only change does not touch. CI runs it."
+   "evidence": "first run flagged three private-range addresses (10.x) in the new self-test; replaced by documentation ranges (198.51.100.128/25 as a second trusted proxy network) and re-run after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -57,14 +102,14 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "planned test/selftest_proxy_hosting.py",
+   "command": "bash test/smoke_container.sh ; behind a real IIS, nginx or ingress",
    "result": "not_run",
-   "evidence": "the design names the rejected-case tests the implementation must bring; nothing is implemented yet."
+   "evidence": "no Docker/Podman rootful Linux environment used for the image smoke here and no IIS on this host; the image copies the whole skirnir_router package, so hosting.py is included. Proxy behaviour (buffering, WebSockets, timeouts, header) is documented as operator requirements."
   }
  ],
  "limitations": [
-  "Documentation-only review: the proposed behaviour is not implemented, so none of its controls exist or are tested yet; the implementing pull request needs its own review and the negative tests listed in the design.",
-  "IIS module behaviour (response buffering, WebSocket pass-through, request timeouts, stop notification, forwarded headers) comes from vendor documentation and community reports, not from a test; the design leaves it to a spike before ADR-0153 is accepted.",
-  "Session, memory and cloud paths were not re-traced; the proposal does not change them, but their address-based audit fields would also follow the new client-address helper."
+  "Tested on Windows only; Linux CI runs the self-tests and the end-to-end suite. The flock branch of acquire_lock runs in CI on Linux via selftest_proxy_hosting.",
+  "No real reverse proxy was placed in front: the smoke test played the proxy by sending X-Forwarded-For from loopback. Whether a given IIS/ARR, HttpPlatformHandler or nginx setup appends the header without a port, streams unbuffered and passes WebSockets must be verified per installation.",
+  "Session, memory and cloud handlers were not re-traced; they take client identity from the middleware and use no socket address themselves (searched)."
  ]
 }

@@ -404,12 +404,16 @@ function markDirty() {   // Punkt am Tab, solange etwas nicht gespeichert ist
 let rolesDirty = false;
 window.addEventListener('hashchange', () => showTab(location.hash.slice(1)));
 
+// Where the control app is mounted: '' on its own port, '/control' behind a reverse proxy (ADR-0153). The page is
+// served at the control app's root, so its folder is the base of every control path.
+const BASE = location.pathname.replace(/\/[^/]*$/, '');
+
 async function api(path, opts) {
   // Same-origin administrative requests opt into the CSRF guard.
   if (opts && opts.method && !['GET', 'HEAD', 'OPTIONS'].includes(opts.method.toUpperCase()) && path.startsWith('/admin/')) {
     opts = { ...opts, headers: { ...(opts.headers || {}), 'X-Skirnir-UI': '1' } };
   }
-  const r = await fetch(path, opts);
+  const r = await fetch(BASE + path, opts);
   const t = await r.text();
   let j; try { j = JSON.parse(t); } catch { j = { error: t }; }
   if (!r.ok) throw new Error(j.error || r.statusText);
@@ -871,7 +875,7 @@ function renderModelCharts(last, col) {   // hieß renderModels und verdeckte di
   donut('#ch-model-tokens', groupBy('skirnir_tokens_total', 'model', l => l.kind === 'completion'));
 }
 async function loadMetrics() {
-  try { const r = await fetch('/metrics'); if (r.ok) METRICS = parseMetrics(await r.text()); } catch {}
+  try { const r = await fetch(BASE + '/metrics'); if (r.ok) METRICS = parseMetrics(await r.text()); } catch {}
   try { USAGE = await api('/admin/usage'); } catch {}
 }
 

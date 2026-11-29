@@ -144,7 +144,9 @@ Das Startlog listet die Befunde der Posture-Prüfung (Zeilen `posture …`). Dan
   nicht antworten. Admin-Rechner, Prometheus und die Adresse eines Reverse-Proxys in `router.admin_networks` eintragen
   (CIDR, z. B. `[192.0.2.0/24, 127.0.0.1/32]`). Jede andere Adresse bekommt dann 403 vor der Anmeldung, `/v1/` (Tunnel,
   Agent-Binary, Heartbeat) bleibt erreichbar. `127.0.0.1/32` aufnehmen, wenn `deploy.py` oder ein lokaler Reverse-Proxy
-  vom Router-Host aus fragt; hinter einem Proxy sieht der Router dessen Adresse, dann dort segmentieren. Leer oder
+  vom Router-Host aus fragt. Ein einfacher Reverse-Proxy vor den beiden Ports lässt den Router dessen Adresse sehen,
+  dann dort segmentieren; mit `router.hosting.mode: proxy` gilt die Liste stattdessen für die weitergereichte
+  Client-Adresse (siehe [Hinter einem Reverse-Proxy](#hinter-einem-reverse-proxy)). Leer oder
   fehlend heißt jede Adresse, wie bisher. Ein `control_listen` auf Loopback braucht einen Loopback-Eintrag, sonst wird
   die Konfiguration abgelehnt. In `config.yaml` setzen; die Web-UI kann es nicht ändern ([ADR-0143](adr/0143-the-admin-part-of-the-control-port-answers-only-configured-networks.md), TM-03).
 
@@ -307,6 +309,49 @@ fügt PostgreSQL für `router.session_store` hinzu (Passwort in einer eigenen `p
 GPU-Knoten und verbinden sich wie bei jedem Router mit `https://<name>:11435`.
 
 Auf einem einzelnen Host braucht der Session-Store kein PostgreSQL: `SKIRNIR_SESSION_DSN=sqlite:///sessions.db` in `secrets.env` legt ihn als nur für den Besitzer lesbare Datei im Volume `state` ab (ADR-0114, das Image hat das `sqlite3` von Python); gesichert wird er wie `sessions.db` in [Betrieb](operations.de.md#was-sichern).
+
+## Hinter einem Reverse-Proxy
+
+Auf einem gemeinsam genutzten Webserver (IIS unter Windows, nginx, ein Kubernetes-Ingress) gehören der öffentliche
+Port und das Zertifikat dem Webserver. Mit `router.hosting.mode: proxy` läuft der Router dort als Anwendung auf einem
+Loopback-Port ([ADR-0153](adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md), Design:
+[proxy-hosting](../design/proxy-hosting.md)):
+
+```yaml
+router:
+  hosting:
+    mode: proxy
+    listen: 127.0.0.1:18434            # nur Loopback
+    # listen_env: HTTP_PLATFORM_PORT   # optional: der Port, den ein Hosting-Modul in dieser Umgebungsvariable übergibt
+    control_prefix: /control           # Vorgabe
+    trusted_proxies: [127.0.0.1/32, ::1/128]
+    client_address_header: X-Forwarded-For   # Vorgabe
+  public_url: https://ai.example.org/control
+```
+
+- **Pfade.** Die API bleibt an der Wurzel (`https://ai.example.org/api/...`, `/v1/...`), Clients nutzen also wie bisher
+  den Host des Proxys. Web-UI, `/admin/*`, `/metrics` und die Pfade der Agenten liegen unter dem Präfix: die UI unter
+  `https://ai.example.org/control/`, Agenten setzen `router.url: https://ai.example.org/control` und brauchen sonst
+  keine Änderung. `router.listen`, `router.control_listen` und die TLS-Einstellungen gelten in diesem Modus nicht.
+- **Client-Adresse.** Nur bei einer Anfrage, deren Socket-Gegenstelle in `trusted_proxies` liegt, wird der Header
+  gelesen; der Router nimmt darin die Adresse ganz rechts, die kein vertrauenswürdiger Proxy ist. IP-Identitäten,
+  `admin_networks`, `agent_enrollment_networks` und der Zähler für Fehlanmeldungen nutzen diese Adresse. Ein
+  vertrauenswürdiger Proxy ohne Header, oder mit einem Eintrag, der keine reine Adresse ist (ein Port, eckige Klammern,
+  `unknown`), ergibt keine Adresse: Eine solche Anfrage passt zu keiner IP-Identität und keiner Netzliste.
+- **Was die Konfiguration ablehnt**, in diesem Modus: einen Listener, der nicht wörtlich Loopback ist, `api_tls` oder
+  `control_tls`, `control_auth.allow_unauthenticated_loopback`, fehlende `control_auth.users`, leere `trusted_proxies`,
+  ein Präfix, das die API nutzt (`/api`, `/v1`, `/rerank`, `/info`), und eine IP-Identität auf Loopback oder einem
+  vertrauenswürdigen Proxy.
+- **Ein Prozess.** Der Router sperrt `router.lock` in `state_dir` und startet nicht als zweite Instanz auf demselben
+  Ordner. Unter Windows beenden Strg+C und Strg+Pause ihn mit seinen Abschlussschritten; ein Stopp ohne Vorwarnung
+  verliert höchstens das letzte Speicherintervall von Nutzung und Metriken.
+- **Was der Proxy leisten muss** (der Router kann es nicht prüfen): Antworten ungepuffert durchreichen (Streaming),
+  Anfragen von mindestens `request_timeout_s` (600 s) erlauben, WebSockets durchreichen (der Agent-Tunnel; IIS braucht
+  sein Feature *WebSocket-Protokoll*), die Anfrage zum Router schließen, wenn der Client abbricht, den Header mit der
+  Client-Adresse ohne Port setzen oder anhängen, Bodys bis 64 MiB annehmen und genau einen Router-Prozess ohne
+  Leerlauf-Abschaltung und ohne überlappende Neustarts betreiben.
+- `router.py --posture` meldet `tls_terminated_by_proxy` mit den vertrauenswürdigen Proxys und `admin_from_any_network`,
+  bis `admin_networks` die Admin-Rechner nennt: Der Proxy macht den Admin-Teil für alle erreichbar, die er bedient.
 
 ## Sicherheits-Checkliste
 

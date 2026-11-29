@@ -30,12 +30,13 @@
       "priority": "P1",
       "status": "mitigated",
       "scenario": "Proxy enters the unauthenticated loopback exception.",
-      "controls": "A control port without users answers 503, also on loopback (ADR-0053); unauthenticated loopback only with the boolean control_auth.allow_unauthenticated_loopback, a literal loopback listener and a loopback peer; a start warning names the state.",
-      "next_action": "Keep the regression in CI; deployments behind a proxy configure Control users and TLS.",
+      "controls": "A control port without users answers 503, also on loopback (ADR-0053); unauthenticated loopback only with the boolean control_auth.allow_unauthenticated_loopback, a literal loopback listener and a loopback peer; a start warning names the state. Since router 0.45.0 (ADR-0153) router.hosting.mode proxy refuses that switch, requires Control users and a loopback listener, and takes client addresses only from configured trusted proxies (right-most untrusted entry, none without the header).",
+      "next_action": "Keep the regression in CI; deployments behind a proxy use router.hosting.mode proxy (or configure Control users and TLS) and make the proxy set or append the client address header.",
       "owner_role": "maintainer and operator",
       "test_refs": [
         "test/selftest_security.py",
-        "test/selftest_config_load.py"
+        "test/selftest_config_load.py",
+        "test/selftest_proxy_hosting.py"
       ],
       "validation_gap": "V2: a real reverse-proxy topology is not part of CI; the unit tests model its loopback peer.",
       "evidence": "selftest_security: loopback peer without users is refused (503, handler not called) unless the switch is set; the switch does not open remote peers or a wildcard listener; the check fails against router 0.18.2."

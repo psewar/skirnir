@@ -1,123 +1,110 @@
 # Hosting behind a reverse proxy
 
-> Status: proposal, not implemented. Decision and reasons: [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md).
+> Decision and reasons: [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md).
+> Operator guide: [install-router](../docs/install-router.md#behind-a-reverse-proxy). Code: `router/skirnir_router/hosting.py`.
 
-The router can run in two ways. **Standalone** (today, the default) owns its network edge: two listeners, its own TLS
-certificate, a service manager that sends it signals. **Behind a proxy** it runs as an application of a web server
-that owns the public port and the certificate and starts the router process: IIS on a shared Windows server, nginx,
-or a Kubernetes ingress. Routing, roles, the agent protocol and the client APIs are the same in both; only the edge
-differs.
+The router runs in one of two ways. **Standalone** (the default) owns its network edge: two listeners, its own TLS
+certificate, a service manager that sends it signals. **Behind a proxy** it runs as an application of a web server that
+owns the public port and the certificate and starts the router process: IIS on a shared Windows server, nginx, or a
+Kubernetes ingress. Routing, roles, the agent protocol and the client APIs are the same in both; only the edge differs.
 
 ## The two profiles
 
 | | `standalone` | `proxy` |
 |---|---|---|
-| Listeners | API `listen` (11434) and control `control_listen` (11435) | one loopback listener; host and port from the configuration or an environment variable the host sets |
-| Paths | API and control both at `/` on their own port | API at `/`, control app under `/control` |
+| Listeners | API `listen` (11434) and control `control_listen` (11435) | one loopback listener (`hosting.listen`, port optionally from `listen_env`) |
+| Paths | API and control both at `/` on their own port | API at `/`, control app under `control_prefix` |
 | TLS | router (`control_tls`, `api_tls`) | the proxy; plain HTTP on loopback |
-| Client address | socket peer | socket peer, or the forwarded address when the peer is a trusted proxy |
-| Process | systemd unit or container; SIGTERM/SIGHUP | started by the web server or a service manager; console stop events on Windows |
+| Client address | socket peer | forwarded address when the peer is a trusted proxy |
+| Instances | one per unit | one per state folder (`router.lock`) |
 | Public URL | `https://router.example.org:11435` | `https://ai.example.org/control` |
 
-```yaml
-router:
-  hosting:
-    mode: proxy                     # standalone (default) | proxy
-    listen: 127.0.0.1:18434         # loopback only; or listen_env names a variable with the port
-    listen_env: HTTP_PLATFORM_PORT  # optional: port given by the hosting module
-    control_prefix: /control        # fixed path of the control app on the shared port
-    trusted_proxies: [127.0.0.1/32, ::1/128]
-    client_address_header: X-Forwarded-For
-  public_url: https://ai.example.org/control
-```
-
-Without `hosting`, or with `mode: standalone`, nothing changes.
+In `proxy` the configuration sets `listen` and `control_listen` to the one listener, so everything that calls the
+router itself (the UI's *Try it* and load test, the decision engine's local LLM) reaches it without change.
 
 ## One port, two audiences
 
-The control app is mounted under `control_prefix`; the API keeps its paths at the root, so Ollama, OpenAI and
-Anthropic clients use the proxy's host as before (`https://ai.example.org`, `https://ai.example.org/v1`).
+`app.mount` adds the control app as a sub-application under the prefix. Each app keeps its middlewares: the control
+paths keep Basic Auth, the admin networks, the CSRF guard and the browser headers; the API paths keep client
+authentication, which lets the prefix through (`hosting.in_control`).
 
 | Audience | Paths |
 |---|---|
-| Clients | `/`, `/api/*`, `/v1/*` (OpenAI, Anthropic `/v1/messages`), `/rerank`, `/info`, session and memory paths |
-| Operators | `/control/` (UI and its files), `/control/admin/*`, `/control/metrics` |
+| Clients | `/`, `/api/*`, `/v1/*` (OpenAI, Anthropic `/v1/messages`, sessions and memory under `/v1/skirnir`), `/rerank`, `/info` |
+| Operators | `/control/` (UI and its files), `/control/admin/*`, `/control/metrics`; `/control` redirects to `/control/` |
 | Agents | `/control/v1/tunnel`, `/control/v1/agent/binary/{name}`, `/control/v1/heartbeat/{node}` |
 
-The prefix is needed because the API's `/v1/{rest}` catch-all would otherwise also take `/v1/tunnel`. Both apps keep
-their own middlewares, so the control paths keep Basic Auth, the admin networks and the browser headers, and the API
-paths keep client authentication.
+The prefix is needed because the API's `/v1/{rest}` catch-all would otherwise also take `/v1/tunnel`. It is one path
+segment that the API does not use (`/api`, `/v1`, `/rerank`, `/info` are refused), and `app.mount` refuses to start
+when a built API route lies under it.
 
-- **Agents** set `router.url: https://ai.example.org/control`. The agent appends `/v1/tunnel` to that URL, and the
-  router builds agent download links from `public_url`, so no agent change is needed.
-- **The web UI** builds every URL from one base (its `api()` helper and the few direct `fetch` calls), taken from the
-  path it was loaded from.
-- **The UI's self-call** (*Try it*, load test) goes straight to the loopback listener, not through the proxy, and keeps
-  the internal token's loopback rule.
+Inside the control app, path checks use `hosting.control_path`, the path without the prefix: the admin-networks
+exemption for `/v1/` and the CSRF guard for `/admin/`.
 
-A proxy that publishes the router under a sub-path (`https://www.example.org/ai/`) needs a base path in front of both
-parts. That is possible, but many Ollama clients assume the API at the host root, so a host name of its own for the
-router is the recommended layout.
+- **Agents** set `router.url` to the public URL including the prefix. The agent appends `/v1/tunnel`, and the router
+  builds agent download links from `public_url`, so no agent change is needed.
+- **The web UI** derives its base from the path it was loaded from (`BASE` in `ui.js`) and loads its icon and logo
+  relative to the page, so the same files work at `/` and under the prefix.
+
+The API stays at the host root because many Ollama clients assume it there; the router therefore wants a host name of
+its own on the proxy rather than a sub-path of another site.
 
 ## Client address
 
-Behind a proxy, the socket peer of every request is the proxy. The router therefore takes the address it checks from
-one helper:
+`hosting.client_address(request)` is the address every address-based check uses:
 
-1. If the socket peer is not in `trusted_proxies`, the client address is the socket peer. A forwarded header is
-   ignored.
-2. If it is, the router reads `client_address_header` and takes the right-most address that is not itself a trusted
-   proxy. Addresses further left were written by the client and are not used.
-3. If a trusted proxy sends no usable header, the request has no client address. It matches no IP client identity,
-   lies outside every network list, and is counted under a fixed key for the login failure counter.
+1. If the mode is `standalone` or the socket peer is not in `trusted_proxies`, it is the socket peer; a forwarded
+   header is ignored.
+2. Otherwise the router reads every `client_address_header` line, splits the entries, and walks them from the right,
+   skipping trusted proxies. The first other entry is the client address. Entries further left were written by the
+   client and are not used.
+3. No header, an entry that is no plain IP address (a port, brackets, a network, `unknown`), or only trusted entries:
+   no address (`""`). Such a request matches no IP identity and lies outside every network list.
 
-The helper replaces the direct use of the socket peer in:
-
-| Check | Today | Behind a proxy |
-|---|---|---|
-| IP client identities (`client_auth.clients.<c>.ip`) | socket peer | client address |
-| Unauthenticated-source statistics and audit | socket peer | client address |
-| Admin networks (ADR-0143) | socket peer | client address |
-| Login failure counter (5 per address and minute) | socket peer | client address; without it one attacker would lock every operator out |
-| Enrollment networks (ADR-0136) and the tunnel's logged address | socket peer | client address |
-| Internal token of the UI self-call | loopback peer | unchanged: the self-call does not pass the proxy |
+| Check | Uses |
+|---|---|
+| IP client identities (`client_auth.clients.<c>.ip`) | client address |
+| Unauthenticated-source statistics and audit | client address |
+| Admin networks (ADR-0143) | client address |
+| Login failure counter (5 per address and minute) | client address, so one client behind the proxy cannot lock out the others |
+| Enrollment networks (ADR-0136), the tunnel's logged and registered address | client address |
+| Internal identity of the UI's self-call | loopback socket peer and no forwarded header: the self-call goes to the listener directly |
 
 ## What the configuration refuses
 
-`router.py --check` and the start refuse a `proxy` configuration with the reason when:
+`hosting.parse_hosting` and `hosting.check_proxy_config` refuse, with the reason, when `router.py --check` runs and at
+start:
 
-- the listener is not a loopback address (a client that reaches it directly could forge the header);
-- `api_tls` or `control_tls` is set (TLS belongs to the proxy);
-- `control_auth.allow_unauthenticated_loopback` is set: behind a local proxy every request is loopback
-  ([ADR-0053](../docs/adr/0053-control-port-requires-users-even-on-loopback.md));
-- `control_auth.users` is empty;
-- `trusted_proxies` is empty or not a list of CIDR networks;
-- an IP client identity is loopback or lies in `trusted_proxies`;
-- `admin_networks` is set but contains only loopback or proxy addresses, which would admit every proxied request.
+- in `standalone`: any `hosting` key other than `mode`;
+- in `proxy`: a listener that is not literal loopback (a client that reached it directly could write the header), an
+  invalid port in `listen` or in the `listen_env` variable, `api_tls` or `control_tls`,
+  `control_auth.allow_unauthenticated_loopback` (behind a local proxy every request arrives from loopback, ADR-0053),
+  missing `control_auth.users`, empty or invalid `trusted_proxies`, a prefix that is not one free path segment, a
+  header name that is not a token, and an IP client identity on loopback or in `trusted_proxies`.
 
-The posture report adds `tls_terminated_by_proxy` (info) and lists the trusted proxies.
+ADR-0143's rule that a loopback `control_listen` needs a loopback admin network does not apply in `proxy`, because the
+list is checked against the forwarded address. The posture report gives `tls_terminated_by_proxy` instead of
+`api_without_tls`, and `admin_from_any_network` while the list is empty, although the listener is loopback.
 
 ## Process and state
 
-- **Stop.** On Windows, `loop.add_signal_handler` is not available. In `proxy` mode, and on Windows in general, the
-  router registers `signal.signal` handlers for `SIGINT` and `SIGBREAK` that set the stop event through
-  `loop.call_soon_threadsafe`, so the closing steps run: tunnels closed, registry, usage and metrics saved.
-- **Stop without notice.** A hosting module may end the process without a console event. The router already saves
-  usage and metrics periodically and the node registry on every change, so such a stop loses at most the last save
-  interval; nothing depends on the closing steps for correctness.
-- **One process.** The router keeps queues, circuit breakers and tunnels in memory and writes one state folder. The
-  host must run exactly one instance: no overlapping restart, no idle shutdown, no periodic recycling. Two instances on
-  the same state folder are a misconfiguration; the router takes a lock file in `state_dir` at start and refuses to run
-  as a second instance.
+- **One instance.** The router keeps queues, circuit breakers and tunnels in memory and writes one state folder. In
+  `proxy` it takes an exclusive lock on `router.lock` in `state_dir` at start (`hosting.acquire_lock`: `flock` on
+  POSIX, `msvcrt.locking` on Windows) and refuses to run as a second instance, which a host's overlapping restart
+  would otherwise start.
+- **Stop.** The Windows event loop has no signal handlers. On Windows the router registers `SIGINT` and `SIGBREAK`
+  handlers (`hosting.install_stop_handlers`) that set the stop event through `loop.call_soon_threadsafe`, so the closing
+  steps run: tunnels closed, registry, usage and metrics saved.
+- **Stop without notice.** A hosting module may end the process without a console event. The router saves usage and
+  metrics periodically and the node registry on every change, so such a stop loses at most the last save interval.
 - **Reload.** Without SIGHUP, a configuration change is applied by restarting the process or through the control API's
-  existing configuration endpoint.
-- **Files.** Configuration path from the command line, everything written under `state_dir`
-  ([ADR-0086](../docs/adr/0086-router-runs-as-its-own-account.md)), secrets from the environment or
-  `secrets.env`. Windows paths work as they are.
+  configuration endpoint.
+- **Files.** Configuration path from the command line, everything written under `state_dir` (a drive path is accepted
+  on Windows), secrets from the environment or `secrets.env`.
 
 ## The proxy's side
 
-The router cannot check all of these, so each adapter documents them and the first deployment verifies them:
+The router cannot check these; the operator guide lists them for each installation:
 
 | Requirement | Why |
 |---|---|
@@ -125,45 +112,21 @@ The router cannot check all of these, so each adapter documents them and the fir
 | Request timeout at least `request_timeout_s` (600 s) | non-streaming answers can take minutes without a byte |
 | WebSockets are passed through | the agent tunnel is one long-lived WebSocket |
 | A client disconnect closes the upstream request | the router cancels the model request and frees the node |
-| `client_address_header` is set, and replaced rather than appended from untrusted input where the proxy allows it | the client address rule above |
-| Exactly one process, always running | see *One process* |
+| The proxy sets or appends `client_address_header`, without a port | the client address rule above; a passed-through client header would let the client choose its address |
+| Exactly one process, always running, no overlapping restart | see *One instance* |
 | Request bodies up to the router's limit (64 MiB) | long prompts and images |
 
-## Adapters
+On IIS the router runs with an embedded Python distribution and the hash-locked wheels
+([ADR-0074](../docs/adr/0074-hash-locked-python-installs.md)). It can be attached through a process-managing module
+that passes the port in an environment variable (`listen_env`), or through URL Rewrite and Application Request Routing
+to a router that runs as a Windows service; both need the IIS *WebSocket Protocol* feature. nginx and an ingress need
+buffering off for the router's location, a read timeout above `request_timeout_s`, the WebSocket upgrade passed and
+`X-Forwarded-For` set by the proxy.
 
-**IIS (first target).** The router runs with an embedded Python distribution and the hash-locked wheels
-([ADR-0074](../docs/adr/0074-hash-locked-python-installs.md)); nothing is installed on the server. Two ways to
-attach it, to be decided by the spike:
+## Tests
 
-- *IIS starts the process* through a process-managing module that passes the port in an environment variable
-  (`listen_env`). The application pool runs always, without idle timeout, recycling or overlapping restarts.
-- *IIS forwards* with URL Rewrite and Application Request Routing to a router that runs as a Windows service.
-  This needs ARR enabled on the server, which affects every site on it.
-
-Both need the IIS WebSocket feature for the agent tunnel. The spike measures, for each: token-by-token streaming on
-`/api/chat` and `/v1/chat/completions` with `stream: true`, a ten-minute non-streaming request, the tunnel across a
-proxy restart, cancellation on client disconnect, the forwarded header, and what the process sees when IIS stops it.
-
-**nginx and Kubernetes ingress.** Same profile: buffering off for the router's location, read timeout above
-`request_timeout_s`, WebSocket upgrade passed, `X-Forwarded-For` set by the proxy.
-
-## Planned tests
-
-`test/selftest_proxy_hosting.py`, with the rejected cases first:
-
-- header from an untrusted peer ignored; spoofed left-most address ignored; trusted proxy without header gives no
-  address and fails the admin and enrollment networks;
-- every refusal in *What the configuration refuses*, each with its reason;
-- `/control/v1/tunnel` reaches the tunnel handler; no API route answers under `/control`; no control handler answers
-  outside it; dot segments and encoded slashes do not cross the prefix;
-- login failures of two clients behind the same proxy are counted separately;
-- on Windows, a console stop event runs the closing steps.
-
-`selftest_admin_networks.py`, `selftest_security.py` and the posture tests gain the proxy cases; the end-to-end suite
-gets a run with a local reverse proxy in front of the router.
-
-## Open questions
-
-- Should the API part also be available under a base path, for hosts that cannot give the router its own host name?
-- Should `proxy` mode accept the standardised `Forwarded` header in addition to `X-Forwarded-For`?
-- Which IIS attachment the spike recommends, and whether its stop behaviour needs more than the console handler.
+`test/selftest_proxy_hosting.py` covers the client address rule (untrusted peer, spoofed left-most entry, unusable
+entries, repeated header lines), the control app's middleware under the prefix (admin networks, agents' paths, failure
+counter per client, CSRF guard), the API's identities and internal token, enrollment, every configuration refusal, the
+mounted route table (tunnel only under the prefix, no admin handler for dot segments or encoded slashes), the lock, the
+Windows stop handler and the posture finding.

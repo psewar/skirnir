@@ -45,6 +45,7 @@ CLIENT_STATS = {"clients": {}, "unauth": {}}
 # Router's own identity for UI self-calls ("Try it", admin.handle_try): random at start, in-memory only,
 # valid from localhost only. Without this, the button hit 401 in enforce mode (Operator, 2026-09-10). Name: skirnir-ui.
 INTERNAL_TOKEN = None
+HOSTING_LOCK = None   # mode proxy (ADR-0153): the open lock file of state_dir, held for the process's lifetime
 INTERNAL_CLIENT = "skirnir-ui"
 
 

@@ -111,6 +111,13 @@ router:
   # agent_enrollment_networks: [192.0.2.0/24]   # ADR-0136: neue Agenten nur aus diesen Netzen (leer/fehlend = jede Adresse)
   # admin_networks: [192.0.2.0/24, 127.0.0.1/32]   # ADR-0143: web UI, /admin/*, /metrics only from these networks; /v1/ (agents)
                                 # stays open; empty/absent = any address; config file only, not editable in the UI
+  # hosting:                     # ADR-0153: absent or mode standalone = own ports and TLS as above (default)
+  #   mode: proxy                # behind a reverse proxy (IIS, nginx, ingress): one loopback listener, API at /, control
+  #   listen: 127.0.0.1:18434    #   app under control_prefix; listen/control_listen/TLS above are then not used, and
+  #   listen_env: HTTP_PLATFORM_PORT   # optional: the port a hosting module passes in this environment variable
+  #   control_prefix: /control   #   agents use router.url https://<host>/control, public_url ends with it as well
+  #   trusted_proxies: [127.0.0.1/32, ::1/128]   # only their header is believed; the right-most other address is the client
+  #   client_address_header: X-Forwarded-For   # the proxy must set or append it (docs/install-router.md)
   expose_concrete_models: true   # konkrete Modellnamen werden 1:1 geroutet (404 wenn kein Knoten sie hat); Rollen = nach Zweck
   request_timeout_s: 600
   # benchmark:                   # warm benchmark in the model catalogue (Router 0.37.0); tok/s depends on the language of
