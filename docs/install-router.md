@@ -316,7 +316,7 @@ router:
     listen: 127.0.0.1:18434            # loopback only
     # listen_env: HTTP_PLATFORM_PORT   # optional: the port a hosting module passes in this environment variable
     control_prefix: /control           # default
-    trusted_proxies: [127.0.0.1/32, ::1/128]
+    trusted_proxies: ["127.0.0.1/32", "::1/128"]
     client_address_header: X-Forwarded-For   # default
   public_url: https://ai.example.org/control
 ```
@@ -327,9 +327,11 @@ router:
   `router.listen`, `router.control_listen` and TLS settings are not used in this mode.
 - **Client address.** Only a request whose socket peer lies in `trusted_proxies` has its header read; the router takes
   the right-most address in it that is no trusted proxy. IP client identities, `admin_networks`,
-  `agent_enrollment_networks` and the login failure counter use that address. A trusted proxy without the header, or
-  with an entry that is no plain address (a port, brackets, `unknown`), gives no address: such a request matches no IP
-  identity and no network list.
+  `agent_enrollment_networks` and the login failure counter use that address. An entry may carry the client's port
+  (`203.0.113.9:52786`, `[2001:db8::1]:52786`), as IIS writes it by default
+  ([ADR-0155](adr/0155-a-forwarded-client-address-may-carry-a-port.md)). A trusted proxy without the header, or with an
+  entry that is no address (a host name, a network, `unknown`), gives no address: such a request matches no IP identity
+  and no network list.
 - **What the configuration refuses** in this mode: a listener that is not literal loopback, `api_tls` or `control_tls`,
   `control_auth.allow_unauthenticated_loopback`, no `control_auth.users`, empty `trusted_proxies`, a prefix the API
   uses (`/api`, `/v1`, `/rerank`, `/info`), and an IP client identity on loopback or a trusted proxy.
@@ -338,10 +340,61 @@ router:
   the last save interval of usage and metrics.
 - **What the proxy must do** (the router cannot check it): pass responses unbuffered (streaming), allow requests of at
   least `request_timeout_s` (600 s), pass WebSockets (the agent tunnel; IIS needs its *WebSocket Protocol* feature),
-  close the upstream request when the client disconnects, set or append the client address header without a port,
-  accept bodies up to 64 MiB, and run exactly one router process without idle shutdown or overlapping restarts.
+  close the upstream request when the client disconnects, set or append the client address header, accept bodies up
+  to 64 MiB, and run exactly one router process without idle shutdown or overlapping restarts.
 - `router.py --posture` reports `tls_terminated_by_proxy` with the trusted proxies, and `admin_from_any_network` until
   `admin_networks` lists the admin machines: the proxy publishes the admin part to everyone it serves.
+
+### IIS
+
+The router runs on IIS as a self-contained package: the router, a Windows embeddable CPython pinned by SHA-256 and its
+hash-locked packages, no Python installation on the server
+([ADR-0154](adr/0154-the-router-runs-on-iis-as-a-self-contained-package.md)). Build it on any machine with Python 3.11+
+and pip:
+
+```bash
+python router/iis/package.py build --out dist
+```
+
+It writes `dist/skirnir-router-iis-<version>-win-amd64/` and a `.zip` of it with `MANIFEST.sha256` (every file's hash)
+and `BUILD-INFO.json` (router and Python version, the locked packages, the source commit). CI builds it on Windows and
+starts the packaged router (`test/smoke_iis_package.py`).
+
+**Three ways to attach it**, all rendered by the package itself:
+
+| Variant | IIS needs | The router |
+|---|---|---|
+| `ancm` | ASP.NET Core Module V2 (the .NET Hosting Bundle) | started and restarted by IIS, port in `ASPNETCORE_PORT` |
+| `httpplatform` | HttpPlatformHandler | started and restarted by IIS, port in `HTTP_PLATFORM_PORT` |
+| `arr` | URL Rewrite and Application Request Routing | runs as its own service on `router.hosting.listen` |
+
+All three need the IIS feature *WebSocket Protocol* (agent tunnel).
+
+**Install or update on the server:**
+
+1. Folders outside the application folder: the configuration (start from `iis\config.iis.yaml` in the package), the
+   state folder (`router.state_dir`) and a log folder; the application pool's account may read the configuration and
+   write state and logs.
+2. Unpack the package into the application folder and check it:
+   `python\python.exe iis\package.py verify`.
+3. Check the configuration and render `web.config` for the variant; the command refuses a configuration that does not
+   run behind a proxy with the listener the variant needs:
+
+   ```bash
+   python\python.exe router\router.py --check D:\skirnir\config.yaml
+   python\python.exe iis\package.py web-config --variant ancm --config D:\skirnir\config.yaml --logs D:\skirnir\logs > web.config
+   ```
+4. Application pool: *No Managed Code*, start mode *AlwaysRunning*, idle time-out 0, no periodic recycling, overlapped
+   recycle disabled (`disallowOverlappingRotation`); the router refuses a second instance on the same state folder.
+5. A site or application with its own host name and certificate, so the API is at the host root.
+6. For an update: stop the application pool, replace the application folder, `verify`, render `web.config` again,
+   start the pool. Configuration and state stay where they are.
+
+For `arr`, the server-wide proxy settings decide buffering and timeouts:
+`appcmd set config -section:system.webServer/proxy /responseBufferLimit:0 /timeout:00:15:00 /commit:apphost`; ARR adds
+`X-Forwarded-For` itself (with the client's port unless `includePortInXForwardedFor` is off; the router accepts both).
+The router then needs a service manager of its own, for example a scheduled task at system start that runs
+`python\python.exe router\router.py <config>` with restart on failure.
 
 ## Security checklist
 

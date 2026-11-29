@@ -1,7 +1,10 @@
 # Hosting behind a reverse proxy
 
-> Decision and reasons: [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md).
-> Operator guide: [install-router](../docs/install-router.md#behind-a-reverse-proxy). Code: `router/skirnir_router/hosting.py`.
+> Decisions and reasons: [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md),
+> [ADR-0154](../docs/adr/0154-the-router-runs-on-iis-as-a-self-contained-package.md) (IIS package),
+> [ADR-0155](../docs/adr/0155-a-forwarded-client-address-may-carry-a-port.md) (ports in forwarded entries).
+> Operator guide: [install-router](../docs/install-router.md#behind-a-reverse-proxy). Code: `router/skirnir_router/hosting.py`,
+> `router/iis/package.py`.
 
 The router runs in one of two ways. **Standalone** (the default) owns its network edge: two listeners, its own TLS
 certificate, a service manager that sends it signals. **Behind a proxy** it runs as an application of a web server that
@@ -58,8 +61,10 @@ its own on the proxy rather than a sub-path of another site.
 2. Otherwise the router reads every `client_address_header` line, splits the entries, and walks them from the right,
    skipping trusted proxies. The first other entry is the client address. Entries further left were written by the
    client and are not used.
-3. No header, an entry that is no plain IP address (a port, brackets, a network, `unknown`), or only trusted entries:
-   no address (`""`). Such a request matches no IP identity and lies outside every network list.
+3. An entry may carry the client's port, as IIS writes it: `IPv4:port`, `[IPv6]:port` and `[IPv6]` count as their
+   address (`hosting.forwarded_host`, [ADR-0155](../docs/adr/0155-a-forwarded-client-address-may-carry-a-port.md)).
+4. No header, an entry that is no address (a name, a network, `unknown`, a port above 65535, unbalanced brackets), or
+   only trusted entries: no address (`""`). Such a request matches no IP identity and lies outside every network list.
 
 | Check | Uses |
 |---|---|
@@ -116,17 +121,45 @@ The router cannot check these; the operator guide lists them for each installati
 | Exactly one process, always running, no overlapping restart | see *One instance* |
 | Request bodies up to the router's limit (64 MiB) | long prompts and images |
 
-On IIS the router runs with an embedded Python distribution and the hash-locked wheels
-([ADR-0074](../docs/adr/0074-hash-locked-python-installs.md)). It can be attached through a process-managing module
-that passes the port in an environment variable (`listen_env`), or through URL Rewrite and Application Request Routing
-to a router that runs as a Windows service; both need the IIS *WebSocket Protocol* feature. nginx and an ingress need
-buffering off for the router's location, a read timeout above `request_timeout_s`, the WebSocket upgrade passed and
-`X-Forwarded-For` set by the proxy.
+nginx and an ingress need buffering off for the router's location, a read timeout above `request_timeout_s`, the
+WebSocket upgrade passed and `X-Forwarded-For` set by the proxy.
+
+## The IIS package
+
+On IIS the router runs as a self-contained package
+([ADR-0154](../docs/adr/0154-the-router-runs-on-iis-as-a-self-contained-package.md), code `router/iis/package.py`):
+
+```
+skirnir-router-iis-<version>-win-amd64/
+  python/          Windows embeddable CPython (python-embed.json: URL and SHA-256), Lib/site-packages with the
+                   container lock's closure as win_amd64 wheels, a ._pth that lists only these and ../router
+  router/          the program files the container image ships
+  iis/             package.py (web-config, verify), python-embed.json, config.iis.yaml (starting configuration)
+  MANIFEST.sha256  every file's hash        BUILD-INFO.json  versions, packages, lock hash, source commit
+```
+
+The configuration, the state folder and the logs live outside the package, so an update replaces the folder and keeps
+them. `web-config` checks the configuration against the chosen variant before it prints anything:
+
+| Variant | IIS module | Port | Process |
+|---|---|---|---|
+| `ancm` | ASP.NET Core Module V2, out of process | `ASPNETCORE_PORT` (`listen_env`) | IIS starts, restarts and stops it |
+| `httpplatform` | HttpPlatformHandler | `HTTP_PLATFORM_PORT` (`listen_env`) | IIS starts, restarts and stops it |
+| `arr` | URL Rewrite + Application Request Routing | fixed `hosting.listen` | a service manager outside IIS |
+
+The rendered web.config sets the handler's `responseBufferLimit` to 0 (streaming), a request timeout of 15 minutes,
+the request body limit above the router's 64 MiB, and `PYTHONDONTWRITEBYTECODE`, so running the router leaves the
+package as its manifest describes. All variants need the IIS *WebSocket Protocol* feature for the agent tunnel; for
+`arr`, buffering and timeouts are server-wide proxy settings.
 
 ## Tests
 
-`test/selftest_proxy_hosting.py` covers the client address rule (untrusted peer, spoofed left-most entry, unusable
-entries, repeated header lines), the control app's middleware under the prefix (admin networks, agents' paths, failure
+`test/selftest_iis_package.py` covers the package (pin, program files, Windows lock, interpreter path, web.config per
+variant, configuration check, manifest); the CI job *Router IIS package* builds it on Windows and starts the packaged
+router (`test/smoke_iis_package.py`).
+
+`test/selftest_proxy_hosting.py` covers the client address rule (untrusted peer, spoofed left-most entry, ports and
+brackets, unusable entries, repeated header lines), the control app's middleware under the prefix (admin networks, agents' paths, failure
 counter per client, CSRF guard), the API's identities and internal token, enrollment, every configuration refusal, the
 mounted route table (tunnel only under the prefix, no admin handler for dot segments or encoded slashes), the lock, the
 Windows stop handler and the posture finding.

@@ -69,6 +69,7 @@ jobs:
       - run: python test/selftest_enrollment_networks.py
       - run: python test/selftest_admin_networks.py
       - run: python test/selftest_proxy_hosting.py
+      - run: python test/selftest_iis_package.py
       - run: python test/selftest_heartbeat_plausibility.py
       - run: python test/selftest_report_crosscheck.py
       - run: python test/selftest_agent_revocation.py
@@ -193,6 +194,29 @@ jobs:
         run: bash test/smoke_container.sh --engine docker --image skirnir-router-ci
       - name: Router self-tests on the image's Python and packages
         run: bash test/smoke_container.sh --engine docker --image skirnir-router-ci --no-build --selftests
+
+  iis-package:
+    # ADR-0154: the router's IIS package builds from the pinned embeddable CPython and the container lock, and the
+    # packaged router passes --check, renders web.config, starts on the port IIS would pass, answers under the control
+    # prefix and stops cleanly on Ctrl+Break, all on its own Python (test/smoke_iis_package.py).
+    name: Router IIS package (build, check, start on Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Build the package
+        run: python router/iis/package.py build --out dist
+      - name: Start and probe it on its own Python
+        shell: pwsh
+        run: |
+          $pkg = (Get-ChildItem dist -Directory -Filter 'skirnir-router-iis-*').FullName
+          & "$pkg\python\python.exe" test\smoke_iis_package.py $pkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   go:
     name: Agent vet, test, Windows cross-build

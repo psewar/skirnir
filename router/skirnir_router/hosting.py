@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass
 
 from .outcome import conflict, failed, invalid
-from .values import LOOPBACK_HOSTS, in_networks, ip_network
+from .values import LOOPBACK_HOSTS, in_networks, ip_address, ip_network
 
 STANDALONE, PROXY = "standalone", "proxy"
 MODES = (STANDALONE, PROXY)
@@ -25,6 +25,8 @@ API_SEGMENTS = frozenset({"api", "v1", "rerank", "info"})
 HEADER = re.compile(r"[A-Za-z0-9-]{1,64}")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 LOCK_NAME = "router.lock"
+# a forwarded entry with an optional port: [IPv6] or [IPv6]:port, IPv4:port (a bare IPv4 or IPv6 address is taken as is)
+FORWARDED = re.compile(r"\[(?P<v6>[0-9A-Fa-f:.]+)\](?::(?P<port>\d{1,5}))?|(?P<v4>\d{1,3}(?:\.\d{1,3}){3}):(?P<port4>\d{1,5})")
 
 
 @dataclass(frozen=True)
@@ -86,7 +88,7 @@ def parse_hosting(raw, environ=None):
                        f"({', '.join(sorted('/' + s for s in API_SEGMENTS))})")
     nets = raw.get("trusted_proxies")
     if not isinstance(nets, list) or not nets:
-        return invalid("router.hosting.trusted_proxies must list the proxy's networks (CIDR), e.g. [127.0.0.1/32, ::1/128]")
+        return invalid('router.hosting.trusted_proxies must list the proxy\'s networks (CIDR), e.g. ["127.0.0.1/32", "::1/128"]')
     trusted = []
     for i, item in enumerate(nets):
         if failed(net := ip_network(item, f"router.hosting.trusted_proxies[{i}]")):
@@ -126,6 +128,20 @@ def _hosting():
     return getattr(state.CFG, "hosting", None) or STANDALONE_HOSTING
 
 
+def forwarded_host(entry):
+    """One forwarded entry as an address in normal form, or "" (ADR-0155). IIS writes the client's port by default
+    (ARR includePortInXForwardedFor, the ASP.NET Core Module), so IPv4:port and [IPv6]:port count as their address; a
+    bare IPv6 address counts as itself. Anything else (a name, a network, `unknown`, a port above 65535) is no address."""
+    m = FORWARDED.fullmatch(entry)
+    if m:
+        port = m.group("port") or m.group("port4")
+        if port and int(port) > 65535:
+            return ""
+        entry = m.group("v6") if m.group("v6") is not None else m.group("v4")
+    address = ip_address(entry, "forwarded address")
+    return "" if failed(address) else address
+
+
 def client_address(request):
     """The address every address-based check uses. Standalone, or a peer that is no trusted proxy: the socket peer,
     and a forwarded header is ignored. A trusted proxy: the right-most address of its header that is not itself a
@@ -136,9 +152,9 @@ def client_address(request):
         return peer
     values = request.headers.getall(h.client_address_header, []) if hasattr(request.headers, "getall") \
         else [request.headers[h.client_address_header]] if h.client_address_header in request.headers else []
-    entries = [e.strip() for v in values for e in str(v).split(",")]
+    entries = [forwarded_host(e.strip()) for v in values for e in str(v).split(",")]
     for entry in reversed(entries):
-        if not entry or failed(ip_network(entry, "address")) or "/" in entry:
+        if not entry:
             return ""   # a proxy that appends writes addresses; anything else ends the trusted chain
         if not in_networks(entry, h.trusted_proxies):
             return entry

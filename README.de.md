@@ -112,7 +112,8 @@ einem Wegwerf-Container, dann `docker compose up -d` mit [router/compose.yaml](r
 Rechte, per Digest festgelegt und hash-gesperrt; Schritte in [docs/install-router.de.md#container](docs/install-router.de.md#container).
 
 **Oder hinter einem Reverse-Proxy** (IIS, nginx, ein Ingress) auf einem Loopback-Port, mit dem Zertifikat des Proxys:
-`router.hosting.mode: proxy`, siehe [docs/install-router.de.md#hinter-einem-reverse-proxy](docs/install-router.de.md#hinter-einem-reverse-proxy).
+`router.hosting.mode: proxy`, siehe [docs/install-router.de.md#hinter-einem-reverse-proxy](docs/install-router.de.md#hinter-einem-reverse-proxy);
+auf IIS als in sich geschlossenes Paket ohne Python-Installation ([docs/install-router.de.md#iis](docs/install-router.de.md#iis)).
 
 **3. GPU-Knoten hinzufügen.** Ollama installieren und an Loopback binden (`OLLAMA_HOST=127.0.0.1`), dann das Modell der Rolle
 laden: `ollama pull qwen3:8b`. Den Agenten aus dem [Release](https://github.com/psewar/skirnir/releases) laden:

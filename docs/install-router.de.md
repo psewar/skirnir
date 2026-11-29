@@ -324,7 +324,7 @@ router:
     listen: 127.0.0.1:18434            # nur Loopback
     # listen_env: HTTP_PLATFORM_PORT   # optional: der Port, den ein Hosting-Modul in dieser Umgebungsvariable übergibt
     control_prefix: /control           # Vorgabe
-    trusted_proxies: [127.0.0.1/32, ::1/128]
+    trusted_proxies: ["127.0.0.1/32", "::1/128"]
     client_address_header: X-Forwarded-For   # Vorgabe
   public_url: https://ai.example.org/control
 ```
@@ -335,9 +335,11 @@ router:
   keine Änderung. `router.listen`, `router.control_listen` und die TLS-Einstellungen gelten in diesem Modus nicht.
 - **Client-Adresse.** Nur bei einer Anfrage, deren Socket-Gegenstelle in `trusted_proxies` liegt, wird der Header
   gelesen; der Router nimmt darin die Adresse ganz rechts, die kein vertrauenswürdiger Proxy ist. IP-Identitäten,
-  `admin_networks`, `agent_enrollment_networks` und der Zähler für Fehlanmeldungen nutzen diese Adresse. Ein
-  vertrauenswürdiger Proxy ohne Header, oder mit einem Eintrag, der keine reine Adresse ist (ein Port, eckige Klammern,
-  `unknown`), ergibt keine Adresse: Eine solche Anfrage passt zu keiner IP-Identität und keiner Netzliste.
+  `admin_networks`, `agent_enrollment_networks` und der Zähler für Fehlanmeldungen nutzen diese Adresse. Ein Eintrag
+  darf den Port des Clients tragen (`203.0.113.9:52786`, `[2001:db8::1]:52786`), wie IIS ihn standardmäßig schreibt
+  ([ADR-0155](adr/0155-a-forwarded-client-address-may-carry-a-port.md)). Ein vertrauenswürdiger Proxy ohne Header, oder
+  mit einem Eintrag, der keine Adresse ist (ein Hostname, ein Netz, `unknown`), ergibt keine Adresse: Eine solche Anfrage
+  passt zu keiner IP-Identität und keiner Netzliste.
 - **Was die Konfiguration ablehnt**, in diesem Modus: einen Listener, der nicht wörtlich Loopback ist, `api_tls` oder
   `control_tls`, `control_auth.allow_unauthenticated_loopback`, fehlende `control_auth.users`, leere `trusted_proxies`,
   ein Präfix, das die API nutzt (`/api`, `/v1`, `/rerank`, `/info`), und eine IP-Identität auf Loopback oder einem
@@ -348,10 +350,61 @@ router:
 - **Was der Proxy leisten muss** (der Router kann es nicht prüfen): Antworten ungepuffert durchreichen (Streaming),
   Anfragen von mindestens `request_timeout_s` (600 s) erlauben, WebSockets durchreichen (der Agent-Tunnel; IIS braucht
   sein Feature *WebSocket-Protokoll*), die Anfrage zum Router schließen, wenn der Client abbricht, den Header mit der
-  Client-Adresse ohne Port setzen oder anhängen, Bodys bis 64 MiB annehmen und genau einen Router-Prozess ohne
+  Client-Adresse setzen oder anhängen, Bodys bis 64 MiB annehmen und genau einen Router-Prozess ohne
   Leerlauf-Abschaltung und ohne überlappende Neustarts betreiben.
 - `router.py --posture` meldet `tls_terminated_by_proxy` mit den vertrauenswürdigen Proxys und `admin_from_any_network`,
   bis `admin_networks` die Admin-Rechner nennt: Der Proxy macht den Admin-Teil für alle erreichbar, die er bedient.
+
+### IIS
+
+Auf IIS läuft der Router als in sich geschlossenes Paket: der Router, ein per SHA-256 festgelegtes eingebettetes
+CPython für Windows und seine hash-gesperrten Pakete, ohne Python-Installation auf dem Server
+([ADR-0154](adr/0154-the-router-runs-on-iis-as-a-self-contained-package.md)). Bauen lässt es sich auf jedem Rechner mit
+Python 3.11+ und pip:
+
+```bash
+python router/iis/package.py build --out dist
+```
+
+Das schreibt `dist/skirnir-router-iis-<version>-win-amd64/` und ein `.zip` davon, mit `MANIFEST.sha256` (Hash jeder
+Datei) und `BUILD-INFO.json` (Router- und Python-Version, die gesperrten Pakete, der Quell-Commit). Die CI baut es
+unter Windows und startet den Router aus dem Paket (`test/smoke_iis_package.py`).
+
+**Drei Anbindungen**, alle vom Paket selbst erzeugt:
+
+| Variante | IIS braucht | Der Router |
+|---|---|---|
+| `ancm` | ASP.NET Core Module V2 (das .NET Hosting Bundle) | von IIS gestartet und neu gestartet, Port in `ASPNETCORE_PORT` |
+| `httpplatform` | HttpPlatformHandler | von IIS gestartet und neu gestartet, Port in `HTTP_PLATFORM_PORT` |
+| `arr` | URL Rewrite und Application Request Routing | läuft als eigener Dienst auf `router.hosting.listen` |
+
+Alle drei brauchen das IIS-Feature *WebSocket-Protokoll* (Agent-Tunnel).
+
+**Auf dem Server installieren oder aktualisieren:**
+
+1. Ordner außerhalb des Anwendungsordners: die Konfiguration (Ausgangspunkt `iis\config.iis.yaml` im Paket), der
+   Datenordner (`router.state_dir`) und ein Log-Ordner; das Konto des Anwendungspools darf die Konfiguration lesen und
+   Daten und Logs schreiben.
+2. Das Paket in den Anwendungsordner entpacken und prüfen: `python\python.exe iis\package.py verify`.
+3. Die Konfiguration prüfen und `web.config` für die Variante erzeugen; der Befehl lehnt eine Konfiguration ab, die nicht
+   hinter einem Proxy mit dem Listener läuft, den die Variante braucht:
+
+   ```bash
+   python\python.exe router\router.py --check D:\skirnir\config.yaml
+   python\python.exe iis\package.py web-config --variant ancm --config D:\skirnir\config.yaml --logs D:\skirnir\logs > web.config
+   ```
+4. Anwendungspool: *Kein verwalteter Code*, Startmodus *AlwaysRunning*, Leerlauf-Timeout 0, kein periodisches
+   Recycling, überlappendes Recycling aus (`disallowOverlappingRotation`); der Router startet nicht als zweite Instanz
+   auf demselben Datenordner.
+5. Eine Site oder Anwendung mit eigenem Hostnamen und Zertifikat, damit die API an der Wurzel des Hosts liegt.
+6. Für ein Update: Anwendungspool stoppen, Anwendungsordner ersetzen, `verify`, `web.config` neu erzeugen, Pool
+   starten. Konfiguration und Daten bleiben, wo sie sind.
+
+Bei `arr` entscheiden die serverweiten Proxy-Einstellungen über Pufferung und Zeitlimits:
+`appcmd set config -section:system.webServer/proxy /responseBufferLimit:0 /timeout:00:15:00 /commit:apphost`; ARR setzt
+`X-Forwarded-For` selbst (mit dem Port des Clients, außer `includePortInXForwardedFor` ist aus; der Router nimmt
+beides an). Der Router braucht dann eine eigene Dienstverwaltung, z. B. eine geplante Aufgabe beim Systemstart, die
+`python\python.exe router\router.py <config>` mit Neustart bei Fehlern ausführt.
 
 ## Sicherheits-Checkliste
 

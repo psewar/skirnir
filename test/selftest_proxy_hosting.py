@@ -81,12 +81,23 @@ class ClientAddressTests(Isolated):
 
     def test_no_usable_address_is_no_address(self):
         self.use(PROXY)
-        for forwarded in (None, "", "unknown", "203.0.113.9:4711", "[2001:db8::1]", "192.0.2.0/24", "127.0.0.1",
-                          "198.51.100.201, 127.0.0.1", "203.0.113.9, garbage"):
+        for forwarded in (None, "", "unknown", "_hidden", "proxy.example.org", "192.0.2.0/24", "127.0.0.1",
+                          "198.51.100.201, 127.0.0.1", "203.0.113.9, garbage", "203.0.113.9:99999", "203.0.113.9:",
+                          "[203.0.113.9", "2001:db8::1:4711]", "203.0.113.9:4711:1", "[127.0.0.1]:4711"):
             with self.subTest(forwarded=forwarded):
                 self.assertEqual(hosting.client_address(via_proxy("/", forwarded)), "",
                                  "fail closed: no IP identity, outside every network list")
         self.assertEqual(hosting.client_address(via_proxy("/", "2001:db8::7")), "2001:db8::7")
+
+    def test_an_entry_with_a_port_counts_as_its_address(self):
+        # ADR-0155: IIS (ARR includePortInXForwardedFor, the ASP.NET Core Module) writes the client's port
+        self.use(PROXY)
+        for forwarded, address in (("203.0.113.9:4711", "203.0.113.9"), ("[2001:db8::1]:4711", "2001:db8::1"),
+                                   ("[2001:db8::1]", "2001:db8::1"), ("[2001:DB8::1]:443", "2001:db8::1"),
+                                   ("192.0.2.9:1, 203.0.113.9:52786", "203.0.113.9"),
+                                   ("203.0.113.9:52786, 127.0.0.1:61000", "203.0.113.9")):
+            with self.subTest(forwarded=forwarded):
+                self.assertEqual(hosting.client_address(via_proxy("/", forwarded)), address)
         self.assertTrue(hosting.forwarded(via_proxy("/", "203.0.113.9")))
         self.assertFalse(hosting.forwarded(via_proxy("/", None)))
 

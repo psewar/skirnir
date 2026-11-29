@@ -1,0 +1,46 @@
+# Skirnir router as an IIS application (ADR-0153, ADR-0154) - starting configuration. Keep it OUTSIDE the
+# application folder (a new package replaces that folder), next to state_dir, readable by the application pool.
+# Replace every REPLACE marker, then in the unpacked package:
+#   python\python.exe router\router.py --check   <path>\config.yaml
+#   python\python.exe router\router.py --posture <path>\config.yaml
+#   python\python.exe iis\package.py web-config --variant ancm --config <path>\config.yaml --logs <path>\logs > web.config
+# The full reference with every option is router\config.example.yaml in the package.
+
+router:
+  public_url: https://ai.example.org/control   # REPLACE: the host name IIS serves, with the control prefix
+  state_dir: C:\skirnir\state                  # REPLACE: absolute, outside the application folder, writable by the pool
+  hosting:
+    mode: proxy
+    listen: 127.0.0.1:18434            # loopback; with ancm/httpplatform IIS picks the port (listen_env)
+    listen_env: ASPNETCORE_PORT        # variant ancm; HTTP_PLATFORM_PORT for httpplatform; remove for arr
+    control_prefix: /control
+    trusted_proxies: ["127.0.0.1/32", "::1/128"]   # IIS forwards from loopback
+    client_address_header: X-Forwarded-For
+  # admin_networks: [192.0.2.0/24]     # REPLACE: the admin machines; until set, --posture reports admin_from_any_network
+  control_auth:
+    users:                             # REPLACE: {admin: "<hash from: python\python.exe router\router.py --hash>"}
+      admin: "pbkdf2:200000:54e400a7b83f03e36564355c2953bd2a:dec3e7feefd0cf085a3aebfa2f8f3b7e9482a950e8ebc6806d8430df64f5d8d9"   # disabled example hash
+  client_auth:
+    mode: enforce
+    locked: true
+    audit_log_max_mib: 64
+    clients:
+      my-client:                       # REPLACE: one entry per client application, each with its own token
+        token_sha256: "057ba03d6c44104863dc7361fe4578965d1887360f90a0895882e58a6248fc86"   # REPLACE: sha256 of the token ("changeme" here)
+        roles: ["standard"]
+        models: false
+        requests_per_minute: 60
+
+roles:
+  standard:
+    exposed_as: "standard:latest"
+    tiers:
+      - { model: "qwen3:8b", num_ctx: 8192 }   # REPLACE: a model a GPU node (agent) or a cloud tier serves
+
+models:
+  "qwen3:8b":
+    weights_gib: 5.2
+    kv_gib_per_1k: 0.14
+
+modes: {}
+nodes: {}
