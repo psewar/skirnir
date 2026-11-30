@@ -64,7 +64,9 @@ Refusals of an identified client (`rate_limited`, `concurrency_limited`, `body_t
 Refusals go to the audit log, never with prompts or tokens: `auth_denied` (no valid identity under `enforce`, 401; under
 `observe` it is logged as `auth_missing`), `bad_token`, `forbidden` (role, concrete model or inference not allowed, 403),
 `rate_limited` and `concurrency_limited` (429), `body_too_large` (413). Clients can also be created in the UI; the router
-generates the secret, shows the plain text exactly once and stores the hash in `roles.yaml`. The **Try** button uses the
+generates the secret, shows the plain text exactly once and stores the hash in `roles.yaml`. Such a client starts with
+every role and with cloud tiers allowed; narrow it in its card in the Clients tab, which shows the same fields as for a
+client from `config.yaml`. The **Try** button uses the
 internal identity `skirnir-ui`, which is only valid from localhost.
 
 ## Roles and tiers

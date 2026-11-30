@@ -64,7 +64,9 @@ Ablehnungen eines identifizierten Clients (`rate_limited`, `concurrency_limited`
 Abweisungen landen im Audit-Log, nie mit Prompts oder Tokens: `auth_denied` (keine gültige Identität unter `enforce`, 401;
 unter `observe` als `auth_missing` protokolliert), `bad_token`, `forbidden` (Rolle, konkretes Modell oder Inferenz nicht
 erlaubt, 403), `rate_limited` und `concurrency_limited` (429), `body_too_large` (413). Clients lassen sich auch in der UI anlegen;
-der Router erzeugt das Secret, zeigt den Klartext genau einmal und speichert den Hash in `roles.yaml`. Der Knopf „Ausprobieren“
+der Router erzeugt das Secret, zeigt den Klartext genau einmal und speichert den Hash in `roles.yaml`. Ein solcher Client
+beginnt mit allen Rollen und erlaubten Cloud-Stufen; einschränken lässt er sich in seiner Karte im Tab Clients, die
+dieselben Felder zeigt wie bei einem Client aus der `config.yaml`. Der Knopf „Ausprobieren“
 nutzt die interne Identität `skirnir-ui`, die nur von localhost gilt.
 
 ## Rollen und Stufen

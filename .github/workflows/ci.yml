@@ -132,6 +132,7 @@ jobs:
       - run: python test/selftest_cloud_reasoning.py
       - run: python test/selftest_privacy_check.py
       - run: python test/selftest_locale_neutral.py
+      - run: python test/selftest_ui_client_settings.py
       - run: python test/selftest_shape.py
       - run: python test/selftest_wakers.py
       - run: python test/selftest_release_source.py

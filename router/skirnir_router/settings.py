@@ -444,6 +444,12 @@ def apply(c, settings):
     return out
 
 
+def _names(tree, parts):
+    """The keys of the mapping at `parts` in `tree`, or none when there is no mapping."""
+    container = _get(tree, parts)[0]
+    return list(container) if isinstance(container, dict) else []
+
+
 def view(cfg, base, overrides, lang="de"):
     """For the UI: all editable settings with value (effective), base value (config.yaml), override flag and metadata.
     cfg = parsed Config (raw = merged tree), base = config.yaml pure, overrides = settings block from roles.yaml.
@@ -455,8 +461,9 @@ def view(cfg, base, overrides, lang="de"):
     for tpl, spec in EDITABLE.items():
         if "*" in tpl:
             head, tail = tpl.split(".*.")
-            container = _get(base, head.split("."))[0]
-            names = sorted(container.keys()) if isinstance(container, dict) else []
+            # config.yaml and the merged tree: a client created in the web UI lives in roles.yaml only and needs its
+            # fields here, or the UI cannot narrow its roles and cloud permission
+            names = sorted({n for tree in (base, cfg.raw) for n in _names(tree, head.split("."))})
             paths = [(f"{head}.{n}.{tail}", n) for n in names]
         else:
             paths = [(tpl, None)]
