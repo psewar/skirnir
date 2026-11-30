@@ -1,37 +1,61 @@
 {
  "schema_version": 1,
  "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "990c0f53a840cb9b93c6dabaff56bd86664344cc",
- "change_digest": "1f63c7b32e660683ee9639bf370cdc222de0ef0099ff4f6f5af19f2dba97a93a",
+ "reviewer": "Claude Code (Fable 5.2) repository security review",
+ "base_sha": "d8e4885d3f540f177e9939d0df23e35db990db88",
+ "change_digest": "545928804dc85cdf9230497a991ef7ba2a7906932fed7093374b1b879f2f2ebd",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "agent/go.mod",
-  "agent/go.sum",
-  "agent/mqtt_test.go",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
   "docs/security/reviews/current.json",
-  "agent/mqtt.go"
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/settings.py",
+  "test/selftest_ui_client_settings.py",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/config.py",
+  "router/ui.js"
  ],
  "risk_ids": [
-  "TM-16",
-  "TM-07"
+  "TM-01",
+  "TM-03",
+  "TM-04",
+  "TM-05"
  ],
  "boundaries": [
-  "B8",
-  "B9"
+  "B1",
+  "B2"
  ],
- "summary": "Dependabot security-group update of the agent's MQTT client github.com/eclipse/paho.mqtt.golang 1.5.1 -> 1.5.2 (golang.org/x/sync 0.17.0 -> 0.19.0 indirect), plus the test fake and the changelog row for agent 0.37.1. The evidence exemption for Dependabot (ADR-0050) no longer applies because the pull request now also changes a test and the changelog, so it takes the ordinary review path. Supply chain (TM-16, B9): the module versions and their go.sum hashes come from the Go checksum database through go mod download (GOFLAGS=-mod=mod, no replace directive); 1.5.2 needs Go 1.25, the module already declares go 1.27. Behaviour (B8): per the release notes 1.5.2 rejects malformed MQTT packets (lengths, truncated fields, invalid UTF-8, SUBACK count mismatches) before allocating their bodies, fixes a reconnect race and a QoS 0 token that could wait forever, and adds Client.DeleteRoute to the interface; logging stays silent by default and the optional incoming packet size limit stays off. The agent builds its client with NewClientOptions and NewClient and implements no client itself (agent/mqtt.go), so no agent code changes; the test fake fakeClient gains the no-op DeleteRoute it needs to satisfy the interface. Without an agent version bump the release workflow would rebuild agent 0.37.0 from v0.51.0 (ADR-0141) and the update would not ship, so the changelog names agent 0.37.1.",
- "findings": [],
+ "summary": "Router 0.47.1: settings.view() takes the names for wildcard settings (router.client_auth.clients.*, router.cloud.providers.*) from config.yaml and from the merged configuration instead of config.yaml only, so a client created in the web UI (stored in roles.yaml) gets its fields in the Clients tab. Read path only: the view is served by GET /admin/config behind control authentication and exposes per client the editable fields (source IPs, roles, model grant, limits, cloud, data class, budget) that clients_view() already returned for the same client; token hashes are not editable settings and are not in the view. The write path is unchanged: settings.coerce() already accepted these paths for a client present in the merged configuration and still refuses a path whose client does not exist, so a settings path cannot create a client; _client_spec() and the CSRF header check (TM-03) are untouched. The internal identity skirnir-ui is not part of the configuration tree and gets no fields. Providers cannot be created in the UI, so their list is the same as before (checked in the self-test). Effect on TM-01/TM-04/TM-05: an operator can now narrow roles, concrete models and the cloud permission of a UI-created client in the UI; before, such a client kept the defaults it is created with. Also: version 0.47.1, changelog row, one sentence in docs/configuration (EN/DE), the new self-test in the explicit CI list.",
+ "findings": [
+  {
+   "id": "TM-01",
+   "disposition": "baseline",
+   "evidence": "router/ui.js addClient() creates a client with roles ['*'], and a client without a cloud field counts as cloud allowed (admin.clients_view: c.get('cloud', True)). A client created in the UI therefore starts with every role and with cloud tiers allowed. This is the behaviour before this change and is not introduced by it.",
+   "resolution": "Not changed here: a narrower starting grant is a decision for the maintainer (ADR). This change removes the obstacle that the UI showed no fields to narrow such a client; the documentation and the changelog now say that it starts with every role and cloud allowed and ask operators to check clients created in the UI."
+  }
+ ],
  "tests": [
   {
-   "command": "gofmt -l . ; go vet ./... (GOOS=windows and GOOS=linux) ; go test ./... (Windows)",
+   "command": "python test/selftest_ui_client_settings.py",
    "result": "passed",
-   "evidence": "gofmt prints nothing; go vet passes for the host, GOOS=linux and GOOS=windows; go test ./... ok on Windows after merging main (990c0f5)."
+   "evidence": "all checks passed with the fix. Without the fix 4 checks failed (no fields for the roles.yaml client). Rejected case: a client in neither file has no fields; providers are listed from config.yaml as before."
   },
   {
-   "command": "CI 'Agent vet, test, Windows cross-build' and 'Agent test on Windows' before the fix",
+   "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "both failed on the Dependabot commit with 'fakeClient does not implement mqtt.Client (missing method DeleteRoute)'; this commit adds the method."
+   "evidence": "0 failures on Windows, including the Clients block (UI client pi-voice: creation, secret rotation, source IP and data class via settings paths)."
+  },
+  {
+   "command": "ruff check . ; python router/router.py --check router/config.example.yaml --pure ; python test/check_adr_index.py ; python test/selftest_control_flow.py ; python test/check_control_flow.py",
+   "result": "passed",
+   "evidence": "ruff: all checks passed; configuration ok; ADR index ok (157); control flow ok, 0 findings."
+  },
+  {
+   "command": "python test/selftest_locale_neutral.py ; selftest_client_limits.py ; selftest_client_cloud_budget.py ; selftest_config_load.py ; selftest_browser.py ; selftest_admin_networks.py ; selftest_english_names.py ; selftest_container_image.py",
+   "result": "passed",
+   "evidence": "each exits 0 on Windows with the locked CI dependencies (without uvloop, which has no Windows build)."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -44,13 +68,15 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "MQTT against a real broker",
+   "command": "Clients tab in a browser against a running router",
    "result": "not_run",
-   "evidence": "no broker in this environment; the agent's MQTT tests use the fake client."
+   "evidence": "not exercised in a browser with this build; the self-test checks the view the tab renders from (ui.js renderClients draws one row per item whose entity is the client)."
   }
  ],
  "limitations": [
-  "Not run against a real MQTT broker; the stricter packet validation is taken from the library's release notes.",
-  "Linux go test runs only in CI (no Go toolchain in the local WSL distribution)."
+  "The Clients tab itself was not opened in a browser with this build; the fix is verified on the data the tab renders from.",
+  "test/selftest_init.py fails on Windows with and without this change (it expects file mode 0600, which Windows does not report); it is unrelated to this change and runs on Linux in CI.",
+  "Self-tests and the end-to-end suite were run on Windows only; Linux runs in CI.",
+  "No design document describes the Clients tab; docs/configuration.md and its German twin were updated instead."
  ]
 }
