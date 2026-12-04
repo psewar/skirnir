@@ -1716,7 +1716,8 @@ def main():
         logs["agent-cpu"] = open(os.path.join(HERE, "fake-agent-cpu.log"), "w+")
         cpu = subprocess.Popen([PY, os.path.join(HERE, "fake_agent.py"), "wss://127.0.0.1:21435", "cpu", "http://127.0.0.1:21002", os.path.join(HERE, "fake-agent-cpu.key")],
                                stdout=logs["agent-cpu"], stderr=subprocess.STDOUT, cwd=HERE,
-                               env={**os.environ, "FAKE_GPU": "0", "FAKE_OLLAMA_MANAGED": "0", "FAKE_OLLAMA_PUSH": "0"})
+                               env={**os.environ, "FAKE_GPU": "0", "FAKE_OLLAMA_MANAGED": "0", "FAKE_OLLAMA_PUSH": "0",
+                                    "FAKE_OLLAMA_UNMANAGED_REASON": "no_ollama"})
         procs.append(cpu)
         reg_cpu = lambda: next((n for n in json.loads(http(C + "/admin/nodes")[1])["nodes"] if n["name"] == "cpu"), None)  # noqa: E731
         for _ in range(40):
@@ -1734,6 +1735,14 @@ def main():
         check("Node without GPU: guard not_applicable, no ram_spill, no HA problem for the node",
               (nc.get("gpu_guard") or {}).get("state") == "not_applicable" and not nc.get("ram_spill_gib")
               and not any("Knoten cpu" in p for p in json.loads(http(C + "/admin/ha")[1])["problems"]), str(nc.get("gpu_guard")))
+        # Agent 0.38.0 (ADR-0158): the agent reports why it does not update Ollama; the router shows that reason instead of
+        # guessing 'tray', in the node list and HA, and refuses an order with it, also with force
+        oc = reg_cpu()["ollama_update"]
+        ha_cpu = json.loads(http(C + "/admin/ha")[1])["nodes"].get("cpu") or {}
+        st_c, raw_c = http(C + f"/admin/nodes/{fp_cpu}/ollama-update", {"force": True})
+        check("Ollama-Update: reported reason no_ollama shown in the node list and HA, order refused with it (409, also with force)",
+              oc["managed"] is False and oc["unmanaged_reason"] == "no_ollama" and ha_cpu.get("ollama_unmanaged_reason") == "no_ollama"
+              and st_c == 409 and "no Ollama serves this node" in raw_c.decode(), str(oc) + raw_c.decode()[:120])
         http(C + f"/admin/nodes/{fp_cpu}/revoke", {})
         cpu.terminate(); cpu.wait()   # before deleting: a running agent would re-register the deleted key at once
         http(C + f"/admin/nodes/{fp_cpu}", method="DELETE")

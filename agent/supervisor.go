@@ -382,17 +382,6 @@ func (s *Supervisor) Park(name string) {
 	s.mu.Unlock()
 }
 
-// withoutChild: the specs except the named child.
-func withoutChild(specs []ChildSpec, name string) []ChildSpec {
-	out := make([]ChildSpec, 0, len(specs))
-	for _, sp := range specs {
-		if sp.Name != name {
-			out = append(out, sp)
-		}
-	}
-	return out
-}
-
 // waitWhileHeld blocks while the child is held; false = ctx ended.
 // allowedToStart checks the child's program before every start (ADR-0085). A child someone else could change is refused
 // unless children[].user_writable_reason accepts it; a failed check refuses too (the agent can read every permission it

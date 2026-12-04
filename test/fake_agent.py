@@ -25,6 +25,8 @@ FACTS = {"hostname": NODE.upper(), "os": "windows", "arch": "amd64", "manufactur
          "ollama_managed": os.environ.get("FAKE_OLLAMA_MANAGED", "1") == "1",   # like Agent 0.12.1: Ollama is a child of the agent
          "ollama_push": os.environ.get("FAKE_OLLAMA_PUSH", "1") == "1",         # like Agent 0.14.0: reports Ollama status itself
          "ollama_swap_gate": os.environ.get("FAKE_OLLAMA_SWAP_GATE", "1") == "1"}   # like Agent 0.15.0: swap only after release
+if os.environ.get("FAKE_OLLAMA_UNMANAGED_REASON"):   # like Agent 0.38.0 (ADR-0158): why it does not update Ollama, as a fact
+    FACTS["ollama_unmanaged_reason"] = os.environ["FAKE_OLLAMA_UNMANAGED_REASON"]
 # FAKE_GPU=0: like agent 0.36.0 without a GPU (gpu.probe, ADR-0102): facts say gpu_present false, heartbeats carry no GPU
 # values but main memory and the guard state not_applicable.
 NO_GPU = os.environ.get("FAKE_GPU", "1") == "0"

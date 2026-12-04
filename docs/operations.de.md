@@ -221,6 +221,22 @@ nie den Code, und seit Agent 0.31.0 keine ältere: Ein Auftrag unter dem install
 abgelehnt, ausser die Konfiguration des Knotens setzt `ollama_update.allow_downgrade: true` für ein bewusstes Zurückgehen
 (ADR-0073). Vorerst nur Windows-Knoten; die Linux-Archive sind tar.zst.
 
+**Welches Ollama, und warum nicht** (Router 0.48.0, Agent 0.38.0, ADR-0158): Auf einem Knoten, dessen Upstream ein
+OpenAI-kompatibler Server mit Standby-Ollama ist (`tunnel.upstream_fallback`), aktualisiert der Agent das Standby-Kind; der
+Heartbeat meldet dessen Version (von seiner eigenen URL, solange es bedient, sonst die zuletzt gesehene oder eingesetzte;
+die Binärdatei selbst fragt er nur, wenn ausser System und Administratoren niemand sie ändern kann). Der Tausch achtet
+auf den Wechsel zwischen Server und Standby: Er wartet, bis ein laufendes Anhalten oder Freigeben fertig ist, und kein
+Wechsel beginnt, bevor Tausch und Prüfung fertig sind. Ein bedienendes Standby wird angehalten, getauscht, gestartet und
+geprüft wie jedes Ollama. Ein angehaltenes Standby bleibt angehalten (der Server hat die Karte): Der Agent tauscht seine
+Dateien in dieser Lücke, prüft, dass an Ort und Stelle die geprüfte Binärdatei liegt, behält die Sicherung und prüft die Version beim
+nächsten Start des Standby noch einmal; antwortet es dort nicht mit der neuen Version, kommt die Sicherung zurück und das
+Update gilt als fehlgeschlagen. Ein Knoten, dessen Ollama der Agent nicht aktualisiert, meldet den Grund
+(`ollama_unmanaged_reason`): `not_a_child` (Ollama ist eine Tray-App oder ein eigener Dienst), `no_ollama` (ein
+OpenAI-kompatibler Server ohne Standby), `update_disabled` (`ollama_update.enabled: false`), `unsupported_platform` (kein
+Archiv, das der Agent installieren kann, vorerst Linux). Der Tab *Agenten* und das HA-Knotenattribut
+`ollama_unmanaged_reason` zeigen diesen Code, und ein Auftrag wird damit abgelehnt, auch mit *force*. Agenten vor 0.38.0
+melden keinen Grund; für sie vermutet der Router weiterhin `tray` aus `ollama_managed: false` (Altlast).
+
 **Release-Quelle** (Router 0.41.0, ADR-0117): `modes.ollama_update.release_source` wählt, woher der Router die neueste
 Version erfährt. `github` (Standard) liest wie bisher die GitHub-API unter `release_url`. `document` liest unter
 `release_url` ein neutrales Release-Dokument, etwa von einem Spiegel oder einem internen Verzeichnis ohne GitHub-Zugang:

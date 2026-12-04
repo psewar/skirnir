@@ -68,6 +68,11 @@ without the last three the router cannot offer agent updates. Feature flags (`ol
 `upstream_release`, `upstream_fallback`) are opt-in: the router only sends the related control messages when the flag is
 `true`. `gpu_present: false` (agent 0.36.0) announces a node without a GPU: the router sizes its models by main memory
 instead of VRAM (ADR-0102); an absent `gpu_present` counts as a GPU, as every older agent had one.
+With `ollama_managed: false` an agent from 0.38.0 on says why in `ollama_unmanaged_reason`, a fixed code (`not_a_child`,
+`no_ollama`, `update_disabled`, `unsupported_platform`; ADR-0158); the router shows it and refuses an Ollama update order
+with it. Only for older agents, which send no reason, does the router still infer `tray` from the boolean (legacy). On a
+node whose upstream is an OpenAI-compatible server, the managed Ollama is the standby of `upstream_fallback`, and the
+heartbeat's `ollama_version` is the standby's version.
 
 ## Frames
 

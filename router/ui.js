@@ -293,7 +293,7 @@ const I18N_EN = {   // deutscher Quelltext -> Englisch; 'tag>Text' = nur fuer Te
   "Auto-Update": "Auto-update",
   "auf {v} aktualisieren": "update to {v}",
   "Ollama-Auto-Update": "Ollama auto-update",
-  "Nicht verfügbar: Ollama läuft hier als Tray-App unter dem Benutzer und aktualisiert sich selbst": "Not available: Ollama runs here as a tray app under the user and updates itself",
+  "Nicht verfügbar: {r}": "Not available: {r}",
   "Router bringt Ollama auf diesem Knoten selbsttätig auf die neueste Version: nur im Nachtfenster, Kanarienvogel zuerst, nur im Leerlauf. Voraussetzung: Ollama läuft als Kind des Agenten": "router updates Ollama on this node automatically to the latest release: only in the night window, canary first, only when idle. Requires Ollama running as a child of the agent",
   "Ollama auf {v} aktualisieren": "update Ollama to {v}",
   "Ollama auf {v} aktualisieren? Der Agent lädt das Release-Archiv (ca. 1,4 GB), hält Ollama an, tauscht die Dateien und startet es neu. Geladene Modelle gehen dabei verloren.": "Update Ollama to {v}? The agent downloads the release archive (about 1.4 GB), stops Ollama, swaps the files and restarts it. Loaded models are lost.",
@@ -309,7 +309,17 @@ const I18N_EN = {   // deutscher Quelltext -> Englisch; 'tag>Text' = nur fuer Te
   "Tray-App": "tray app",
   "Agent ≥ 0.12.1 nötig": "agent ≥ 0.12.1 needed",
   "Der Agent meldet erst ab 0.12.1, ob er Ollama steuert; bis dahin schickt der Router keine Ollama-Updates": "the agent reports from 0.12.1 on whether it controls Ollama; until then the router sends no Ollama updates",
-  "Ollama läuft hier als Tray-App unter dem Benutzer und aktualisiert sich über den eigenen Updater, nicht über den Router": "Ollama runs here as a tray app under the user and updates itself through its own updater, not through the router",
+  "Agent vor 0.38.0 ohne Grund: vermutlich läuft Ollama hier als Tray-App unter dem Benutzer und aktualisiert sich selbst": "agent before 0.38.0 without a reason: Ollama probably runs here as a tray app under the user and updates itself",
+  "kein Kind des Agenten": "not an agent child",
+  "Ollama ist kein Kind des Agenten (Tray-App oder eigener Dienst) und wird dort aktualisiert, wo es installiert wurde": "Ollama is not a child of the agent (tray app or its own service) and is updated where it was installed",
+  "kein Ollama": "no Ollama",
+  "Auf diesem Knoten bedient kein Ollama: OpenAI-kompatibler Server ohne Standby-Ollama": "no Ollama serves this node: OpenAI-compatible server without a standby Ollama",
+  "Ollama-Update aus": "Ollama update off",
+  "Der Agent hat Ollama-Updates abgeschaltet (ollama_update.enabled: false)": "the agent has Ollama updates switched off (ollama_update.enabled: false)",
+  "Plattform nicht unterstützt": "platform not supported",
+  "Der Agent kann auf dieser Plattform keine Ollama-Releases installieren": "the agent cannot install Ollama releases on this platform",
+  "unbekannter Grund": "unknown reason",
+  "Der Agent aktualisiert Ollama nicht; seinen Grund kennt dieser Router noch nicht": "the agent does not update Ollama; this router does not know its reason yet",
   "freigeben": "approve",
   "löschen": "delete",
   "wieder freigeben": "approve again",
@@ -329,6 +339,17 @@ const I18N_EN = {   // deutscher Quelltext -> Englisch; 'tag>Text' = nur fuer Te
   "Warnung": "warning",
   "Probleme nicht abrufbar: {e}": "Problems unavailable: {e}",
 };
+// Router 0.48.0 (ADR-0158): why the router sends no Ollama updates to a node, [badge, explanation]. The agent reports the
+// reason itself from 0.38.0 on; 'tray' is only the router's guess for older agents.
+const OLLAMA_UNMANAGED = {
+  not_a_child: ['kein Kind des Agenten', 'Ollama ist kein Kind des Agenten (Tray-App oder eigener Dienst) und wird dort aktualisiert, wo es installiert wurde'],
+  no_ollama: ['kein Ollama', 'Auf diesem Knoten bedient kein Ollama: OpenAI-kompatibler Server ohne Standby-Ollama'],
+  update_disabled: ['Ollama-Update aus', 'Der Agent hat Ollama-Updates abgeschaltet (ollama_update.enabled: false)'],
+  unsupported_platform: ['Plattform nicht unterstützt', 'Der Agent kann auf dieser Plattform keine Ollama-Releases installieren'],
+  unknown: ['unbekannter Grund', 'Der Agent aktualisiert Ollama nicht; seinen Grund kennt dieser Router noch nicht'],
+  tray: ['Tray-App', 'Agent vor 0.38.0 ohne Grund: vermutlich läuft Ollama hier als Tray-App unter dem Benutzer und aktualisiert sich selbst'],
+};
+function ollamaUnmanaged(ou) { return OLLAMA_UNMANAGED[(ou || {}).unmanaged_reason] || null; }
 function t(s, vars) {   // Uebersetzung (Fallback: deutscher Text) und {name}-Platzhalter aus vars
   let r = LANG === 'de' ? s : (I18N_EN[s] ?? s);
   if (vars) for (const k of Object.keys(vars)) r = r.split('{' + k + '}').join(String(vars[k]));
@@ -1037,6 +1058,7 @@ async function renderRegistry() {
     const f = n.facts || {}, p = n.policy || {};
     const st = n.state === 'approved' ? `<span class="state ${n.node_state || 'offline'}">${n.node_state || 'offline'}</span>`
       : n.state === 'pending' ? `<span class="state busy">${t('wartet auf Freigabe')}</span>` : `<span class="state offline">${t('gesperrt')}</span>`;
+    const ouWhy = ollamaUnmanaged(n.ollama_update);
     const pol = `<label><input type="checkbox" ${p.wol ? 'checked' : ''} data-change="nodePolicy" data-args="${args(n.fp, 'wol', 'checked')}"> WOL</label><br>
       <label>${t('Gewicht')} <input type="number" min="1" max="10" value="${p.weight ?? 1}" class="w-48" data-change="nodePolicy" data-args="${args(n.fp, 'weight', 'num')}"></label><br>
       <label title="${t('gleichzeitige Anfragen (Admission); leer = Default aus der Konfiguration; sollte OLLAMA_NUM_PARALLEL des Rechners entsprechen')}">${t('gleichzeitig')} <input type="number" min="1" max="32" value="${p.max_inflight ?? ''}" placeholder="def" class="w-48" data-change="nodePolicy" data-args="${args(n.fp, 'max_inflight', 'numIfSet')}"></label><br>
@@ -1045,7 +1067,7 @@ async function renderRegistry() {
       <label title="${t('Router beachtet den GPU-Schutz-Status dieses Agenten: Deckel 1 in Stufe 2, Score-Abzug bei Hochlast, Probleme an HA. Aus z. B. für Karten ohne 12V-2x6-Stecker; der Agent setzt sein Power-Limit trotzdem')}"><input type="checkbox" ${p.gpu_guard === false ? '' : 'checked'} data-change="nodePolicy" data-args="${args(n.fp, 'gpu_guard', 'checked')}"> ${t('GPU-Schutz beachten')}</label><br>
       <label><input type="checkbox" ${p.mqtt === false ? '' : 'checked'} data-change="nodePolicy" data-args="${args(n.fp, 'mqtt', 'checked')}"> ${t('MQTT-Gerät in HA')}</label><br>
       <label title="${t('Router bringt diesen Agenten selbsttätig auf die hinterlegte Version (Kanarienvogel zuerst, dann die anderen nach der Wartezeit); nur im Leerlauf')}"><input type="checkbox" ${p.auto_update ? 'checked' : ''} data-change="nodePolicy" data-args="${args(n.fp, 'auto_update', 'checked')}"> ${t('Auto-Update')}</label><br>
-      <label class="${(n.ollama_update || {}).unmanaged_reason === 'tray' ? 'muted' : ''}" title="${(n.ollama_update || {}).unmanaged_reason === 'tray' ? t('Nicht verfügbar: Ollama läuft hier als Tray-App unter dem Benutzer und aktualisiert sich selbst') : t('Router bringt Ollama auf diesem Knoten selbsttätig auf die neueste Version: nur im Nachtfenster, Kanarienvogel zuerst, nur im Leerlauf. Voraussetzung: Ollama läuft als Kind des Agenten')}"><input type="checkbox" ${p.ollama_auto_update && (n.ollama_update || {}).unmanaged_reason !== 'tray' ? 'checked' : ''} ${(n.ollama_update || {}).unmanaged_reason === 'tray' ? 'disabled' : ''} data-change="nodePolicy" data-args="${args(n.fp, 'ollama_auto_update', 'checked')}"> ${t('Ollama-Auto-Update')}</label>`;
+      <label class="${ouWhy ? 'muted' : ''}" title="${ouWhy ? t('Nicht verfügbar: {r}', { r: t(ouWhy[1]) }) : t('Router bringt Ollama auf diesem Knoten selbsttätig auf die neueste Version: nur im Nachtfenster, Kanarienvogel zuerst, nur im Leerlauf. Voraussetzung: Ollama läuft als Kind des Agenten')}"><input type="checkbox" ${p.ollama_auto_update && !ouWhy ? 'checked' : ''} ${ouWhy ? 'disabled' : ''} data-change="nodePolicy" data-args="${args(n.fp, 'ollama_auto_update', 'checked')}"> ${t('Ollama-Auto-Update')}</label>`;
     const u = n.update || {};
     const ou = n.ollama_update || {};
     const ouState = ou.state ? `<div class="${ou.state === 'failed' || ou.state === 'stalled' ? 'bad' : ou.state === 'done' ? 'ok' : ou.state === 'manual' ? 'muted' : 'warn'}">Ollama ${esc(ou.version || '')}: ${esc(ou.state)}${ou.message ? ' – ' + esc(ou.message) : ''}${ou.ts ? ` <span class="muted">${esc(ou.ts.slice(11))}</span>` : ''}</div>` : '';
@@ -1059,7 +1081,7 @@ async function renderRegistry() {
     const base = n.learned && n.learned.baseline_gib != null ? `${t('{g} GiB gelernt', { g: n.learned.baseline_gib })} <span class="muted">(${t('{n} Proben', { n: n.learned.samples || 0 })})</span>` : `<span class="muted">${t('noch nichts gelernt')}</span>`;
     tb.insertAdjacentHTML('beforeend', `<tr><td><b>${esc(n.name)}</b><div class="muted" title="${n.fp}">${n.fp.slice(0, 16)}…${n.connected ? ' · ' + t('verbunden') : ''}</div></td>
       <td>${st}<div class="muted">${t('seit')} ${esc((n.first_seen || '').replace('T', ' '))}${n.remote ? ' · ' + esc(n.remote) : ''}</div></td>
-      <td>${esc(f.hostname || '')}<div class="muted">${esc([f.manufacturer, f.model].filter(Boolean).join(' '))}<br>${esc(f.os || '')}/${esc(f.arch || '')} · Agent ${esc(f.agent_version || '?')}${u.pending ? ` <span class="badge half_open" title="${t('neue Version hinterlegt')}">→ ${esc(u.available)}</span>` : ''} · Ollama ${esc(ou.current || f.ollama_version || '?')}${ou.unmanaged_reason === 'tray' ? ` <span class="badge" title="${t('Ollama läuft hier als Tray-App unter dem Benutzer und aktualisiert sich über den eigenen Updater, nicht über den Router')}">${t('Tray-App')}</span>` : ou.unmanaged_reason === 'agent' && ou.pending ? ` <span class="badge" title="${t('Der Agent meldet erst ab 0.12.1, ob er Ollama steuert; bis dahin schickt der Router keine Ollama-Updates')}">${t('Agent ≥ 0.12.1 nötig')}</span>` : ''}${ou.pending ? ` <span class="badge half_open" title="${t('neuere Ollama-Version verfügbar')}">→ ${esc(ou.available)}</span>` : ''}</div></td>
+      <td>${esc(f.hostname || '')}<div class="muted">${esc([f.manufacturer, f.model].filter(Boolean).join(' '))}<br>${esc(f.os || '')}/${esc(f.arch || '')} · Agent ${esc(f.agent_version || '?')}${u.pending ? ` <span class="badge half_open" title="${t('neue Version hinterlegt')}">→ ${esc(u.available)}</span>` : ''} · Ollama ${esc(ou.current || f.ollama_version || '?')}${ouWhy ? ` <span class="badge" title="${t(ouWhy[1])}">${t(ouWhy[0])}</span>` : ou.unmanaged_reason === 'agent' && ou.pending ? ` <span class="badge" title="${t('Der Agent meldet erst ab 0.12.1, ob er Ollama steuert; bis dahin schickt der Router keine Ollama-Updates')}">${t('Agent ≥ 0.12.1 nötig')}</span>` : ''}${ou.pending ? ` <span class="badge half_open" title="${t('neuere Ollama-Version verfügbar')}">→ ${esc(ou.available)}</span>` : ''}</div></td>
       <td>${esc(f.gpu || '–')}<div class="muted">${vram}</div></td><td>${esc(f.mac || '–')}<div class="muted">${esc(f.local_ip || '')}</div></td>
       <td>${base}${p.foreign_vram_baseline_gib != null ? `<div class="muted">Policy ${p.foreign_vram_baseline_gib} GiB</div>` : ''}</td>
       <td>${pol}</td><td>${btn}${uBtn ? '<br>' + uBtn : ''}${uState}${ouBtn ? '<br>' + ouBtn : ''}${ouState}</td></tr>`);

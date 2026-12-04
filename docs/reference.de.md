@@ -167,8 +167,11 @@ Der Agent meldet die Modelle von Ollama (OLLAMA `serving: "ollama"`) zusammen mi
 Router behandelt den Knoten so lange als Ollama-Knoten: `busy_ok`-Modelle laufen während des Spiels, alles andere wird wie
 üblich entladen. Eine Anfrage für das Modell des Servers oder das Vorladen, sobald der Knoten frei ist, gibt den Server
 wieder frei; der Agent lässt laufende Antworten auf dem Ersatz fertig laufen (höchstens zwei Minuten), stoppt ihn und
-startet erst dann den Server, sodass sich beide nie die Karte teilen. Das Ollama-Update des Routers lässt den Ersatz aus
-(er ist nicht das vom Agenten verwaltete Ollama).
+startet erst dann den Server, sodass sich beide nie die Karte teilen. Seit Agent 0.38.0 ist der Ersatz das vom Agenten
+verwaltete Ollama und bekommt die Ollama-Updates des Routers; der Tausch wartet auf einen laufenden Wechsel und geschieht,
+solange der Ersatz angehalten ist, in dieser Lücke, ohne ihn zu starten (ADR-0158,
+[operations.de.md](operations.de.md#ollama-updates)). Vorher blieb der Ersatz aussen vor, und der Knoten meldete
+`ollama_managed: false`.
 
 **Angehalten starten, RAM-Prüfung vor dem Start** (Agent 0.26.0, Router 0.17.0): Der Agent merkt sich die Modelle des
 Servers und seinen RAM-Bedarf (siehe unten) in `<identity-Ordner>/upstream.json`. Mit dieser Datei startet er mit angehaltenem Server und laufendem Ersatz – ein Neustart

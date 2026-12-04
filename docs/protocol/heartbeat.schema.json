@@ -16,7 +16,7 @@
     "gpu_guard": {"$ref": "#/$defs/gpu_guard", "x-since-agent": "0.7.0"},
     "update": {"$ref": "#/$defs/update_report", "description": "Progress of the latest agent update order. Absent when the agent has had no order since it started.", "x-since-agent": "0.8.0"},
     "ollama_update": {"$ref": "#/$defs/update_report", "description": "Progress of the latest Ollama update order. Absent when there was none.", "x-since-agent": "0.12.0"},
-    "ollama_version": {"type": "string", "description": "Version of the local Ollama (/api/version, refreshed at most every 60 s). Absent when it did not answer.", "x-since-agent": "0.12.0"},
+    "ollama_version": {"type": "string", "description": "Version of the local Ollama (/api/version, refreshed at most every 60 s). Absent when it did not answer. On a node whose upstream is an OpenAI-compatible server with a standby Ollama (agent 0.38.0, ADR-0158): the standby's version, from its own URL while it runs, else the version last seen or installed (its binary only when nobody but the system and the administrators can change it); absent there for older agents and while unknown.", "x-since-agent": "0.12.0"},
     "children_vram_mib": {
       "type": "object",
       "description": "VRAM in MiB per child kind of the agent, without Ollama, so the router does not count it as foreign load. Absent when no child holds VRAM.",
