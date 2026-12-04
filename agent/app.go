@@ -69,21 +69,21 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	a.updater = newUpdater(cfg.Update, cfg.path, log)
 	a.hb.updater = a.updater
 	a.updater.Cleanup()
-	updSpecs := cfg.Children
 	if fb := cfg.Tunnel.UpstreamFallback; fb != nil {
-		// The standby Ollama runs only while the upstream is held: parked from the start, and not the updater's to stop
-		// and start (an update would start it next to the upstream and then check a version it cannot get).
+		// The standby Ollama runs only while the upstream is held: parked from the start. It is the Ollama the updater
+		// manages (ADR-0158); the updater swaps it only between switches and never starts it next to the upstream.
 		sup.Park(fb.Child)
-		updSpecs = withoutChild(cfg.Children, fb.Child)
 	}
-	a.ollamaUp = newOllamaUpdater(cfg.OllamaUpdate, updSpecs, sup, cfg.Tunnel.Upstream, log)
+	a.ollamaUp = newOllamaUpdater(cfg.OllamaUpdate, cfg.Children, cfg.Tunnel, sup, log)
 	a.hb.ollamaUp, a.hb.upstream = a.ollamaUp, cfg.Tunnel.Upstream
 	if cfg.Tunnel.UpstreamAPI == upstreamOpenAI {
 		a.hb.upstream = "" // no Ollama version to report (heartbeat asks /api/version only with an upstream)
 	}
 	a.hb.standby = newStandbyStore(cfg) // nil without tunnel.upstream_fallback
 	if a.ollamaUp.Managed() {
-		log.Infof("ollama-update: Ollama is child %q in %s - router may trigger updates", a.ollamaUp.child, a.ollamaUp.dir)
+		log.Infof("ollama-update: Ollama is child %q (%s) in %s - router may trigger updates", a.ollamaUp.child, a.ollamaUp.role, a.ollamaUp.dir)
+	} else {
+		log.Infof("ollama-update: no Ollama updates through the router (%s)", a.ollamaUp.UnmanagedReason())
 	}
 	if cfg.OllamaProxy.on() {
 		if a.proxy, err = newOllamaProxy(cfg.OllamaProxy, cfg.Router.Token, cfg.Node, log); err != nil {
@@ -101,6 +101,7 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 		f := collectFacts(ctx, cfg.Router.URL, cfg.Tunnel.Upstream, cfg.Tunnel.UpstreamAPI, gpu)
 		m := a.ollamaUp.Managed()
 		f.OllamaManaged = &m
+		f.OllamaUnmanagedReason = a.ollamaUp.UnmanagedReason() // 0.38.0 (ADR-0158): why not, as a fact; "" = managed
 		f.OllamaPush = a.ollamaW != nil
 		f.OllamaSwapGate = a.ollamaUp.SwapGate()
 		f.UpstreamRelease = a.upHold != nil
@@ -125,6 +126,10 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	a.upHold.remember(cfg.Identity.Dir) // 0.26.0: remembered models + RAM need; with them the upstream starts held
 	a.upHold.startHeld(time.Now())      // before the supervisor runs: a parked upstream does not start
 	a.tunnel.onUpstream = a.upHold.Handle
+	if a.upHold != nil && a.ollamaUp.Standby() { // ADR-0158: the updater swaps the standby only between switches
+		a.ollamaUp.standby = a.upHold
+		a.upHold.onStandbyStart = a.ollamaUp.standbyStarted
+	}
 	a.routes = newRoutes(cfg.Tunnel.Routes, log)
 	a.tunnel.routes, a.hb.routes = a.routes, a.routes
 	if a.prov != nil && a.prov.HeartbeatIntervalS > 0 {

@@ -72,9 +72,23 @@ type upstreamHold struct {
 	config    string                 // Supervisor.childConfig of the upstream: a change relearns the need
 	blocked   *UpstreamBlocked       // the last release was refused for this reason; nil = not blocked
 
-	mu        sync.Mutex // one order at a time, in arrival order
+	mu        sync.Mutex // one order at a time, in arrival order; the Ollama updater takes it too (lockStandby)
 	held      bool
 	fbRunning bool // the standby was started for this hold
+
+	onStandbyStart func() // called right after the standby was started (OllamaUpdater.standbyStarted); nil = none
+}
+
+// lockStandby (standbyGate, ADR-0158): the Ollama updater swaps the standby's files only between switches. Waits until
+// no hold or release is in progress, keeps the next ones waiting until unlock, and reports whether the standby runs.
+func (u *upstreamHold) lockStandby(waiting func()) (bool, func()) {
+	if !u.mu.TryLock() {
+		if waiting != nil {
+			waiting()
+		}
+		u.mu.Lock()
+	}
+	return u.fbRunning, u.mu.Unlock
 }
 
 func newUpstreamHold(sup *Supervisor, child string, fb *FallbackCfg, sw *upstreamSwitch, watch *OllamaWatcher, log *Logger) *upstreamHold {
@@ -422,6 +436,9 @@ func (u *upstreamHold) startFallback(now time.Time) {
 	u.watch.SetFallback(u.fbURL, now)
 	u.fbRunning = true
 	u.log.Infof("upstream-hold: standby %s started in place of %s", u.fbChild, u.child)
+	if u.onStandbyStart != nil {
+		u.onStandbyStart()
+	}
 }
 
 // stopFallback: let the answers running on the standby finish (at most fallbackDrain), then stop it, so the upstream

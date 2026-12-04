@@ -31,6 +31,9 @@ type Facts struct {
 	OllamaManaged  *bool  `json:"ollama_managed,omitempty"`   // Ollama is a child of this agent (router then offers Ollama updates, 0.12.1)
 	OllamaPush     bool   `json:"ollama_push,omitempty"`      // Agent reports Ollama status itself (frame OLLAMA, 0.14.0)
 	OllamaSwapGate bool   `json:"ollama_swap_gate,omitempty"` // Ollama update swaps only after router release (0.15.0)
+	// OllamaUnmanagedReason (0.38.0, ADR-0158): with ollama_managed false, why - not_a_child, no_ollama, update_disabled,
+	// unsupported_platform (ollamaupdate.go). Absent while managed.
+	OllamaUnmanagedReason string `json:"ollama_unmanaged_reason,omitempty"`
 	// UpstreamAPI: "openai" when the upstream is an OpenAI-compatible server (tunnel.upstream_api); left out for Ollama, so
 	// a router that does not know the field sees the same facts as before.
 	UpstreamAPI string `json:"upstream_api,omitempty"`

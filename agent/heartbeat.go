@@ -110,9 +110,12 @@ func (h *Heartbeat) payload(ctx context.Context) (map[string]any, error) {
 	return p, nil
 }
 
-// ollamaVersionCached: /api/version of local Ollama, max every 60 s (failures also cached for 60 s).
+// ollamaVersionCached: /api/version of local Ollama, max every 60 s (failures also cached for 60 s). With a standby
+// Ollama as the managed child (0.38.0, ADR-0158) its version: from its own URL while it runs, else from its binary - the
+// router needs it to offer and complete an Ollama update on a node whose upstream is an OpenAI-compatible server.
 func (h *Heartbeat) ollamaVersionCached(ctx context.Context) string {
-	if h.upstream == "" {
+	standby := h.ollamaUp.Standby()
+	if h.upstream == "" && !standby {
 		return ""
 	}
 	h.mu.Lock()
@@ -121,7 +124,11 @@ func (h *Heartbeat) ollamaVersionCached(ctx context.Context) string {
 	if time.Since(at) < 60*time.Second {
 		return v
 	}
-	v = ollamaVersion(ctx, h.upstream)
+	if standby {
+		v = h.ollamaUp.installedVersion(ctx)
+	} else {
+		v = ollamaVersion(ctx, h.upstream)
+	}
 	h.mu.Lock()
 	h.ovVersion, h.ovAt = v, time.Now()
 	h.mu.Unlock()

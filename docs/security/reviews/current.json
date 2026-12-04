@@ -1,66 +1,116 @@
 {
  "schema_version": 1,
  "status": "completed",
- "reviewer": "Claude Code (Fable 5.2) repository security review",
- "base_sha": "d8e4885d3f540f177e9939d0df23e35db990db88",
- "change_digest": "545928804dc85cdf9230497a991ef7ba2a7906932fed7093374b1b879f2f2ebd",
+ "reviewer": "Claude Code (Opus 5.5) repository security review",
+ "base_sha": "09a59786c0cd1f3012f6f5aec4929f58641f747c",
+ "change_digest": "1450e7eb1cabc7ad096a0daf791790b0f4c7db55d7cd55ad051e80e44227fceb",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/security/reviews/current.json",
+  "agent/README.md",
+  "agent/app.go",
+  "agent/facts.go",
+  "agent/heartbeat.go",
+  "agent/ollamaupdate.go",
+  "agent/ollamaupdate_standby_test.go",
+  "agent/ollamaupdate_test.go",
+  "agent/supervisor.go",
+  "agent/upstream_hold.go",
+  "docs/adr/0158-the-standby-ollama-gets-ollama-updates-and-the-agent-reports-why-not.md",
+  "docs/adr/README.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
+  "docs/protocol.de.md",
+  "docs/protocol.md",
+  "docs/protocol/facts.schema.json",
+  "docs/protocol/heartbeat.schema.json",
+  "docs/reference.de.md",
+  "docs/reference.md",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/settings.py",
-  "test/selftest_ui_client_settings.py",
-  "router/skirnir_router/admin.py",
-  "router/skirnir_router/config.py",
-  "router/ui.js"
+  "router/skirnir_router/ha.py",
+  "router/skirnir_router/ollamaupdate.py",
+  "router/ui.js",
+  "test/fake_agent.py",
+  "test/run_tests.py",
+  "test/selftest_ollama_unmanaged_reason.py",
+  "test/selftest_protocol.py",
+  "docs/security/reviews/current.json",
+  "agent/childpath.go",
+  "agent/tunnel.go",
+  "agent/ollamareg.go",
+  "router/skirnir_router/registry.py",
+  "router/skirnir_router/poll.py",
+  "docs/security/threat-model.md"
  ],
  "risk_ids": [
-  "TM-01",
-  "TM-03",
-  "TM-04",
-  "TM-05"
+  "TM-07",
+  "TM-14"
  ],
  "boundaries": [
-  "B1",
-  "B2"
+  "B3",
+  "B8"
  ],
- "summary": "Router 0.47.1: settings.view() takes the names for wildcard settings (router.client_auth.clients.*, router.cloud.providers.*) from config.yaml and from the merged configuration instead of config.yaml only, so a client created in the web UI (stored in roles.yaml) gets its fields in the Clients tab. Read path only: the view is served by GET /admin/config behind control authentication and exposes per client the editable fields (source IPs, roles, model grant, limits, cloud, data class, budget) that clients_view() already returned for the same client; token hashes are not editable settings and are not in the view. The write path is unchanged: settings.coerce() already accepted these paths for a client present in the merged configuration and still refuses a path whose client does not exist, so a settings path cannot create a client; _client_spec() and the CSRF header check (TM-03) are untouched. The internal identity skirnir-ui is not part of the configuration tree and gets no fields. Providers cannot be created in the UI, so their list is the same as before (checked in the self-test). Effect on TM-01/TM-04/TM-05: an operator can now narrow roles, concrete models and the cloud permission of a UI-created client in the UI; before, such a client kept the defaults it is created with. Also: version 0.47.1, changelog row, one sentence in docs/configuration (EN/DE), the new self-test in the explicit CI list.",
+ "summary": "Agent 0.38.0 / router 0.48.0 (ADR-0158, proposed). The Ollama updater now manages the standby Ollama of tunnel.upstream_fallback (before: excluded, ollama_managed false, router guessed 'tray'), and the agent reports ollama_unmanaged_reason (not_a_child, no_ollama, update_disabled, unsupported_platform). B8 update path: the order checks are unchanged for both roles - router chooses only the version; archive and sha256sum.txt come from the agent's fixed ollama_update.source and must match the order's hash; Zip-Slip check; --version of the extracted binary in staging; downgrade refusal (ADR-0073); swap only after the router's ollama-swap; rollback. New for the standby: the updater takes the upstream hold's mutex (lockStandby) after the swap release, so no hold/release interleaves with a swap, check or rollback; a serving standby is swapped and checked at its own loopback URL (fb.Upstream, validated loopback by config) like a main Ollama; a stopped standby is swapped in place without starting it (it would share the card), the file in place must have the SHA-256 of the checked staging binary (compared, not executed), the backup is kept and the standby's next start must report the version within verifyWait, else rollback and report failed. A wiring fault (standby role without the gate) refuses the order. Heartbeat ollama_version for the standby: live /api/version, else the version last seen or installed, and the binary's --version only when childExposure finds nobody besides system/administrators can change it, so the periodic heartbeat never executes a user-writable binary with the agent's rights (TM-14, ADR-0085); installedVersion (also the downgrade check) follows the same order. Router: unmanaged_reason takes the reported code only from a fixed set (anything else -> 'unknown', never echoed), refuses orders for every reported or legacy reason also with force (before: only 'tray'), adds the code to the HA node view; ui.js renders fixed strings from a lookup table, not the agent's value. Facts come from an authenticated, approved agent (B3/TM-07); a lying agent can only make the router refuse orders to itself or show a wrong reason. Managed() now also false for ollama_update.enabled false and Linux (no archive), which only reduces orders sent.",
  "findings": [
   {
-   "id": "TM-01",
+   "id": "TM-14",
+   "disposition": "fixed",
+   "evidence": "Draft of this change asked the standby binary for its version (`ollama --version`, run as the agent) on every 60-s heartbeat while the standby is stopped, and checked a gap swap by running the binary in place; with a per-user Ollama folder accepted via user_writable_reason that would run user-changeable code with the agent's rights.",
+   "resolution": "Heartbeat and installedVersion use the live version, then the remembered one, and run the binary only when childExposure reports it protected; the gap swap compares SHA-256 instead of running it. Test TestStandbyVersionDoesNotRunAnUntrustedBinary (rejected case: untrusted, stopped, never seen -> no version, binary not run)."
+  },
+  {
+   "id": "TM-14",
    "disposition": "baseline",
-   "evidence": "router/ui.js addClient() creates a client with roles ['*'], and a client without a cloud field counts as cloud allowed (admin.clients_view: c.get('cloud', True)). A client created in the UI therefore starts with every role and with cloud tiers allowed. This is the behaviour before this change and is not introduced by it.",
-   "resolution": "Not changed here: a narrower starting grant is a decision for the maintainer (ADR). This change removes the obstacle that the UI showed no fields to narrow such a client; the documentation and the changelog now say that it starts with every role and cloud allowed and ask operators to check clients created in the UI."
+   "evidence": "Pre-existing: run() executes the extracted binary in the staging folder next to the installation (parent of the Ollama folder) as the agent to check its version; for a user-writable installation that folder may be user-writable too. Not introduced here.",
+   "resolution": "Unchanged and not widened; noted for the maintainer (privilege separation of update steps is listed as open in TM-14)."
+  },
+  {
+   "id": "TM-14",
+   "disposition": "baseline",
+   "evidence": "Pre-existing semantics: when the installed Ollama version is unknown, ollamaDowngradeRefusal lets the order proceed. With this change that case also covers a stopped Ollama in a user-writable folder whose version was never seen, because the agent no longer runs that binary to ask it.",
+   "resolution": "Kept deliberately (running the binary would be the worse risk); documented in ADR-0158 for maintainer review."
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_ui_client_settings.py",
+   "command": "cd agent && go test ./... (Windows) ; GOOS=linux go test -c + run in WSL",
    "result": "passed",
-   "evidence": "all checks passed with the fix. Without the fix 4 checks failed (no fields for the roles.yaml client). Rejected case: a client in neither file has no fields; providers are listed from config.yaml as before."
+   "evidence": "ok on Windows; PASS on Linux. New ollamaupdate_standby_test.go: child/reason codes, gap swap + proof at next start, proof failure -> rollback, serving swap with a release waiting for it, waiting for a running switch, new order replaces proof, heartbeat version, untrusted binary not run, missing gate refused. With the gate disabled (mutation) 5 of these tests fail."
   },
   {
-   "command": "python test/run_tests.py",
+   "command": "gofmt -l . ; go vet ./... ; GOOS=windows go vet ./... ; GOOS=linux go vet ./...",
    "result": "passed",
-   "evidence": "0 failures on Windows, including the Clients block (UI client pi-voice: creation, secret rotation, source IP and data class via settings paths)."
+   "evidence": "gofmt empty, vet clean for both GOOS."
   },
   {
-   "command": "ruff check . ; python router/router.py --check router/config.example.yaml --pure ; python test/check_adr_index.py ; python test/selftest_control_flow.py ; python test/check_control_flow.py",
+   "command": "python test/selftest_ollama_unmanaged_reason.py",
    "result": "passed",
-   "evidence": "ruff: all checks passed; configuration ok; ADR index ok (157); control flow ok, 0 findings."
+   "evidence": "all checks passed: reported codes, unknown code, legacy tray/agent, HA field, refusal with force, standby node managed and ordered."
   },
   {
-   "command": "python test/selftest_locale_neutral.py ; selftest_client_limits.py ; selftest_client_cloud_budget.py ; selftest_config_load.py ; selftest_browser.py ; selftest_admin_networks.py ; selftest_english_names.py ; selftest_container_image.py",
+   "command": "python test/selftest_protocol.py ; agent protocol_conformance_test.go",
    "result": "passed",
-   "evidence": "each exits 0 on Windows with the locked CI dependencies (without uvloop, which has no Windows build)."
+   "evidence": "21 tests OK; Go conformance failed before the schema documented the fact, passes after."
   },
   {
-   "command": "python test/check_public_changes.py",
+   "command": "WSL: pg-testlauf pruefen.sh (all run steps of ci.yml jobs python and sessions-postgres, PostgreSQL 16)",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "all steps ok except 7 environment failures of the WSL venv (pwsh missing for two .ps1 tests; `packaging` missing for pinned_references/container_image/pydeps/lock_freshness/sbom); those 9 commands were run on Windows and exit 0."
+  },
+  {
+   "command": "python test/run_tests.py (end-to-end, through a local lock wrapper)",
+   "result": "passed",
+   "evidence": "0 failures, STATE passed; includes the legacy tray node and the new reported reason no_ollama."
+  },
+  {
+   "command": "ruff check . ; router.py --check --pure ; check_adr_index.py ; selftest_control_flow.py ; check_control_flow.py",
+   "result": "passed",
+   "evidence": "all clean; ADR index 158."
+  },
+  {
+   "command": "python test/check_public_changes.py --base <merge-base>",
+   "result": "passed",
+   "evidence": "0 findings; manual scan of added lines."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -68,15 +118,15 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "Clients tab in a browser against a running router",
+   "command": "update of a real standby Ollama on a node",
    "result": "not_run",
-   "evidence": "not exercised in a browser with this build; the self-test checks the view the tab renders from (ui.js renderClients draws one row per item whose entity is the client)."
+   "evidence": "no live system touched; behaviour tested with fakes of supervisor, release source and Ollama."
   }
  ],
  "limitations": [
-  "The Clients tab itself was not opened in a browser with this build; the fix is verified on the data the tab renders from.",
-  "test/selftest_init.py fails on Windows with and without this change (it expects file mode 0600, which Windows does not report); it is unrelated to this change and runs on Linux in CI.",
-  "Self-tests and the end-to-end suite were run on Windows only; Linux runs in CI.",
-  "No design document describes the Clients tab; docs/configuration.md and its German twin were updated instead."
+  "No real Ollama binary, GPU or Windows service was exercised; the supervisor, release source and /api/version are fakes in the Go tests.",
+  "The gap swap's live proof depends on the standby's next start; an agent restart in between drops the pending rollback (the new files stay; recovery by an allow_downgrade order). Documented in ADR-0158.",
+  "The router still drains the node before releasing the swap also when only the stopped standby is swapped (unchanged behaviour).",
+  "Router self-tests were run in WSL (Linux, Python 3.11) and partly on Windows; the e2e suite on Windows through the lock wrapper."
  ]
 }

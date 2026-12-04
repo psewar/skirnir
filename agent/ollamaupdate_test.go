@@ -52,16 +52,16 @@ func TestParseOllamaVersion(t *testing.T) {
 func TestOllamaVerifyOrder(t *testing.T) {
 	sum := strings.Repeat("a", 64)
 	// no Ollama child: task rejected, regardless of content
-	u := newOllamaUpdater(OllamaUpdateCfg{}, []ChildSpec{{Name: "stt", Cmd: "/x/python"}}, nil, "", quietLogger())
+	u := newOllamaUpdater(OllamaUpdateCfg{}, []ChildSpec{{Name: "stt", Cmd: "/x/python"}}, TunnelCfg{}, nil, quietLogger())
 	if err := u.verifyOrder(OllamaUpdateOrder{Version: "0.34.4", File: "ollama-windows-amd64.zip", Sha256: sum}); err == nil || !strings.Contains(err.Error(), "kein Kind") {
 		t.Fatalf("ohne Ollama-Kind: %v", err)
 	}
 	off := false
-	u = newOllamaUpdater(OllamaUpdateCfg{Enabled: &off}, []ChildSpec{{Name: "ollama", Cmd: `C:\O\ollama.exe`}}, nil, "", quietLogger())
+	u = newOllamaUpdater(OllamaUpdateCfg{Enabled: &off}, []ChildSpec{{Name: "ollama", Cmd: `C:\O\ollama.exe`}}, TunnelCfg{}, nil, quietLogger())
 	if err := u.verifyOrder(OllamaUpdateOrder{Version: "0.34.4", File: "ollama-windows-amd64.zip", Sha256: sum}); err == nil || !strings.Contains(err.Error(), "abgewaehlt") {
 		t.Fatalf("abgewaehlt: %v", err)
 	}
-	u = newOllamaUpdater(OllamaUpdateCfg{}, []ChildSpec{{Name: "ollama", Cmd: `C:\O\ollama.exe`}}, nil, "", quietLogger())
+	u = newOllamaUpdater(OllamaUpdateCfg{}, []ChildSpec{{Name: "ollama", Cmd: `C:\O\ollama.exe`}}, TunnelCfg{}, nil, quietLogger())
 	u.archive = func() (string, error) { return "ollama-windows-amd64.zip", nil }
 	if u.child != "ollama" || u.dir != filepath.Dir(`C:\O\ollama.exe`) {
 		t.Fatalf("Kind nicht erkannt: %q %q", u.child, u.dir)
@@ -168,9 +168,10 @@ func releaseServer(t *testing.T, ver, archive string) (*httptest.Server, string,
 func testUpdater(t *testing.T, srv *httptest.Server, dir string) *OllamaUpdater {
 	t.Helper()
 	exe := filepath.Join(dir, "ollama.exe")
-	u := newOllamaUpdater(OllamaUpdateCfg{Source: srv.URL + "/"}, []ChildSpec{{Name: "ollama", Cmd: exe}}, nil, "", quietLogger())
+	u := newOllamaUpdater(OllamaUpdateCfg{Source: srv.URL + "/"}, []ChildSpec{{Name: "ollama", Cmd: exe}}, TunnelCfg{}, nil, quietLogger())
 	u.archive = func() (string, error) { return "ollama-windows-amd64.zip", nil }
 	u.free = func(string) (uint64, error) { return 1 << 40, nil }
+	u.trusted = func() bool { return true } // a protected install: the binary may be asked for its version
 	u.probe = func(p string) (string, error) { return strings.TrimPrefix(readFile(t, p), "neu "), nil }
 	u.verifyWait, u.verifyPoll = 2*time.Second, 100*time.Millisecond
 	u.swapWait = 5 * time.Second

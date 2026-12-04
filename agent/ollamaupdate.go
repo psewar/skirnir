@@ -62,23 +62,61 @@ type OllamaUpdateOrder struct {
 	Size    int64
 }
 
+// Why the agent does not offer Ollama updates: the fact ollama_unmanaged_reason (agent 0.38.0, ADR-0158). Fixed codes,
+// so the router shows the agent's own statement instead of guessing it from ollama_managed false.
+const (
+	unmanagedNotAChild = "not_a_child"          // Ollama serves the tunnel but is none of the agent's children (tray app, own service)
+	unmanagedNoOllama  = "no_ollama"            // no Ollama serves this node: an OpenAI-compatible upstream without tunnel.upstream_fallback
+	unmanagedDisabled  = "update_disabled"      // ollama_update.enabled: false
+	unmanagedPlatform  = "unsupported_platform" // no release archive the agent can install here (Linux releases are tar.zst)
+)
+
+// Which Ollama child the updater manages (ADR-0158).
+const (
+	ollamaRoleMain    = "main"    // the tunnel's upstream is this Ollama
+	ollamaRoleStandby = "standby" // tunnel.upstream_fallback: the Ollama that serves while the OpenAI-compatible server is held
+)
+
+// standbyGate: the upstream hold as the updater sees it (upstream_hold.go). lockStandby waits until no hold or release is
+// in progress, keeps further ones waiting until unlock is called, and reports whether the standby runs at that moment.
+// waiting (may be nil) is called once before it has to wait.
+type standbyGate interface {
+	lockStandby(waiting func()) (running bool, unlock func())
+}
+
+// standbyProof: files swapped while the standby was stopped; its next start must report the version, else the backup
+// goes back (ADR-0158).
+type standbyProof struct {
+	version string
+	staging string // .skirnir-ollama-update, kept until the proof
+	newDir  string
+	backup  string
+	moved   []string
+}
+
 type OllamaUpdater struct {
 	cfg      OllamaUpdateCfg
 	sup      *Supervisor
 	log      *Logger
-	child    string // Name of the child that is Ollama ("" = none -> requests are rejected)
-	dir      string // Installation folder (folder of ollama.exe)
-	upstream string // http://127.0.0.1:11434 - /api/version after the swap
+	child    string      // Name of the child that is Ollama ("" = none -> requests are rejected)
+	dir      string      // Installation folder (folder of ollama.exe)
+	upstream string      // http://127.0.0.1:11434 - /api/version after the swap (the standby's own URL for the standby)
+	role     string      // ollamaRoleMain or ollamaRoleStandby; "" without a child
+	noChild  string      // reason code when child is "" (unmanagedNotAChild or unmanagedNoOllama)
+	standby  standbyGate // the upstream hold, only for the standby role; nil otherwise
 
 	mu     sync.Mutex
 	busy   bool
 	report *UpdateReport
+	proof  *standbyProof // swapped while the standby was stopped, proof at its next start; nil = none pending
+	known  string        // version last reported by the running Ollama or installed by a swap in the gap; "" = unknown
 
 	// swappable for tests
 	archive    func() (string, error)            // Archive name for this system
 	probe      func(exe string) (string, error)  // Version of the extracted binary (`ollama --version`)
 	live       func(ctx context.Context) string  // Version of the running Ollama (/api/version)
 	free       func(path string) (uint64, error) // free space on the data drive
+	trusted    func() bool                       // nobody but the system and the administrators can change the binary (ADR-0085)
 	http       *http.Client
 	verifyWait time.Duration // how long the new Ollama may take until /api/version reports the target version
 	verifyPoll time.Duration
@@ -86,21 +124,63 @@ type OllamaUpdater struct {
 	swapCh     chan string   // Approval {"t":"ollama-swap", version} from the router
 }
 
-func newOllamaUpdater(cfg OllamaUpdateCfg, specs []ChildSpec, sup *Supervisor, upstream string, log *Logger) *OllamaUpdater {
-	u := &OllamaUpdater{cfg: cfg, sup: sup, upstream: upstream, log: log, http: &http.Client{Timeout: 90 * time.Minute},
+// newOllamaUpdater picks the Ollama child it manages (ADR-0158):
+//   - with tunnel.upstream_fallback the standby child: it is the Ollama that serves this node (the upstream is an
+//     OpenAI-compatible server); its version is checked at its own URL;
+//   - with an OpenAI-compatible upstream and no standby none (reason no_ollama): no Ollama serves the tunnel, and the
+//     upstream has no /api/version to prove an update with;
+//   - otherwise the first enabled child that runs ollama(.exe), as before; none = not_a_child (tray app, own service).
+func newOllamaUpdater(cfg OllamaUpdateCfg, specs []ChildSpec, tun TunnelCfg, sup *Supervisor, log *Logger) *OllamaUpdater {
+	u := &OllamaUpdater{cfg: cfg, sup: sup, upstream: tun.Upstream, log: log, http: &http.Client{Timeout: 90 * time.Minute},
 		verifyWait: 3 * time.Minute, verifyPoll: 2 * time.Second, swapWait: 30 * time.Minute, swapCh: make(chan string, 1)}
+	pick := func(sp ChildSpec) bool { return sp.on() && isOllamaExe(sp.Cmd) }
+	role := ollamaRoleMain
+	switch fb := tun.UpstreamFallback; {
+	case fb != nil:
+		pick = func(sp ChildSpec) bool { return sp.Name == fb.Child && sp.on() && isOllamaExe(sp.Cmd) }
+		role, u.upstream = ollamaRoleStandby, fb.Upstream
+	case tun.UpstreamAPI == upstreamOpenAI:
+		pick = func(ChildSpec) bool { return false }
+	}
+	u.trusted = func() bool { return false }
 	for _, sp := range specs {
-		if sp.on() && isOllamaExe(sp.Cmd) {
-			u.child, u.dir = sp.Name, filepath.Dir(sp.Cmd)
+		if pick(sp) {
+			u.child, u.dir, u.role = sp.Name, filepath.Dir(sp.Cmd), role
+			u.trusted = func() bool { e, err := childExposure(sp); return err == nil && e == nil }
 			break
 		}
 	}
+	u.noChild = unmanagedNotAChild
+	if tun.UpstreamAPI == upstreamOpenAI && tun.UpstreamFallback == nil {
+		u.noChild = unmanagedNoOllama
+	}
+	upstream := u.upstream
 	u.archive = ollamaArchiveName
 	u.probe = probeOllamaVersion
 	u.live = func(ctx context.Context) string { return ollamaVersion(ctx, upstream) }
 	u.free = diskFree
 	return u
 }
+
+// UnmanagedReason: why the router must not send Ollama updates, as a fixed code; "" = it may (the agent updates its
+// Ollama child). Reported as the fact ollama_unmanaged_reason (ADR-0158).
+func (u *OllamaUpdater) UnmanagedReason() string {
+	switch {
+	case u == nil:
+		return unmanagedNotAChild
+	case u.child == "":
+		return u.noChild
+	case !u.cfg.on():
+		return unmanagedDisabled
+	}
+	if _, err := u.archive(); err != nil {
+		return unmanagedPlatform
+	}
+	return ""
+}
+
+// Standby: the managed child is the standby Ollama of tunnel.upstream_fallback.
+func (u *OllamaUpdater) Standby() bool { return u != nil && u.role == ollamaRoleStandby }
 
 func isOllamaExe(cmd string) bool {
 	b := cmd
@@ -145,8 +225,9 @@ func (u *OllamaUpdater) awaitSwap(ctx context.Context, version string) error {
 	}
 }
 
-// Managed: does Ollama run as a child of this agent (then the router can trigger an update)?
-func (u *OllamaUpdater) Managed() bool { return u != nil && u.child != "" }
+// Managed: does this agent update its Ollama (a child, updates switched on, an archive for this platform)? Only then the
+// router may send an update; otherwise UnmanagedReason says why.
+func (u *OllamaUpdater) Managed() bool { return u != nil && u.UnmanagedReason() == "" }
 
 func (u *OllamaUpdater) Report() *UpdateReport {
 	if u == nil {
@@ -222,6 +303,9 @@ func (u *OllamaUpdater) verifyOrder(o OllamaUpdateOrder) error {
 	}
 	if u.child == "" {
 		return errors.New("Ollama ist kein Kind dieses Agenten (children: ohne ollama.exe) - Update nur von Hand")
+	}
+	if u.Standby() && u.standby == nil { // wiring fault: without the gate an update could start the standby next to the server
+		return errors.New("standby Ollama without the upstream hold - not updated")
 	}
 	want, err := u.archive()
 	if err != nil {
@@ -482,6 +566,12 @@ func (u *OllamaUpdater) run(o OllamaUpdateOrder) error {
 	if err := ollamaDowngradeRefusal(u.installedVersion(ctx), o.Version, u.cfg.AllowDowngrade); err != nil {
 		return err
 	}
+	u.mu.Lock()
+	if p := u.proof; p != nil { // a new order supersedes the proof of the previous one (it reuses the staging folder)
+		u.log.Infof("ollama-update: proof of %s at the standby's next start dropped - order for %s replaces it", p.version, o.Version)
+		u.proof = nil
+	}
+	u.mu.Unlock()
 	for drained := false; !drained; { // Discard old release from a previous task
 		select {
 		case <-u.swapCh:
@@ -503,7 +593,12 @@ func (u *OllamaUpdater) run(o OllamaUpdateOrder) error {
 	if err := os.MkdirAll(staging, 0o755); err != nil {
 		return fmt.Errorf("Staging-Ordner: %w", err)
 	}
-	defer os.RemoveAll(staging) // Success: old files removed; Error: new files removed (backup is already restored)
+	keepStaging := false // true only while a standby proof still needs the backup (swapParked)
+	defer func() {
+		if !keepStaging {
+			os.RemoveAll(staging) // Success: old files removed; Error: new files removed (backup is already restored)
+		}
+	}()
 	if free, err := u.free(parent); err == nil && o.Size > 0 && free < uint64(o.Size)*3 {
 		return fmt.Errorf("zu wenig Platz auf dem Datentraeger: %d MB frei, %d MB noetig (Archiv + entpackt)", free>>20, (o.Size*3)>>20)
 	}
@@ -527,6 +622,19 @@ func (u *OllamaUpdater) run(o OllamaUpdateOrder) error {
 	u.set("ready", o.Version, "geladen und geprueft - wartet auf die Freigabe des Routers")
 	if err := u.awaitSwap(ctx, o.Version); err != nil {
 		return err
+	}
+	if u.standby != nil {
+		// Standby (ADR-0158): never in the middle of a switch between the server and the standby, and none starts until
+		// the swap and its proof are done. A stopped standby stays stopped (the server has the card): swap in the gap.
+		running, unlock := u.standby.lockStandby(func() {
+			u.set("swapping", o.Version, "waits until the switch between the server and the standby Ollama has finished")
+		})
+		defer unlock()
+		if !running {
+			err := u.swapParked(o, staging, newDir)
+			keepStaging = err == nil
+			return err
+		}
 	}
 	// Tausch: Kind anhalten (samt Modellprozessen), Dateien umsetzen, Kind wieder freigeben
 	u.set("swapping", o.Version, "Ollama wird angehalten")
@@ -561,21 +669,143 @@ func (u *OllamaUpdater) run(o OllamaUpdateOrder) error {
 	return fmt.Errorf("neues Ollama meldete sich nicht innerhalb %s mit %s - zurueckgesetzt (%v)", u.verifyWait, o.Version, rerr == nil)
 }
 
+// swapParked: the standby is stopped and stays stopped while the server runs, so its files are swapped in place without
+// stopping or starting anything - the gap (ADR-0158). Starting it only to check the version would put it on the card next
+// to the server. The file in place must be the binary whose version was checked; the live proof follows at the standby's
+// next start (standbyStarted), which goes back to the backup if it fails. Call with the standby gate locked.
+func (u *OllamaUpdater) swapParked(o OllamaUpdateOrder, staging, newDir string) error {
+	u.set("swapping", o.Version, "the standby Ollama is stopped while the server runs: files swapped in place, nothing stopped")
+	backup := filepath.Join(staging, "old")
+	if err := os.MkdirAll(backup, 0o755); err != nil {
+		return err
+	}
+	exe := ollamaExeName(o.File)
+	want, err := fileSHA256(filepath.Join(newDir, exe)) // the binary probed above; in place it must be the same file
+	if err != nil {
+		return err
+	}
+	moved, err := swapTop(u.dir, newDir, backup)
+	if err != nil {
+		rerr := rollbackTop(u.dir, newDir, backup, moved)
+		return fmt.Errorf("swapping the standby's files: %v (rolled back: %v)", err, rerr == nil)
+	}
+	// Compared, not run: the folder may be one the operator accepted as user-writable (user_writable_reason), and the
+	// agent runs a binary there only through the supervisor (TM-14).
+	if got, err := fileSHA256(filepath.Join(u.dir, exe)); err != nil || got != want {
+		rerr := rollbackTop(u.dir, newDir, backup, moved)
+		return fmt.Errorf("the standby binary in place is not the one checked (%v) - rolled back (%v)", err, rerr == nil)
+	}
+	u.mu.Lock()
+	u.proof = &standbyProof{version: o.Version, staging: staging, newDir: newDir, backup: backup, moved: moved}
+	u.known = o.Version
+	u.mu.Unlock()
+	u.set("applied", o.Version, "files swapped while the standby is stopped; its next start proves the version")
+	return nil
+}
+
+// standbyStarted: the upstream hold started the standby (startFallback, under its lock). With a proof pending, check in
+// the background that the new Ollama reports the version; no update order runs meanwhile (busy).
+func (u *OllamaUpdater) standbyStarted() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	p := u.proof
+	if p == nil || u.busy {
+		u.mu.Unlock()
+		return
+	}
+	u.proof, u.busy = nil, true
+	u.mu.Unlock()
+	go func() {
+		defer func() {
+			u.mu.Lock()
+			u.busy = false
+			u.mu.Unlock()
+		}()
+		u.prove(p)
+	}()
+}
+
+// prove: the standby's start after a swap in the gap must report the version within verifyWait; otherwise the backup goes
+// back. Holds the standby gate meanwhile, so no switch stops the standby in the middle of the proof.
+func (u *OllamaUpdater) prove(p *standbyProof) {
+	running, unlock := u.standby.lockStandby(nil) // waits until the start that called standbyStarted has finished
+	defer unlock()
+	if !running { // stopped again before the proof could run: wait for its next start
+		u.mu.Lock()
+		if u.proof == nil {
+			u.proof = p
+		}
+		u.mu.Unlock()
+		return
+	}
+	defer os.RemoveAll(p.staging)
+	ctx, cancel := context.WithTimeout(context.Background(), u.verifyWait+time.Minute)
+	defer cancel()
+	deadline := time.Now().Add(u.verifyWait)
+	for time.Now().Before(deadline) {
+		time.Sleep(u.verifyPoll)
+		if v := u.live(ctx); v == p.version {
+			u.log.Infof("ollama-update: standby Ollama started with %s", v)
+			u.syncRegistration(v)
+			return
+		}
+	}
+	u.log.Warnf("ollama-update: the standby Ollama does not report %s after its start - back to the backup", p.version)
+	u.hold()
+	rerr := rollbackTop(u.dir, p.newDir, p.backup, p.moved)
+	u.release()
+	u.mu.Lock()
+	u.known = "" // the backup's version is read again from the running standby
+	u.mu.Unlock()
+	u.set("failed", p.version, fmt.Sprintf("the standby Ollama did not report %s within %s of its start - rolled back (%v)", p.version, u.verifyWait, rerr == nil))
+}
+
 // installedVersion: the version the running Ollama reports, else the version of the installed binary; "" if neither is
 // known (then no downgrade can be judged and the order proceeds as before).
+// For the heartbeat too (a stopped standby, ADR-0158), so it does not run the binary on every call: the version last seen
+// running or installed comes first, and the binary runs (`--version`, as the agent) only when nobody but the system and
+// the administrators can change it (ADR-0085, TM-14).
 func (u *OllamaUpdater) installedVersion(ctx context.Context) string {
 	if v := u.live(ctx); v != "" {
+		u.mu.Lock()
+		u.known = v
+		u.mu.Unlock()
 		return v
 	}
+	u.mu.Lock()
+	known := u.known
+	u.mu.Unlock()
+	if known != "" {
+		return known
+	}
 	archive, err := u.archive()
-	if err != nil || u.dir == "" {
+	if err != nil || u.dir == "" || !u.trusted() {
 		return ""
 	}
 	v, err := u.probe(filepath.Join(u.dir, ollamaExeName(archive)))
 	if err != nil {
 		return ""
 	}
+	u.mu.Lock()
+	u.known = v
+	u.mu.Unlock()
 	return v
+}
+
+// fileSHA256: hex SHA-256 of a file's content.
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // ollamaDowngradeRefusal (ADR-0073, TM-14): a compromised router could otherwise pin an Ollama release with known flaws on a

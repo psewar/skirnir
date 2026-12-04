@@ -172,8 +172,10 @@ tunnel:
 The agent reports Ollama's models (OLLAMA `serving: "ollama"`) together with the held server's, and the router treats the
 node as an Ollama node meanwhile: `busy_ok` models run during the game, anything else is unloaded as usual. A request for
 the server's model, or prewarm once the node is free, releases the server; the agent lets running answers on the standby
-finish (at most two minutes), stops it, and only then starts the server, so the two never share the card. The standby is
-not updated by the router's Ollama update (it is not the agent's managed Ollama).
+finish (at most two minutes), stops it, and only then starts the server, so the two never share the card. Since agent
+0.38.0 the standby is the agent's managed Ollama and gets the router's Ollama updates; the swap waits for a running switch
+and, while the standby is stopped, happens in that gap without starting it (ADR-0158,
+[operations.md](operations.md#ollama-updates)). Before, the standby was left out and the node reported `ollama_managed: false`.
 
 **Start held, RAM check before a start** (agent 0.26.0, router 0.17.0): the agent remembers the server's models and its
 RAM need (see below) in `<identity dir>/upstream.json`. With that file it

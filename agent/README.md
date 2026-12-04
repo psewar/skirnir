@@ -264,8 +264,11 @@ SYSTEM-Profil). Der Router uebernimmt die Rolle des Updaters (`ollamaupdate.go`;
 5. Tausch: Supervisor haelt das Kind an (`Hold`, Prozessbaum samt Modellprozessen), `ollama.exe` und `lib` wandern in eine
    Sicherung, die neuen Dateien an ihren Platz, `Release` startet das Kind sofort neu. `/api/version` muss binnen 3 min die
    Zielversion melden, sonst Rollback auf die Sicherung. Tray-App und Windows-Deinstallationseintrag bleiben alt (kosmetisch).
-5. Der Agent meldet bei jeder Anmeldung den Fakt `ollama_managed` (0.12.1): true, wenn Ollama eines seiner Kinder ist. Nur dann
-   bietet der Router Ollama-Updates an; bei einer Tray-App unter dem Benutzer zeigt er „Tray-App“ und laesst den Knoten aus.
+5. Der Agent meldet bei jeder Anmeldung den Fakt `ollama_managed` (0.12.1): true, wenn er sein Ollama-Kind aktualisiert. Nur
+   dann bietet der Router Ollama-Updates an. Seit 0.38.0 (ADR-0158) meldet er bei false den Grund als festen Code
+   `ollama_unmanaged_reason`: `not_a_child` (Ollama laeuft als Tray-App oder eigener Dienst), `no_ollama` (OpenAI-kompatibler
+   Upstream ohne Standby-Ollama), `update_disabled` (`ollama_update.enabled: false`), `unsupported_platform` (kein Archiv fuer
+   dieses System, vorerst Linux). Der Router zeigt diesen Code; „Tray-App“ vermutet er nur noch bei aelteren Agenten.
 6. Stand im Heartbeat (`ollama_update: {state, version, message}`): checking, downloading, extracting, swapping, applied,
    failed; dazu `ollama_version` alle 60 s frisch. Meldet der Knoten die Zielversion, gilt der Auftrag als `done`.
 
@@ -277,10 +280,27 @@ SYSTEM-Profil). Der Router uebernimmt die Rolle des Updaters (`ollamaupdate.go`;
    Empfehlung fuer Knoten mit Ollama als Kind: `winget pin add --id Ollama.Ollama --blocking`, sonst bietet winget ein neues
    Release an, bevor der Router es einspielt, und der Installer scheitert am laufenden Dienst-Kind.
 
+8. Standby-Ollama (0.38.0, ADR-0158): mit `tunnel.upstream_fallback` ist das Standby-Kind das Ollama, das der Agent
+   aktualisiert (ein weiteres Ollama-Kind bleibt aussen vor; ohne Standby bedient bei `upstream_api: openai` kein Ollama den
+   Knoten, Grund `no_ollama`). `/api/version` fragt er unter der URL des Standby; der Heartbeat meldet dessen Version, solange
+   es angehalten ist die zuletzt gesehene oder eingesetzte (die Binary selbst fragt er nur, wenn ausser System und
+   Administratoren niemand sie aendern kann, ADR-0085; sonst laeuft sie nur ueber den Supervisor). Nach der Freigabe des Routers nimmt der Updater die Sperre der Upstream-Steuerung
+   (`lockStandby`, dieselbe wie `upstream-hold`/`upstream-release`): laeuft gerade ein Wechsel, wartet er (Meldung
+   `swapping`, „waits until the switch ...“), und kein Wechsel beginnt, bevor Tausch und Pruefung fertig sind.
+   - Standby bedient (Server angehalten): Tausch wie oben, Pruefung unter seiner URL, Rollback bei Ausbleiben.
+   - Standby angehalten (Server laeuft): es bleibt angehalten, damit es nie neben dem Server auf der Karte liegt. Der Agent
+     tauscht die Dateien in dieser Luecke, ohne etwas anzuhalten oder zu starten; die Datei an Ort und Stelle muss dieselbe
+     SHA-256 haben wie die zuvor gepruefte Binary (sonst sofort Rollback; ausgefuehrt wird dort nichts). Die Sicherung bleibt im Staging-Ordner, bis der naechste
+     Start des Standby (`startFallback`) die Version unter seiner URL zeigt; bleibt sie binnen 3 min aus, kommt die
+     Sicherung zurueck und der Bericht wird `failed`. Ein neuer Auftrag ersetzt eine noch offene Pruefung; ein Neustart des
+     Agenten verliert sie (die Dateien bleiben neu, der Staging-Ordner faellt beim naechsten Auftrag weg).
+
 Konfiguration: `ollama_update: {enabled: false}` schaltet es ab, `source:` aendert die Quelle (z. B. ein interner Spiegel
 mit derselben Ordnerstruktur `v<version>/<datei>` + `sha256sum.txt`).
 Tests: `ollamaupdate_test.go` (Pruefsummen-Datei, Versionsausgabe, Auftragspruefung, Zip-Slip, Tausch + Rollback, ganzer
-Ablauf gegen eine Fake-Quelle mit Erfolg und mit ausbleibender Neuversion).
+Ablauf gegen eine Fake-Quelle mit Erfolg und mit ausbleibender Neuversion), `ollamaupdate_standby_test.go` (Wahl des Kindes
+und Gruende, Tausch in der Luecke mit Pruefung beim naechsten Start und Rollback, Tausch beim bedienenden Standby, Warten
+auf einen Wechsel, Version im Heartbeat).
 
 ## GPU-Schutz (0.7.0)
 

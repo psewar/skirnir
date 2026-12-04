@@ -272,11 +272,34 @@ def managed(e):
     return (e.get("facts") or {}).get("ollama_managed") is True
 
 
+# Why an agent does not update Ollama, as the agent reports it (fact `ollama_unmanaged_reason`, agent 0.38.0, ADR-0158)
+REPORTED_REASONS = ("not_a_child", "no_ollama", "update_disabled", "unsupported_platform")
+# What the router says when it refuses an order for that reason (also for the legacy and unknown codes below)
+REFUSALS = {
+    "not_a_child": "Ollama is not a child of this agent; it is updated where it was installed",
+    "no_ollama": "no Ollama serves this node (OpenAI-compatible server without a standby Ollama)",
+    "update_disabled": "the agent has Ollama updates switched off (ollama_update.enabled: false)",
+    "unsupported_platform": "the agent cannot install Ollama releases on this platform",
+    "unknown": "the agent does not update Ollama (a reason this router does not know)",
+    "tray": "Ollama is not a child of this agent (tray app); it updates itself",
+}
+
+
 def unmanaged_reason(e):
-    """None = managed; 'tray' = Ollama does not run as a child of the Agent (typically the Tray-App under the user, which updates itself);
-    'agent' = the Agent does not report it (older than 0.12.1)."""
-    f = (e.get("facts") or {}).get("ollama_managed")
-    return None if f is True else "tray" if f is False else "agent"
+    """None = managed. Otherwise why the router sends no Ollama updates to this node:
+    - the agent's own fact `ollama_unmanaged_reason` (agent 0.38.0, ADR-0158): one of REPORTED_REASONS, `unknown` for a
+      code this router does not know;
+    - legacy, only for agents before 0.38.0: `ollama_managed: false` without a reason is read as `tray` (a guess: those
+      agents also said false for a node whose Ollama is the standby child of an OpenAI-compatible server), and no fact
+      at all as `agent` (older than 0.12.1)."""
+    facts = e.get("facts") or {}
+    f = facts.get("ollama_managed")
+    if f is True:
+        return None
+    reported = facts.get("ollama_unmanaged_reason")
+    if isinstance(reported, str) and reported:
+        return reported if reported in REPORTED_REASONS else "unknown"
+    return "tray" if f is False else "agent"
 
 
 def update_view(e, now=None):
@@ -425,10 +448,10 @@ async def order_update(fp, reason="ui", force=False):
     if not agent_capable(av):
         return False, f"agent {av} cannot update Ollama (needs agent 0.12.0 or newer)"
     why = unmanaged_reason(e)
-    if why == "tray":   # not even with force: the agent might not be able to
-        return False, "Ollama is not a child of this agent (tray app); it updates itself"
     if why == "agent" and not force:
         return False, f"agent {av} does not report whether it manages Ollama (needs agent 0.12.1 or newer)"
+    if why and why != "agent":   # not even with force: the agent said it does not update Ollama (or, legacy, implied it)
+        return False, REFUSALS.get(why, REFUSALS["unknown"])
     cur = current_version(e)
     if cur == version and not force:
         return False, f"already running {version}"

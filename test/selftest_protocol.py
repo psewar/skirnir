@@ -444,10 +444,10 @@ class FakeAgentEndToEnd(unittest.IsolatedAsyncioTestCase):
         await self.relay_server.start_server()
         self.agent = None
 
-    def start_agent(self, gpu):
+    def start_agent(self, gpu, unmanaged=""):
         base = f"127.0.0.1:{self.relay_server.port}"
-        env = {**os.environ, "FAKE_OLLAMA_MANAGED": "1", "FAKE_OLLAMA_PUSH": "1", "FAKE_OLLAMA_SWAP_GATE": "1",
-               "FAKE_GPU": "1" if gpu else "0"}
+        env = {**os.environ, "FAKE_OLLAMA_MANAGED": "0" if unmanaged else "1", "FAKE_OLLAMA_PUSH": "1", "FAKE_OLLAMA_SWAP_GATE": "1",
+               "FAKE_GPU": "1" if gpu else "0", "FAKE_OLLAMA_UNMANAGED_REASON": unmanaged}
         self.agent = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_agent.py"), f"ws://{base}", "synthetic-node",
                                        f"http://{base}", os.path.join(self.tmp, "agent.key")],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
@@ -468,9 +468,13 @@ class FakeAgentEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(node.gpu_present)
 
     async def test_a_node_without_a_gpu_speaks_the_specified_protocol(self):
-        self.start_agent(gpu=False)   # facts gpu_present false, heartbeats without GPU values (agent 0.36.0, ADR-0102)
+        # facts gpu_present false, heartbeats without GPU values (agent 0.36.0, ADR-0102); and an agent that reports why it
+        # does not update Ollama (agent 0.38.0, ADR-0158): the relay checks the fact against the schema, the router keeps it
+        self.start_agent(gpu=False, unmanaged="not_a_child")
         node = await self.conversation()
         self.assertFalse(node.gpu_present)
+        from skirnir_router import ollamaupdate
+        self.assertEqual(ollamaupdate.unmanaged_reason(state.REG.nodes[node.fp]), "not_a_child")
 
     async def conversation(self):
         self.assertTrue(await until(lambda: len(state.PENDING) == 1), f"agent never registered: {self.relay.problems}")

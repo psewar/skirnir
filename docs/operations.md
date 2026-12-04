@@ -213,6 +213,21 @@ since agent 0.31.0 no older version: an order below the installed Ollama (or a p
 configuration sets `ollama_update.allow_downgrade: true` for a deliberate rollback (ADR-0073). Windows nodes only for now;
 Linux archives are tar.zst.
 
+**Which Ollama, and why not** (router 0.48.0, agent 0.38.0, ADR-0158): on a node whose upstream is an OpenAI-compatible
+server with a standby Ollama (`tunnel.upstream_fallback`), the standby child is the Ollama the agent updates; the heartbeat
+reports its version (from its own URL while it serves, else the version last seen or installed; the binary itself is asked
+only when nobody but the system and the administrators can change it). The swap respects the switch between server
+and standby: it waits until a running hold or release has finished, and no switch starts until the swap and its check are
+done. A standby that serves is stopped, swapped, started and checked like any Ollama. A standby that is stopped stays
+stopped (the server has the card): the agent swaps its files in that gap, checks that the file in place is the binary it verified, keeps
+the backup and checks the version again at the standby's next start; if it does not answer with the new version there, the
+backup goes back and the update is reported failed. A node that the agent does not update reports why
+(`ollama_unmanaged_reason`): `not_a_child` (Ollama is a tray app or its own service), `no_ollama` (an OpenAI-compatible
+server without a standby), `update_disabled` (`ollama_update.enabled: false`), `unsupported_platform` (no archive the agent
+can install, Linux for now). The *Agents* tab and the HA node attribute `ollama_unmanaged_reason` show that code, and an
+order is refused with it, also with *force*. Agents before 0.38.0 send no reason; for them the router still guesses `tray`
+from `ollama_managed: false` (legacy).
+
 **Release source** (router 0.41.0, ADR-0117): `modes.ollama_update.release_source` selects where the router learns the
 latest version. `github` (default) reads the GitHub API at `release_url` as before. `document` reads a neutral release
 document at `release_url`, for example from a mirror or an internal repository without GitHub access:

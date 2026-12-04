@@ -76,6 +76,12 @@
       "description": "true: Ollama runs as a child of this agent, so the router may offer Ollama updates (control message ollama-update). Only true enables them.",
       "x-since-agent": "0.12.1"
     },
+    "ollama_unmanaged_reason": {
+      "type": "string",
+      "enum": ["not_a_child", "no_ollama", "update_disabled", "unsupported_platform"],
+      "description": "With ollama_managed false, why the agent does not update Ollama, as a fixed code (ADR-0158): not_a_child (Ollama serves the tunnel but is none of the agent's children, e.g. a tray app or its own service), no_ollama (no Ollama serves this node: an OpenAI-compatible upstream without a standby Ollama), update_disabled (agent setting ollama_update.enabled false), unsupported_platform (no release archive the agent can install on this OS and architecture). Absent while ollama_managed is true. Without it (agents before 0.38.0) the router infers the legacy reason tray from ollama_managed false. Receivers show an unknown code as unknown.",
+      "x-since-agent": "0.38.0"
+    },
     "ollama_push": {
       "type": "boolean",
       "description": "true: the agent reports the Ollama state itself (frame OLLAMA). Informational: the router decides by the frames it receives.",
@@ -131,6 +137,7 @@
       "ollama_url": "http://127.0.0.1:11434",
       "agent_version": "0.36.0",
       "ollama_managed": false,
+      "ollama_unmanaged_reason": "unsupported_platform",
       "gpu_present": false
     },
     {

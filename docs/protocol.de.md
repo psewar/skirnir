@@ -73,6 +73,11 @@ speichert es und baut daraus den Knoten. Kein Fakt ist Pflicht, aber ein Agent s
 die zugehörigen Steuernachrichten nur, wenn der Schalter `true` ist. `gpu_present: false` (Agent 0.36.0) meldet einen
 Knoten ohne GPU: Der Router bemisst seine Modelle am Hauptspeicher statt am VRAM (ADR-0102); fehlt `gpu_present`, gilt
 eine GPU als vorhanden, wie bei jedem älteren Agenten.
+Mit `ollama_managed: false` sagt ein Agent ab 0.38.0 in `ollama_unmanaged_reason` den Grund als festen Code
+(`not_a_child`, `no_ollama`, `update_disabled`, `unsupported_platform`; ADR-0158); der Router zeigt ihn und lehnt einen
+Ollama-Update-Auftrag damit ab. Nur bei älteren Agenten, die keinen Grund schicken, schliesst der Router weiterhin aus dem
+Schalter auf `tray` (Altlast). Auf einem Knoten, dessen Upstream ein OpenAI-kompatibler Server ist, ist das verwaltete
+Ollama das Standby aus `upstream_fallback`, und `ollama_version` im Heartbeat ist dessen Version.
 
 ## Rahmen
 

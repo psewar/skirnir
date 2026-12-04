@@ -37,6 +37,13 @@ def _usage_today_fields():
     return {"requests_today": t["requests"], "tokens_today": t["prompt_tokens"] + t["completion_tokens"], "errors_today": t["errors"]}
 
 
+def _unmanaged_reason(n):
+    """The node's reason code without Ollama updates (ollamaupdate.unmanaged_reason); None without a registry entry."""
+    from . import ollamaupdate
+    e = state.REG.nodes.get(n.fp) if state.REG is not None and n.fp else None
+    return ollamaupdate.unmanaged_reason(e) if e is not None else None
+
+
 def ha_snapshot(now=None):
     """Aggregated view for HA: nodes, models, role readiness (= could the router serve it NOW)."""
     now = now or time.time()
@@ -63,6 +70,8 @@ def ha_snapshot(now=None):
                          "vram_total_gib": n.vram_total_gib, "loaded": sorted(n.loaded), "models": sorted(n.models),
                          "inflight": n.inflight, "agent": bool(n.gpu_known(now)), "gpu_guard": n.guard_view(now),
                          "ollama_version": n.ollama_version,
+                         # Router 0.48.0 (ADR-0158): why the router sends no Ollama updates here, None = it does
+                         "ollama_unmanaged_reason": _unmanaged_reason(n),
                          # Agent >= 0.17.0: game and main memory (None = agent does not report)
                          "game": (n.game or {}).get("name") if (n.game or {}).get("running") else None,
                          "game_reported": n.game is not None, "memory_pressure": n.mem_pressure,
