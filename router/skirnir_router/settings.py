@@ -136,6 +136,8 @@ _e("modes.ollama_update.canary", "str", "Kanarienvogel", "Knotenname, der neue O
    label_en="Canary", help_en="node name that gets new Ollama versions first; empty = the agent update's canary")
 _e("modes.ollama_update.canary_clean_h", "float", "... sauber seit h", "so lange muss der Kanarienvogel die Version fahren, bevor die anderen folgen", G, 24, min=0, max=720,
    label_en="... clean for h", help_en="the canary must run the version this long before the others follow")
+_e("modes.ollama_update.spill_gate_gib", "float", "Rollout-Halt ab mehr RAM GiB", "liegt ein Modell nach dem Versionswechsel um so viel mehr im Arbeitsspeicher als unter der vorigen Version, wartet der Rollout dieser Version (ADR-0159); 0 = aus", G, 0.5, min=0, max=64,
+   label_en="Rollout hold from more RAM GiB", help_en="when a model has this much more in system RAM after the version change than under the previous version, the rollout of that version holds (ADR-0159); 0 = off")
 _e("modes.ollama_update.timezone", "str", "Zeitzone des Fensters", "IANA-Name, z. B. Europe/Zurich; leer = Ortszeit des Routers (Container laufen oft auf UTC)", G, "",
    label_en="Window time zone", help_en="IANA name, e.g. Europe/Zurich; empty = router local time (containers often run on UTC)")
 _e("modes.ollama_update.check_interval_h", "float", "Pruefung alle h", "wie oft der Router die neueste Version erfragt", G, 6, min=1, max=168,

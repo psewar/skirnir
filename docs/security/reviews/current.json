@@ -1,132 +1,105 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "09a59786c0cd1f3012f6f5aec4929f58641f747c",
- "change_digest": "1450e7eb1cabc7ad096a0daf791790b0f4c7db55d7cd55ad051e80e44227fceb",
- "reviewed_paths": [
-  ".github/workflows/ci.yml",
-  "CHANGELOG.md",
-  "agent/README.md",
-  "agent/app.go",
-  "agent/facts.go",
-  "agent/heartbeat.go",
-  "agent/ollamaupdate.go",
-  "agent/ollamaupdate_standby_test.go",
-  "agent/ollamaupdate_test.go",
-  "agent/supervisor.go",
-  "agent/upstream_hold.go",
-  "docs/adr/0158-the-standby-ollama-gets-ollama-updates-and-the-agent-reports-why-not.md",
-  "docs/adr/README.md",
-  "docs/operations.de.md",
-  "docs/operations.md",
-  "docs/protocol.de.md",
-  "docs/protocol.md",
-  "docs/protocol/facts.schema.json",
-  "docs/protocol/heartbeat.schema.json",
-  "docs/reference.de.md",
-  "docs/reference.md",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/ha.py",
-  "router/skirnir_router/ollamaupdate.py",
-  "router/ui.js",
-  "test/fake_agent.py",
-  "test/run_tests.py",
-  "test/selftest_ollama_unmanaged_reason.py",
-  "test/selftest_protocol.py",
-  "docs/security/reviews/current.json",
-  "agent/childpath.go",
-  "agent/tunnel.go",
-  "agent/ollamareg.go",
-  "router/skirnir_router/registry.py",
-  "router/skirnir_router/poll.py",
-  "docs/security/threat-model.md"
- ],
- "risk_ids": [
-  "TM-07",
-  "TM-14"
- ],
- "boundaries": [
-  "B3",
-  "B8"
- ],
- "summary": "Agent 0.38.0 / router 0.48.0 (ADR-0158, proposed). The Ollama updater now manages the standby Ollama of tunnel.upstream_fallback (before: excluded, ollama_managed false, router guessed 'tray'), and the agent reports ollama_unmanaged_reason (not_a_child, no_ollama, update_disabled, unsupported_platform). B8 update path: the order checks are unchanged for both roles - router chooses only the version; archive and sha256sum.txt come from the agent's fixed ollama_update.source and must match the order's hash; Zip-Slip check; --version of the extracted binary in staging; downgrade refusal (ADR-0073); swap only after the router's ollama-swap; rollback. New for the standby: the updater takes the upstream hold's mutex (lockStandby) after the swap release, so no hold/release interleaves with a swap, check or rollback; a serving standby is swapped and checked at its own loopback URL (fb.Upstream, validated loopback by config) like a main Ollama; a stopped standby is swapped in place without starting it (it would share the card), the file in place must have the SHA-256 of the checked staging binary (compared, not executed), the backup is kept and the standby's next start must report the version within verifyWait, else rollback and report failed. A wiring fault (standby role without the gate) refuses the order. Heartbeat ollama_version for the standby: live /api/version, else the version last seen or installed, and the binary's --version only when childExposure finds nobody besides system/administrators can change it, so the periodic heartbeat never executes a user-writable binary with the agent's rights (TM-14, ADR-0085); installedVersion (also the downgrade check) follows the same order. Router: unmanaged_reason takes the reported code only from a fixed set (anything else -> 'unknown', never echoed), refuses orders for every reported or legacy reason also with force (before: only 'tray'), adds the code to the HA node view; ui.js renders fixed strings from a lookup table, not the agent's value. Facts come from an authenticated, approved agent (B3/TM-07); a lying agent can only make the router refuse orders to itself or show a wrong reason. Managed() now also false for ollama_update.enabled false and Linux (no archive), which only reduces orders sent.",
- "findings": [
-  {
-   "id": "TM-14",
-   "disposition": "fixed",
-   "evidence": "Draft of this change asked the standby binary for its version (`ollama --version`, run as the agent) on every 60-s heartbeat while the standby is stopped, and checked a gap swap by running the binary in place; with a per-user Ollama folder accepted via user_writable_reason that would run user-changeable code with the agent's rights.",
-   "resolution": "Heartbeat and installedVersion use the live version, then the remembered one, and run the binary only when childExposure reports it protected; the gap swap compares SHA-256 instead of running it. Test TestStandbyVersionDoesNotRunAnUntrustedBinary (rejected case: untrusted, stopped, never seen -> no version, binary not run)."
-  },
-  {
-   "id": "TM-14",
-   "disposition": "baseline",
-   "evidence": "Pre-existing: run() executes the extracted binary in the staging folder next to the installation (parent of the Ollama folder) as the agent to check its version; for a user-writable installation that folder may be user-writable too. Not introduced here.",
-   "resolution": "Unchanged and not widened; noted for the maintainer (privilege separation of update steps is listed as open in TM-14)."
-  },
-  {
-   "id": "TM-14",
-   "disposition": "baseline",
-   "evidence": "Pre-existing semantics: when the installed Ollama version is unknown, ollamaDowngradeRefusal lets the order proceed. With this change that case also covers a stopped Ollama in a user-writable folder whose version was never seen, because the agent no longer runs that binary to ask it.",
-   "resolution": "Kept deliberately (running the binary would be the worse risk); documented in ADR-0158 for maintainer review."
-  }
- ],
- "tests": [
-  {
-   "command": "cd agent && go test ./... (Windows) ; GOOS=linux go test -c + run in WSL",
-   "result": "passed",
-   "evidence": "ok on Windows; PASS on Linux. New ollamaupdate_standby_test.go: child/reason codes, gap swap + proof at next start, proof failure -> rollback, serving swap with a release waiting for it, waiting for a running switch, new order replaces proof, heartbeat version, untrusted binary not run, missing gate refused. With the gate disabled (mutation) 5 of these tests fail."
-  },
-  {
-   "command": "gofmt -l . ; go vet ./... ; GOOS=windows go vet ./... ; GOOS=linux go vet ./...",
-   "result": "passed",
-   "evidence": "gofmt empty, vet clean for both GOOS."
-  },
-  {
-   "command": "python test/selftest_ollama_unmanaged_reason.py",
-   "result": "passed",
-   "evidence": "all checks passed: reported codes, unknown code, legacy tray/agent, HA field, refusal with force, standby node managed and ordered."
-  },
-  {
-   "command": "python test/selftest_protocol.py ; agent protocol_conformance_test.go",
-   "result": "passed",
-   "evidence": "21 tests OK; Go conformance failed before the schema documented the fact, passes after."
-  },
-  {
-   "command": "WSL: pg-testlauf pruefen.sh (all run steps of ci.yml jobs python and sessions-postgres, PostgreSQL 16)",
-   "result": "passed",
-   "evidence": "all steps ok except 7 environment failures of the WSL venv (pwsh missing for two .ps1 tests; `packaging` missing for pinned_references/container_image/pydeps/lock_freshness/sbom); those 9 commands were run on Windows and exit 0."
-  },
-  {
-   "command": "python test/run_tests.py (end-to-end, through a local lock wrapper)",
-   "result": "passed",
-   "evidence": "0 failures, STATE passed; includes the legacy tray node and the new reported reason no_ollama."
-  },
-  {
-   "command": "ruff check . ; router.py --check --pure ; check_adr_index.py ; selftest_control_flow.py ; check_control_flow.py",
-   "result": "passed",
-   "evidence": "all clean; ADR index 158."
-  },
-  {
-   "command": "python test/check_public_changes.py --base <merge-base>",
-   "result": "passed",
-   "evidence": "0 findings; manual scan of added lines."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  },
-  {
-   "command": "update of a real standby Ollama on a node",
-   "result": "not_run",
-   "evidence": "no live system touched; behaviour tested with fakes of supervisor, release source and Ollama."
-  }
- ],
- "limitations": [
-  "No real Ollama binary, GPU or Windows service was exercised; the supervisor, release source and /api/version are fakes in the Go tests.",
-  "The gap swap's live proof depends on the standby's next start; an agent restart in between drops the pending rollback (the new files stay; recovery by an allow_downgrade order). Documented in ADR-0158.",
-  "The router still drains the node before releasing the swap also when only the stopped standby is swapped (unchanged behaviour).",
-  "Router self-tests were run in WSL (Linux, Python 3.11) and partly on Windows; the e2e suite on Windows through the lock wrapper."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "OpenAI assistant, scoped review of the rebased Ollama rollout change",
+  "base_sha": "01f33f3a282a089b3226ffdbe7ce3f755d364656",
+  "change_digest": "7bc4f564ba3e036f544f181eabbfa5a279defe2376b655eb9b9477cbcbcce8e6",
+  "reviewed_paths": [
+    ".github/workflows/ci.yml",
+    "CHANGELOG.md",
+    "design/ollama-update.md",
+    "docs/adr/0159-a-new-ram-spill-after-an-ollama-version-change-holds-the-rollout.md",
+    "docs/adr/README.md",
+    "docs/operations.de.md",
+    "docs/operations.md",
+    "docs/troubleshooting.de.md",
+    "docs/troubleshooting.md",
+    "router/config.example.yaml",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/config.py",
+    "router/skirnir_router/ollamaupdate.py",
+    "router/skirnir_router/poll.py",
+    "router/skirnir_router/problems.py",
+    "router/skirnir_router/settings.py",
+    "router/ui.js",
+    "test/selftest_ollama_update_spill.py",
+    "test/selftest_problems.py",
+    "router/skirnir_router/registry.py",
+    "router/skirnir_router/ha.py",
+    "router/skirnir_router/metrics.py",
+    "router/skirnir_router/tunnel.py",
+    "router/skirnir_router/nodes.py",
+    "agent/ollamawatch.go",
+    "agent/ollamaupdate.go",
+    "agent/upstream_hold.go"
+  ],
+  "risk_ids": [
+    "TM-07",
+    "TM-13",
+    "TM-15"
+  ],
+  "boundaries": [
+    "B3",
+    "B8",
+    "B9"
+  ],
+  "summary": "Rebased the Ollama canary spill gate on the standby update change. The existing poll and authenticated agent report paths supply Ollama observations. An OpenAI-compatible upstream's synthetic /api/ps entries are excluded when it is serving instead of standby Ollama. A per-version baseline and the latest observation for each model, capped at 64 models per record, are retained in the router registry. Only the configured canary can hold rollout. Manual per-node ordering, downgrade and checksum policy, swap protocol and privilege checks are unchanged. Read-only status is surfaced through the existing control API, problem catalogue, metrics, and UI; displayed dynamic fields are escaped. CI retains its existing checks and runs the added spill self-test.",
+  "findings": [
+    {
+      "id": "TM-07",
+      "disposition": "fixed",
+      "evidence": "On the rebased standby path the advertised Ollama version can be valid while the other server is serving. Its synthetic zero-size entries are not spill observations and could otherwise replace the latest observation for a shared model name, clearing a valid hold.",
+      "resolution": "Do not record spill while the node speaks OpenAI; the same node still records real Ollama measurements when its standby serves. The regression test expects the synthetic frames not to create a baseline observation or clear a hold; both assertions fail when the guard is removed."
+    },
+    {
+      "id": "TM-07",
+      "disposition": "baseline",
+      "evidence": "The configured canary's version and model observations are still facts reported by that approved node. Its availability and reports already affect the rollout.",
+      "resolution": "No additional non-canary agent can hold rollout. Rejected-case tests assert that non-canary regression does not hold it, with or without a configured canary."
+    },
+    {
+      "id": "TM-15",
+      "disposition": "baseline",
+      "evidence": "The new problems and logs expose node and model names and version metadata, the same type as the existing spill and update information.",
+      "resolution": "No prompts, tokens, addresses or private fixtures are added."
+    }
+  ],
+  "tests": [
+    {
+      "command": "python test/selftest_ollama_unmanaged_reason.py; python test/selftest_ollama_update_spill.py; python test/selftest_ollama_push.py; python test/selftest_problems.py; python test/selftest_protocol.py",
+      "result": "passed",
+      "evidence": "Both upstream-update features were exercised from the combined tree. Spill test covers holds, recovery, rejected non-canary holds and switching between standby and the OpenAI-compatible upstream."
+    },
+    {
+      "command": "python test/selftest_ollama_update_spill.py (separate copy with only the OpenAI spill guard removed)",
+      "result": "passed",
+      "evidence": "Exactly the two expected assertions failed: a synthetic OpenAI frame created an observation and cleared the hold. Final tree passes both."
+    },
+    {
+      "command": "go test -skip '^TestChildExposureSystemProgram$' ./... (agent, Linux)",
+      "result": "passed",
+      "evidence": "All other Go tests pass, including the existing standby update tests."
+    },
+    {
+      "command": "ruff check .; python router/router.py --check router/config.example.yaml --pure; node --check router/ui.js; python test/check_adr_index.py; python test/selftest_control_flow.py; python test/check_control_flow.py; python test/selftest_config_load.py; python test/selftest_release_source.py; python test/check_public_changes.py",
+      "result": "passed",
+      "evidence": "Lint, schema, JS parsing, ADR index, control flow, configuration loading, release source, and privacy scan passed."
+    },
+    {
+      "command": "go vet ./...; GOOS=windows GOARCH=amd64 go test -c (agent)",
+      "result": "passed",
+      "evidence": "The Linux vet run passed and the Windows test binary compiled; Windows execution was not attempted."
+    },
+    {
+      "command": "python -u test/run_tests.py (Linux, candidate checkout)",
+      "result": "passed",
+      "evidence": "Zero failures in the complete router end-to-end suite; the updater order, readiness, swap, hash mismatch, tray refusal and tunnel paths ran."
+    }
+  ],
+  "limitations": [
+    "No production hosts, actual GPU update, or Agents tab browser session were used.",
+    "Windows agent tests were not run locally.",
+    "The gate needs a previous-version baseline and a real load under the new version to detect a regression.",
+    "The unfiltered Linux Go run hits TestChildExposureSystemProgram: the sandbox maps /usr/bin/dash to UID 65534. The same test fails on the untouched main commit, and the agent source is unchanged by this PR."
+  ]
 }

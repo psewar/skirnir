@@ -132,7 +132,8 @@ SCHEMA = {
         "gpu_guard": {"enabled": None, "throttled_max_inflight": None, "score_penalty": None, "require_fresh_status": None},
         "agent_update": {"enabled": None, "canary": None, "canary_clean_h": None, "public_key": None},
         "ollama_update": {"enabled": None, "canary": None, "canary_clean_h": None, "window_start": None, "window_end": None,
-                          "timezone": None, "check_interval_h": None, "release_url": None, "release_source": None},
+                          "timezone": None, "check_interval_h": None, "release_url": None, "release_source": None,
+                          "spill_gate_gib": None},
         "upstream_window": {"enabled": None, "window_start": None, "window_end": None, "timezone": None, "idle_hold_s": None},
     },
     "models": {"*": {"weights_gib": None, "kv_gib_per_1k": None, "capabilities": None, "source": None, "note": None, "measured_at": None,
@@ -722,7 +723,11 @@ class Config:
                               "timezone": str(ou.get("timezone", _d("modes.ollama_update.timezone")) or ""),
                               "check_interval_h": float(ou.get("check_interval_h", _d("modes.ollama_update.check_interval_h"))),
                               "release_url": str(ou.get("release_url", _d("modes.ollama_update.release_url")) or ""),
-                              "release_source": ou.get("release_source", _d("modes.ollama_update.release_source"))}
+                              "release_source": ou.get("release_source", _d("modes.ollama_update.release_source")),
+                              # ADR-0159: GiB more in system RAM than under the previous version -> rollout holds; 0 = off
+                              "spill_gate_gib": float(ou.get("spill_gate_gib", _d("modes.ollama_update.spill_gate_gib")))}
+        if not 0 <= self.ollama_update["spill_gate_gib"] <= 64:
+            return invalid("modes.ollama_update.spill_gate_gib must be between 0 (off) and 64")
         # ADR-0117: github = the GitHub API's release description (default, as before); document = a neutral release
         # document at release_url, fetched under the transport rules of ADR-0124 (final HTTPS URL, no redirect)
         if self.ollama_update["release_source"] not in RELEASE_SOURCES:

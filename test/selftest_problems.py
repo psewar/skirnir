@@ -71,6 +71,9 @@ def scenario(now):
         "a" * 64: {"name": "upd-failed", "state": "approved", "update": {"state": "failed", "message": "checksum mismatch"}},
         "b" * 64: {"name": "upd-stalled", "state": "approved", "update": {"state": "stalled", "message": "no report for 31 min"}},
         "c" * 64: {"name": "upd-none", "state": "approved", "update": {}},
+        "d" * 64: {"name": "upd-spill", "state": "approved", "update": {}, "ollama_version": "0.40.21",   # ADR-0159
+                   "ollama_spill": {"version": "0.40.21", "models": {"synth-model:27b": {"last": 5.0, "max": 5.0}}},
+                   "ollama_spill_baseline": {"version": "0.40.13", "models": {"synth-model:27b": {"last": 0.0, "max": 0.0}}}},
     }, save=lambda: None)
     state.CLOUD = {name: provider(name, spec) for name, spec in (("synth-cloud", {"budget_month_chf": 10.0, "warn_at_percent": 80}),
                                                                  ("synth-spent", {"budget_month_chf": 5.0}), ("synth-free", {}))}
@@ -87,9 +90,9 @@ SPEND = {"synth-cloud": 8.5, "synth-spent": 5.25, "synth-free": 3.0}
 cloud.spend_month = lambda name: SPEND.get(name, 0.0)
 agentupdate.update_view = lambda e, now=None: dict(e.get("update") or {})
 ollamaupdate.update_view = lambda e, now=None: dict(e.get("update") or {})
-state.CFG.ollama_update = {"enabled": True}
+state.CFG.ollama_update = {"enabled": True, "canary": "upd-spill"}
 ollamaupdate.LATEST.clear()
-ollamaupdate.LATEST.update({"error": "HTTP 503", "version": None})
+ollamaupdate.LATEST.update({"error": "HTTP 503", "version": "0.40.21"})   # known version, check failing for days
 state.CFG.gpu_guard = {**state.CFG.gpu_guard, "enabled": True}
 
 now = time.time()
@@ -112,6 +115,8 @@ GERMAN = {   # the sentences of router 0.34, byte for byte
     ("agent_update_stalled", "upd-stalled"): "Agent-Update auf upd-stalled haengt (no report for 31 min)",
     ("ollama_update_failed", "upd-failed"): "Ollama-Update auf upd-failed fehlgeschlagen: checksum mismatch",
     ("ollama_update_stalled", "upd-stalled"): "Ollama-Update auf upd-stalled haengt (no report for 31 min)",
+    ("ollama_update_spill", "upd-spill"): "Knoten upd-spill: synth-model:27b liegt seit Ollama 0.40.21 zu 5.0 GiB im Arbeitsspeicher, unter 0.40.13 0.0 GiB",
+    ("ollama_rollout_held", None): "Ollama-Rollout von 0.40.21 wartet: mehr im Arbeitsspeicher als unter der vorigen Version auf upd-spill (synth-model:27b)",
     ("ollama_version_check_failing", None): "Ollama-Versionspruefung scheitert: HTTP 503",
     ("cloud_budget_warning", None): "Cloud synth-cloud: 85 % des Monatsbudgets (8.50/10.00)",
     ("cloud_budget_exhausted", None): "Cloud synth-spent: Monatsbudget erschoepft (5.25/5.00)",

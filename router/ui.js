@@ -275,6 +275,7 @@ const I18N_EN = {   // deutscher Quelltext -> Englisch; 'tag>Text' = nur fuer Te
   "unsigniert": "unsigned",
   "Kanarienvogel {c}, danach {h} h warten": "canary {c}, then wait {h} h",
   "kein Kanarienvogel": "no canary",
+  "Rollout von {v} wartet, mehr im Arbeitsspeicher als vorher: {n}": "rollout of {v} holds, more in system RAM than before: {n}",
   "kein Agent-Update hinterlegt (deploy.py --agent legt Binaries und Manifest auf den Router)": "no agent update staged (deploy.py --agent puts binaries and manifest on the router)",
   "noch kein Agent registriert": "no agent registered yet",
   "wartet auf Freigabe": "awaiting approval",
@@ -1050,6 +1051,8 @@ async function renderRegistry() {
     $('#ollamaUpdate').innerHTML = `${t('neueste Ollama-Version')}: ` + (l.version ? `<b>${esc(l.version)}</b> <span class="muted">(${t('geprüft {t}', { t: esc((l.checked_ts || '').replace('T', ' ')) })})</span>`
       : l.error ? `<span class="bad">${t('Versionsprüfung fehlgeschlagen: {e}', { e: esc(l.error) })}</span>` : t('noch nicht geprüft'))
       + ` · ${t('Ollama-Update')} ${t(ou.enabled ? 'an' : 'aus')} · ${win}${ou.canary ? ' · ' + t('Kanarienvogel {c}, danach {h} h warten', { c: `<b>${esc(ou.canary)}</b>`, h: ou.canary_clean_h }) : ''}`
+      + (ou.hold ? ` · <span class="bad">${t('Rollout von {v} wartet, mehr im Arbeitsspeicher als vorher: {n}', { v: esc(ou.hold.version),
+          n: Object.entries(ou.hold.nodes).map(([nd, rs]) => esc(nd) + ' (' + rs.map(r => `${esc(r.model)} ${esc(String(r.gib))} GiB / ${esc(String(r.baseline_gib))} GiB`).join(', ') + ')').join('; ') })}</span>` : '')
       + ` <button class="small" data-click="ollamaCheck">${t('jetzt prüfen')}</button>`; } catch (e) {}
   $('nav.tabs button[data-tab=agenten] .dot').hidden = !r.nodes.some(n => n.state === 'pending');   // Punkt am Tab: jemand wartet auf Freigabe
   const tb = $('#registry tbody'); tb.innerHTML = '';

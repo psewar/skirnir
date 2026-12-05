@@ -105,6 +105,7 @@ def apply_ollama_state(node, tag_models, ps_models, now, source="poll"):
     if spill.keys() != node.ram_spill.keys():
         state.MQTT_DIRTY.append(True)   # HA should see a model moving into or out of system RAM right away
     node.ram_spill = spill
+    ollamaupdate.note_spill(node, now)   # per Ollama version: a new spill after a version change holds the rollout (ADR-0159)
     node.loaded_digest = {}
     node.loaded_ctx = {}
     for m in ps_models:
