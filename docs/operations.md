@@ -103,6 +103,8 @@ every channel from the same list: `GET /admin/problems[?lang=de|en]` (control po
 | `gpu_guard` | warning | The agent reports a GPU guard problem (unavailable, deselected, hardware warning) and the router considers the guard. Never for a node without a GPU (`gpu_present: false`, ADR-0102). |
 | `agent_update_failed`, `agent_update_stalled` | warning | An agent update failed or has not reported for too long. |
 | `ollama_update_failed`, `ollama_update_stalled` | warning | The same for an Ollama update. |
+| `ollama_update_spill` | warning | Since its last Ollama version change, a model (`subject`) has at least `modes.ollama_update.spill_gate_gib` more in system RAM than under the previous version; parameter `holds_rollout` is true on the canary, whose evidence holds the rollout ([Ollama updates](#ollama-updates), ADR-0159). |
+| `ollama_rollout_held` | warning | The rollout of the latest Ollama version holds because of `ollama_update_spill` on the canary; parameters `version` and `nodes`. |
 | `ollama_version_check_failing` | warning | The Ollama version check has failed for three days (or never succeeded). |
 | `cloud_budget_warning` | warning | A provider (`subject`) is above `warn_at_percent` of its monthly budget. |
 | `cloud_budget_exhausted` | critical | A provider's monthly budget is used up; it drops out as a tier. |
@@ -227,6 +229,21 @@ server without a standby), `update_disabled` (`ollama_update.enabled: false`), `
 can install, Linux for now). The *Agents* tab and the HA node attribute `ollama_unmanaged_reason` show that code, and an
 order is refused with it, also with *force*. Agents before 0.38.0 send no reason; for them the router still guesses `tray`
 from `ollama_managed: false` (legacy).
+
+**Spill gate** (router 0.49.0, ADR-0159): a new Ollama version can place more of a model in system RAM than the old one
+with the same environment (for example when it allocates every parallel slot with the full context), and the node then
+runs several times slower without anything failing. The router keeps, per node and Ollama version, what each loaded
+model had in system RAM while the node was free; when the version changes (router order or installed by hand), the
+record of the old version becomes the baseline. A model that now has at least `modes.ollama_update.spill_gate_gib`
+(default 0.5 GiB) more in system RAM than the most it had under the old version is a regression, reported as problem
+`ollama_update_spill` with node, model and GiB. On the canary it means the canary is not clean: the rollout of this
+version orders no further node, and problem `ollama_rollout_held` says so. A regression on another node (for example
+one updated by hand) is reported but holds nothing, so a single agent cannot delay every node's updates; without a
+canary the gate therefore only reports. `GET /admin/ollama-update` shows the hold under `hold`, the node under `ollama_update.spill_regression`, the decision log as event `ollama_update` with state `spill`. A model
+that always spilled the same amount, a spill while a game runs, and a version change without observations of the old
+version do not count. The hold clears when the model loads again without the extra RAM (for example after lowering
+`OLLAMA_NUM_PARALLEL`) or a newer release appears. To accept the extra RAM, update the other nodes with their button or
+set `spill_gate_gib: 0` (off, as before router 0.49.0). The router does not roll Ollama back by itself.
 
 **Release source** (router 0.41.0, ADR-0117): `modes.ollama_update.release_source` selects where the router learns the
 latest version. `github` (default) reads the GitHub API at `release_url` as before. `document` reads a neutral release
