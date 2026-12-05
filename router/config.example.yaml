@@ -359,6 +359,7 @@ modes:
     timezone: ""              # IANA-Name fuer das Fenster (z. B. Europe/Berlin); leer = Ortszeit des Routers
     canary: ""                # leer = der Kanarienvogel des Agent-Updates
     canary_clean_h: 24
+    spill_gate_gib: 0.5       # Modell nach dem Versionswechsel um so viel mehr im RAM als vorher -> Rollout wartet (ADR-0159); 0 = aus
     check_interval_h: 6
     release_source: github    # github = GitHub-API (wie bisher); document = Release-Dokument {version, files} (ADR-0117)
     release_url: https://api.github.com/repos/ollama/ollama/releases/latest   # bei document: endgueltige HTTPS-URL des Dokuments

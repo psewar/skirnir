@@ -105,6 +105,8 @@ Kanal aus derselben Liste: `GET /admin/problems[?lang=de|en]` (Steuer-Port, Basi
 | `gpu_guard` | warning | Der Agent meldet ein Problem des GPU-Schutzes (nicht verfügbar, abgewählt, Hardware-Warnung), und der Router beachtet den Schutz. Nie für einen Knoten ohne GPU (`gpu_present: false`, ADR-0102). |
 | `agent_update_failed`, `agent_update_stalled` | warning | Ein Agent-Update ist fehlgeschlagen oder meldet sich zu lange nicht. |
 | `ollama_update_failed`, `ollama_update_stalled` | warning | Dasselbe für ein Ollama-Update. |
+| `ollama_update_spill` | warning | Seit dem letzten Ollama-Versionswechsel liegt ein Modell (`subject`) um mindestens `modes.ollama_update.spill_gate_gib` mehr im Arbeitsspeicher als unter der vorigen Version; der Parameter `holds_rollout` ist auf dem Kanarienvogel wahr, dessen Befund den Rollout anhält ([Ollama-Updates](#ollama-updates), ADR-0159). |
+| `ollama_rollout_held` | warning | Der Rollout der neuesten Ollama-Version wartet wegen `ollama_update_spill` auf dem Kanarienvogel; Parameter `version` und `nodes`. |
 | `ollama_version_check_failing` | warning | Die Ollama-Versionsprüfung scheitert seit drei Tagen (oder hat nie geklappt). |
 | `cloud_budget_warning` | warning | Ein Anbieter (`subject`) liegt über `warn_at_percent` seines Monatsbudgets. |
 | `cloud_budget_exhausted` | critical | Das Monatsbudget eines Anbieters ist aufgebraucht; er fällt als Stufe weg. |
@@ -236,6 +238,24 @@ OpenAI-kompatibler Server ohne Standby), `update_disabled` (`ollama_update.enabl
 Archiv, das der Agent installieren kann, vorerst Linux). Der Tab *Agenten* und das HA-Knotenattribut
 `ollama_unmanaged_reason` zeigen diesen Code, und ein Auftrag wird damit abgelehnt, auch mit *force*. Agenten vor 0.38.0
 melden keinen Grund; für sie vermutet der Router weiterhin `tray` aus `ollama_managed: false` (Altlast).
+
+**Sperre bei RAM-Auslagerung** (Router 0.49.0, ADR-0159): Eine neue Ollama-Version kann bei gleicher Umgebung mehr von
+einem Modell in den Arbeitsspeicher legen als die alte (etwa wenn sie jeden parallelen Slot mit dem vollen Kontext
+anlegt), und der Knoten rechnet dann vielfach langsamer, ohne dass etwas fehlschlägt. Der Router merkt sich je Knoten
+und Ollama-Version, wie viel jedes geladene Modell im Arbeitsspeicher hatte, solange der Knoten frei war; wechselt die
+Version (Auftrag des Routers oder von Hand installiert), wird die Aufzeichnung der alten Version zur Vergleichsbasis.
+Liegt ein Modell jetzt um mindestens `modes.ollama_update.spill_gate_gib` (Standard 0,5 GiB) mehr im Arbeitsspeicher
+als höchstens unter der alten Version, ist das ein Rückschritt, gemeldet als Problem `ollama_update_spill` mit Knoten,
+Modell und GiB. Auf dem Kanarienvogel heisst das, er gilt nicht als sauber: Der Rollout dieser Version beauftragt keinen
+weiteren Knoten, und das Problem `ollama_rollout_held` sagt es. Ein Rückschritt auf einem anderen Knoten (etwa einem
+von Hand aktualisierten) wird gemeldet, hält aber nichts an, damit ein einzelner Agent nicht die Updates aller Knoten
+aufhalten kann; ohne Kanarienvogel meldet die Sperre deshalb nur. `GET /admin/ollama-update` zeigt die Sperre unter
+`hold`, der Knoten unter `ollama_update.spill_regression`, das Entscheidungsprotokoll als Ereignis `ollama_update` mit
+Zustand `spill`. Ein Modell, das schon immer gleich viel auslagerte, eine Auslagerung während eines Spiels und ein
+Versionswechsel ohne Beobachtungen der alten Version zählen nicht. Die Sperre endet, wenn das Modell wieder ohne den
+zusätzlichen Arbeitsspeicher lädt (etwa nach kleinerem `OLLAMA_NUM_PARALLEL`) oder ein neueres Release erscheint. Wer
+den zusätzlichen Arbeitsspeicher hinnimmt, aktualisiert die anderen Knoten über ihren Knopf oder setzt
+`spill_gate_gib: 0` (aus, wie vor Router 0.49.0). Der Router setzt Ollama nicht von sich aus zurück.
 
 **Release-Quelle** (Router 0.41.0, ADR-0117): `modes.ollama_update.release_source` wählt, woher der Router die neueste
 Version erfährt. `github` (Standard) liest wie bisher die GitHub-API unter `release_url`. `document` liest unter

@@ -65,6 +65,12 @@ CATALOGUE = {
     "ollama_update_stalled": ("warning", {
         "de": "Ollama-Update auf {node} haengt ({message})",
         "en": "Ollama update on {node} is stalled ({message})"}),
+    "ollama_update_spill": ("warning", {
+        "de": "Knoten {node}: {model} liegt seit Ollama {version} zu {gib:.1f} GiB im Arbeitsspeicher, unter {baseline_version} {baseline_gib:.1f} GiB",
+        "en": "node {node}: {model} has {gib:.1f} GiB in system RAM since Ollama {version}, {baseline_gib:.1f} GiB under {baseline_version}"}),
+    "ollama_rollout_held": ("warning", {
+        "de": "Ollama-Rollout von {version} wartet: mehr im Arbeitsspeicher als unter der vorigen Version auf {nodes}",
+        "en": "Ollama rollout of {version} holds: more in system RAM than under the previous version on {nodes}"}),
     "ollama_version_check_failing": ("warning", {
         "de": "Ollama-Versionspruefung scheitert: {error}",
         "en": "Ollama version check is failing: {error}"}),

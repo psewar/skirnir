@@ -17,6 +17,10 @@ Flow
      task is `done`. During the task, the node receives no new requests (Drain). Errors or silence -> HA Problem.
   4. Rollout: Policy `ollama_auto_update` per node, only in the night window (`window_start`..`window_end`, local time), canary
      first (`canary`, otherwise the one from the Agent update), the others only after `canary_clean_h` hours of clean operation.
+  5. Spill gate (router 0.49.0, ADR-0159): per node the router keeps what each loaded model had in system RAM under the
+     running Ollama version (`ollama_spill`); at a version change that record becomes the baseline (`ollama_spill_baseline`).
+     A model that now spills at least `spill_gate_gib` more than under the previous version is a regression: the canary
+     is not clean, the rollout of that version holds, and problem `ollama_update_spill` names node, model and GiB.
 """
 import asyncio
 import json
@@ -27,7 +31,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from . import problems as problems_mod, state
+from . import problems as problems_mod, settings as settings_mod, state
 from .common import VERSION, load_json_file, log, save_json_file, state_dir
 from .outcome import bad_gateway, failed, invalid
 from .values import egress_url
@@ -50,6 +54,7 @@ SWAP_WAIT_S = 25 * 60
 STALL_S = 3600     # without new status in the Heartbeat, the task is considered stalled
 RETRY_S = 6 * 3600 # after failed/stalled, automatically retry only after 6 h
 AGENT_FRESH_S = 600  # Ollama version reported by the Agent has 10 min priority over the Poll (/api/version every 5 min)
+SPILL_KEEP_MODELS = 64   # spill observations per node and version (bounds the registry entry)
 
 
 def _ts(now=None):
@@ -313,9 +318,12 @@ def update_view(e, now=None):
     m = managed(e)
     if not m and u.get("state") not in RUNNING:
         u = {}   # Task status only where the router sends Ollama updates (an old rejection is not an HA Problem)
+    base = e.get("ollama_spill_baseline")
     return {"current": cur, "available": avail, "pending": bool(avail and cur and _vt(avail) > _vt(cur)), "managed": m,
             "unmanaged_reason": unmanaged_reason(e),
-            "auto": bool((e.get("policy") or {}).get("ollama_auto_update")), "version_since": e.get("ollama_version_since"), **u}
+            "auto": bool((e.get("policy") or {}).get("ollama_auto_update")), "version_since": e.get("ollama_version_since"),
+            "spill_baseline_version": base["version"] if spill_record(base) else None, "spill_regression": spill_regression(e),
+            **u}
 
 
 def note_version(node, version, now=None, source="poll"):
@@ -333,6 +341,7 @@ def note_version(node, version, now=None, source="poll"):
     if e is None:
         return
     if e.get("ollama_version") != version:
+        shift_spill_baseline(e, version, now)
         e["ollama_version"], e["ollama_version_since"] = version, _ts(now)
         state.REG.save()
         log.info("node %s: Ollama %s (%s)", node.name, version, source)
@@ -349,6 +358,118 @@ def note_version(node, version, now=None, source="poll"):
         if state.CFG.prewarm_on_online and node.state == "free":   # the prewarming at restart was skipped, the update was still running
             from . import poll
             state.spawn(poll.prewarm(node, 0, "after Ollama update"))
+
+
+def spill_gate_gib(cfg=None):
+    """`modes.ollama_update.spill_gate_gib`: how many GiB more in system RAM than under the previous Ollama version count as
+    a regression; 0 = gate off (rollout as before router 0.49.0)."""
+    cfg = _cfg() if cfg is None else cfg
+    return float(cfg.get("spill_gate_gib", settings_mod.EDITABLE["modes.ollama_update.spill_gate_gib"]["default"]))
+
+
+def spill_record(rec):
+    """Is `rec` a spill record {version, models: {model: {last, max, ts}}} as note_spill writes it? (The registry file is
+    the router's own, but it can be edited by hand.)"""
+    return (isinstance(rec, dict) and isinstance(rec.get("version"), str) and isinstance(rec.get("models"), dict)
+            and all(isinstance(o, dict) and isinstance(o.get("last"), (int, float)) and isinstance(o.get("max"), (int, float))
+                    for o in rec["models"].values()))
+
+
+def shift_spill_baseline(e, new_version, now):
+    """The node's Ollama version changes (router order or installed by hand): what was observed under the version it leaves
+    becomes the baseline of the new one. Nothing observed under it -> no baseline, so no evidence and no gate."""
+    rec, old = e.get("ollama_spill"), e.get("ollama_version")
+    if spill_record(rec) and rec["version"] == old and rec["models"]:
+        e["ollama_spill_baseline"] = {"version": old, "models": rec["models"], "until": _ts(now)}
+    else:
+        e.pop("ollama_spill_baseline", None)
+    e["ollama_spill"] = {"version": new_version, "models": {}}
+
+
+def spill_regression(e, cfg=None):
+    """Models of this node that, under the running Ollama version, last had at least `spill_gate_gib` more in system RAM than
+    the most they had under the previous version: [{model, gib, baseline_gib, seen_before, version, baseline_version, since}].
+    `seen_before` false means the model was not loaded under the previous version (its baseline counts as 0). Empty when
+    the gate is off, when nothing was observed under the previous version, or when the record belongs to another version.
+    A model that loads again without the extra RAM (e.g. after OLLAMA_NUM_PARALLEL was lowered) leaves the list."""
+    gate = spill_gate_gib(cfg)
+    rec, base, cur = e.get("ollama_spill"), e.get("ollama_spill_baseline"), current_version(e)
+    if gate <= 0 or not cur or not spill_record(rec) or not spill_record(base) or rec["version"] != cur or not base["models"]:
+        return []
+    out = []
+    for m, o in sorted(rec["models"].items()):
+        b = base["models"].get(m)
+        floor = b["max"] if b else 0.0
+        if o["last"] + 1e-9 >= floor + gate:
+            out.append({"model": m, "gib": o["last"], "baseline_gib": floor, "seen_before": b is not None,
+                        "version": cur, "baseline_version": base["version"], "since": o.get("ts")})
+    return out
+
+
+def note_spill(node, now=None):
+    """Loaded models of a GPU node (/api/ps via poll or agent report): per model the GiB in system RAM under the running
+    Ollama version, kept in the registry as `ollama_spill` {version, models: {model: {last, max, ts}}}. Only while the node
+    is free: a game or other foreign GPU load pushes models into system RAM under any version. A change of the regression
+    list is saved and published at once (it holds the rollout); other changes wait for the registry's next save."""
+    # An OpenAI upstream's synthetic /api/ps entries have zero sizes, not Ollama measurements.
+    if (state.REG is None or not node.fp or not node.gpu_present or node.state != "free" or not node.loaded
+            or node.speaks_openai):
+        return
+    e = state.REG.nodes.get(node.fp)
+    cur = current_version(e) if e is not None else None
+    if not cur:
+        return
+    rec = e.get("ollama_spill")
+    if not spill_record(rec) or rec["version"] != cur:
+        rec = e["ollama_spill"] = {"version": cur, "models": {}}
+    now = now or time.time()
+    before = {r["model"] for r in spill_regression(e)}
+    changed = False
+    for m in sorted(node.loaded):
+        g = round(float(node.ram_spill.get(m, 0.0)), 2)
+        o = rec["models"].get(m)
+        if o is None and len(rec["models"]) >= SPILL_KEEP_MODELS:
+            continue
+        if o is None or o["last"] != g:
+            rec["models"][m] = {"last": g, "max": max(g, o["max"] if o else 0.0), "ts": _ts(now)}
+            changed = True
+    if not changed:
+        return
+    after = spill_regression(e)
+    if {r["model"] for r in after} == before:
+        state.REG.dirty = True
+        return
+    state.REG.save()
+    state.MQTT_DIRTY.append(True)
+    for r in after:
+        if r["model"] not in before:
+            reason = f"{r['model']}: {r['gib']:.1f} GiB in system RAM, {r['baseline_gib']:.1f} GiB under {r['baseline_version']}"
+            state.remember({"event": "ollama_update", "node": e["name"], "state": "spill", "version": cur, "reason": reason})
+            log.warning("node %s: Ollama %s - %s", e["name"], cur, reason)
+    for m in sorted(before - {r["model"] for r in after}):
+        log.info("node %s: Ollama %s - %s loads without the extra system RAM again", e["name"], cur, m)
+
+
+def holds_rollout(e, cfg=None):
+    """May this node's spill regression hold the rollout? Only the canary's: the operator chose it to carry the evidence for
+    the others (it could already delay them by not becoming clean). Any other agent's report must not delay every node's
+    Ollama updates (TM-07), so without a canary a regression is reported but holds nothing, as the rollout had no gate
+    before router 0.49.0."""
+    canary = canary_name(_cfg() if cfg is None else cfg)
+    return bool(canary) and e.get("name") == canary
+
+
+def rollout_hold(version, cfg=None):
+    """Nodes running `version` whose spill regression holds the rollout: {node name: [regression, ...]}. Non-empty = no node
+    gets this version from the rollout loop until it clears."""
+    if state.REG is None or not version:
+        return {}
+    out = {}
+    for e in state.REG.nodes.values():
+        if (e.get("state") == "approved" and current_version(e) == version and holds_rollout(e, cfg)
+                and (r := spill_regression(e, cfg))):
+            out[e["name"]] = r
+    return out
 
 
 def note_hello(e, facts):
@@ -394,8 +515,8 @@ def note_report(node, report, now=None):
 
 
 def problems(now=None):
-    """Problem records (problems.py, ADR-0101): failed or stalled Ollama updates, failed version check only after three
-    days of silence."""
+    """Problem records (problems.py, ADR-0101): failed or stalled Ollama updates, a model that spills more into system RAM
+    than under the previous version (ADR-0159), failed version check only after three days of silence."""
     now = now or time.time()
     out = []
     if state.REG is None:
@@ -406,6 +527,15 @@ def problems(now=None):
             out.append(problems_mod.make("ollama_update_failed", node=e["name"], message=u.get("message") or "?"))
         elif u.get("state") == "stalled":
             out.append(problems_mod.make("ollama_update_stalled", node=e["name"], message=u.get("message")))
+        if e.get("state") == "approved":   # ADR-0159: more in system RAM than under the previous version
+            for r in spill_regression(e):
+                out.append(problems_mod.make("ollama_update_spill", node=e["name"], subject=r["model"], model=r["model"],
+                                             gib=r["gib"], baseline_gib=r["baseline_gib"], version=r["version"],
+                                             baseline_version=r["baseline_version"], holds_rollout=holds_rollout(e)))
+    hold = rollout_hold(LATEST.get("version")) if _cfg().get("enabled") else {}
+    if hold:   # one record for the rollout's state; the evidence is in the ollama_update_spill records above
+        out.append(problems_mod.make("ollama_rollout_held", version=LATEST["version"],
+                                     nodes=", ".join(f"{n} ({', '.join(r['model'] for r in rs)})" for n, rs in sorted(hold.items()))))
     if LATEST.get("error") and _cfg().get("enabled") and (not LATEST.get("version") or now - _last_ok() > 3 * 86400):
         out.append(problems_mod.make("ollama_version_check_failing", error=LATEST["error"]))
     return out
@@ -520,7 +650,8 @@ def canary_name(cfg):
 
 
 def canary_clean(cfg, version, now):
-    """Has the canary been running this Ollama version for canary_clean_h hours and is it online?"""
+    """Has the canary been running this Ollama version for canary_clean_h hours, is it online, and does none of its models
+    spill more into system RAM than under the previous version (ADR-0159)?"""
     name = canary_name(cfg)
     if not name or state.REG is None:
         return False
@@ -529,6 +660,8 @@ def canary_clean(cfg, version, now):
     if e is None or node is None or node.state == "offline":
         return False
     if e.get("ollama_version") != version or not STAMP.fullmatch(str(e.get("ollama_version_since") or "")):
+        return False
+    if spill_regression(e, cfg):
         return False
     since = time.mktime(time.strptime(e["ollama_version_since"], "%Y-%m-%dT%H:%M:%S"))
     return now - since >= float(cfg.get("canary_clean_h", 24)) * 3600
@@ -559,6 +692,10 @@ async def rollout_once(now=None):
     if not in_window(cfg, now):
         return
     version = LATEST["version"]
+    hold = rollout_hold(version, cfg)
+    note_hold(version, hold)
+    if hold:
+        return   # ADR-0159: a node on this version spills more than before; no other node gets it until that clears
     for fp, e in list(state.REG.nodes.items()):
         if e.get("state") != "approved" or not (e.get("policy") or {}).get("ollama_auto_update"):
             continue
@@ -583,13 +720,32 @@ async def rollout_once(now=None):
             return   # einer je Runde
 
 
+_HOLD = {}   # the hold last written to the journal: {"version", "nodes"}
+
+
+def note_hold(version, hold):
+    """Journal line when the rollout hold starts, changes or ends (the hold itself is computed each round from the registry)."""
+    key = {"version": version, "nodes": sorted(hold)} if hold else {}
+    if key == _HOLD:
+        return
+    if hold:
+        log.warning("ollama-update rollout of %s holds: more system RAM than under the previous version on %s", version,
+                    ", ".join(f"{n} ({', '.join(r['model'] for r in rs)})" for n, rs in sorted(hold.items())))
+    else:
+        log.info("ollama-update rollout of %s: hold cleared", _HOLD.get("version"))
+    _HOLD.clear()
+    _HOLD.update(key)
+
+
 def status_view(now=None):
     cfg = _cfg()
+    hold = rollout_hold(LATEST.get("version"), cfg)
     return {"latest": {k: LATEST.get(k) for k in ("version", "checked_ts", "error", "source", "files")},
             "enabled": cfg.get("enabled"), "canary": canary_name(cfg), "canary_clean_h": cfg.get("canary_clean_h"),
             "window_start": cfg.get("window_start"), "window_end": cfg.get("window_end"), "timezone": cfg.get("timezone") or "",
             "in_window": in_window(cfg, now),
-            "check_interval_h": cfg.get("check_interval_h"), "pending": pending_nodes(now)}
+            "check_interval_h": cfg.get("check_interval_h"), "pending": pending_nodes(now),
+            "spill_gate_gib": spill_gate_gib(cfg), "hold": {"version": LATEST.get("version"), "nodes": hold} if hold else None}
 
 
 async def handle_status(request):
