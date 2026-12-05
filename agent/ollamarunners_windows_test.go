@@ -4,6 +4,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -11,6 +12,24 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+// The helper reports the grandchild PID as soon as Start returns. A live process is not
+// proof that the Job Object's PID list already contains it. Wait for those exact PIDs
+// before making assertions about how the agent classifies the list.
+func waitForRunnerJobMembers(t *testing.T, tree *procTree, root, grandchild int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		pids, complete := tree.members()
+		if complete && slices.Contains(pids, uint32(root)) && slices.Contains(pids, uint32(grandchild)) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job never listed parent %d and grandchild %d: pids=%v complete=%v", root, grandchild, pids, complete)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
 
 // runnersOf: the runner fact for a tree whose server process is root, with the real process queries.
 func runnersOf(t *testing.T, tree *procTree, root int) OllamaRunners {
@@ -30,6 +49,7 @@ func TestOllamaRunnersInARealJob(t *testing.T) {
 	defer tree.release()
 	defer tree.kill()
 
+	waitForRunnerJobMembers(t, tree, cmd.Process.Pid, grandchild)
 	if r := runnersOf(t, tree, cmd.Process.Pid); r.Count != 1 {
 		t.Fatalf("parent with one grandchild: %+v, want one runner", r)
 	}
@@ -69,6 +89,7 @@ func TestConsoleHostIsNoRunner(t *testing.T) {
 	defer tree.release()
 	defer tree.kill()
 
+	waitForRunnerJobMembers(t, tree, cmd.Process.Pid, grandchild)
 	pids, ok := tree.members()
 	if !ok {
 		t.Fatal("the job could not be listed")
@@ -95,15 +116,18 @@ func TestConsoleHostIsNoRunner(t *testing.T) {
 // and does not count. Once one Ollama tree cannot be listed, the node gets no fact at all rather than half of it.
 func TestOllamaRunnersSumOverOllamaChildren(t *testing.T) {
 	g := newGroup(t)
-	cmdA, treeA, _ := startFamily(t, g, "eltern")
+	cmdA, treeA, runnerA := startFamily(t, g, "eltern")
 	defer treeA.release()
 	defer treeA.kill()
-	cmdB, treeB, _ := startFamily(t, g, "eltern")
+	waitForRunnerJobMembers(t, treeA, cmdA.Process.Pid, runnerA)
+	cmdB, treeB, runnerB := startFamily(t, g, "eltern")
 	defer treeB.release()
 	defer treeB.kill()
-	cmdC, treeC, _ := startFamily(t, g, "eltern")
+	waitForRunnerJobMembers(t, treeB, cmdB.Process.Pid, runnerB)
+	cmdC, treeC, runnerC := startFamily(t, g, "eltern")
 	defer treeC.release()
 	defer treeC.kill()
+	waitForRunnerJobMembers(t, treeC, cmdC.Process.Pid, runnerC)
 	s := &Supervisor{children: map[string]*childState{
 		"ollama":   {spec: ChildSpec{Name: "ollama", Cmd: `C:\synthetic\Ollama\ollama.exe`}, Running: true, PID: cmdA.Process.Pid, tree: treeA},
 		"ollama-2": {spec: ChildSpec{Name: "ollama-2", Cmd: `C:\synthetic\Ollama\ollama.exe`}, Running: true, PID: cmdB.Process.Pid, tree: treeB},

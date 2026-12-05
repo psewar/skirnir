@@ -1,105 +1,49 @@
 {
   "schema_version": 1,
   "status": "completed",
-  "reviewer": "OpenAI assistant, scoped review of the rebased Ollama rollout change",
-  "base_sha": "01f33f3a282a089b3226ffdbe7ce3f755d364656",
-  "change_digest": "7bc4f564ba3e036f544f181eabbfa5a279defe2376b655eb9b9477cbcbcce8e6",
+  "reviewer": "OpenAI assistant, scoped test-only review",
+  "base_sha": "2c2c6315a2371c055bb556f8734f8b69258e2e71",
+  "change_digest": "b764963d1757dea25d94b83e908980c41d614968b7c34d028d3b7796f8ec035c",
+  "summary": "Only Windows test setup changes. The fixture waits for a complete Job Object snapshot containing both exact test process IDs. It times out with diagnostics after five seconds rather than passing on a missing PID. Count, console-host filtering, memory and unlistable-tree assertions remain in place. Process creation, access rights, termination, production metrics, workflow permissions and dependency versions do not change.",
   "reviewed_paths": [
-    ".github/workflows/ci.yml",
-    "CHANGELOG.md",
-    "design/ollama-update.md",
-    "docs/adr/0159-a-new-ram-spill-after-an-ollama-version-change-holds-the-rollout.md",
-    "docs/adr/README.md",
-    "docs/operations.de.md",
-    "docs/operations.md",
-    "docs/troubleshooting.de.md",
-    "docs/troubleshooting.md",
-    "router/config.example.yaml",
-    "router/skirnir_router/common.py",
-    "router/skirnir_router/config.py",
-    "router/skirnir_router/ollamaupdate.py",
-    "router/skirnir_router/poll.py",
-    "router/skirnir_router/problems.py",
-    "router/skirnir_router/settings.py",
-    "router/ui.js",
-    "test/selftest_ollama_update_spill.py",
-    "test/selftest_problems.py",
-    "router/skirnir_router/registry.py",
-    "router/skirnir_router/ha.py",
-    "router/skirnir_router/metrics.py",
-    "router/skirnir_router/tunnel.py",
-    "router/skirnir_router/nodes.py",
-    "agent/ollamawatch.go",
-    "agent/ollamaupdate.go",
-    "agent/upstream_hold.go"
-  ],
-  "risk_ids": [
-    "TM-07",
-    "TM-13",
-    "TM-15"
+    "agent/ollamarunners_windows_test.go",
+    "agent/supervisor_windows_test.go",
+    "agent/gpuproc_windows.go",
+    "agent/platform_windows.go",
+    "agent/ollamarunners.go",
+    ".github/workflows/ci.yml"
   ],
   "boundaries": [
-    "B3",
-    "B8",
     "B9"
   ],
-  "summary": "Rebased the Ollama canary spill gate on the standby update change. The existing poll and authenticated agent report paths supply Ollama observations. An OpenAI-compatible upstream's synthetic /api/ps entries are excluded when it is serving instead of standby Ollama. A per-version baseline and the latest observation for each model, capped at 64 models per record, are retained in the router registry. Only the configured canary can hold rollout. Manual per-node ordering, downgrade and checksum policy, swap protocol and privilege checks are unchanged. Read-only status is surfaced through the existing control API, problem catalogue, metrics, and UI; displayed dynamic fields are escaped. CI retains its existing checks and runs the added spill self-test.",
-  "findings": [
-    {
-      "id": "TM-07",
-      "disposition": "fixed",
-      "evidence": "On the rebased standby path the advertised Ollama version can be valid while the other server is serving. Its synthetic zero-size entries are not spill observations and could otherwise replace the latest observation for a shared model name, clearing a valid hold.",
-      "resolution": "Do not record spill while the node speaks OpenAI; the same node still records real Ollama measurements when its standby serves. The regression test expects the synthetic frames not to create a baseline observation or clear a hold; both assertions fail when the guard is removed."
-    },
-    {
-      "id": "TM-07",
-      "disposition": "baseline",
-      "evidence": "The configured canary's version and model observations are still facts reported by that approved node. Its availability and reports already affect the rollout.",
-      "resolution": "No additional non-canary agent can hold rollout. Rejected-case tests assert that non-canary regression does not hold it, with or without a configured canary."
-    },
-    {
-      "id": "TM-15",
-      "disposition": "baseline",
-      "evidence": "The new problems and logs expose node and model names and version metadata, the same type as the existing spill and update information.",
-      "resolution": "No prompts, tokens, addresses or private fixtures are added."
-    }
+  "risk_ids": [
+    "TM-16"
   ],
+  "findings": [],
   "tests": [
     {
-      "command": "python test/selftest_ollama_unmanaged_reason.py; python test/selftest_ollama_update_spill.py; python test/selftest_ollama_push.py; python test/selftest_problems.py; python test/selftest_protocol.py",
+      "command": "git diff --cached --check; python test/check_public_changes.py",
       "result": "passed",
-      "evidence": "Both upstream-update features were exercised from the combined tree. Spill test covers holds, recovery, rejected non-canary holds and switching between standby and the OpenAI-compatible upstream."
+      "evidence": "No whitespace errors or public-change findings; the changed test uses only local synthetic processes."
     },
     {
-      "command": "python test/selftest_ollama_update_spill.py (separate copy with only the OpenAI spill guard removed)",
-      "result": "passed",
-      "evidence": "Exactly the two expected assertions failed: a synthetic OpenAI frame created an observation and cleared the hold. Final tree passes both."
+      "command": "go test ./... (Windows runner)",
+      "result": "not_run",
+      "evidence": "The local workspace runs Linux. Native execution is performed by the existing Windows CI job."
     },
     {
-      "command": "go test -skip '^TestChildExposureSystemProgram$' ./... (agent, Linux)",
+      "command": "GOOS=windows GOARCH=amd64 go test -c; GOOS=windows GOARCH=amd64 go vet ./...",
       "result": "passed",
-      "evidence": "All other Go tests pass, including the existing standby update tests."
+      "evidence": "The Windows test executable cross-compiled and Windows vet passed under Go 1.27.0."
     },
     {
-      "command": "ruff check .; python router/router.py --check router/config.example.yaml --pure; node --check router/ui.js; python test/check_adr_index.py; python test/selftest_control_flow.py; python test/check_control_flow.py; python test/selftest_config_load.py; python test/selftest_release_source.py; python test/check_public_changes.py",
+      "command": "go vet ./...; go test -run 'Test.*(Runner|Ollama)' ./...",
       "result": "passed",
-      "evidence": "Lint, schema, JS parsing, ADR index, control flow, configuration loading, release source, and privacy scan passed."
-    },
-    {
-      "command": "go vet ./...; GOOS=windows GOARCH=amd64 go test -c (agent)",
-      "result": "passed",
-      "evidence": "The Linux vet run passed and the Windows test binary compiled; Windows execution was not attempted."
-    },
-    {
-      "command": "python -u test/run_tests.py (Linux, candidate checkout)",
-      "result": "passed",
-      "evidence": "Zero failures in the complete router end-to-end suite; the updater order, readiness, swap, hash mismatch, tray refusal and tunnel paths ran."
+      "evidence": "Linux vet and targeted runner and Ollama tests passed; Windows-only tests are not included in this invocation."
     }
   ],
   "limitations": [
-    "No production hosts, actual GPU update, or Agents tab browser session were used.",
-    "Windows agent tests were not run locally.",
-    "The gate needs a previous-version baseline and a real load under the new version to detect a regression.",
-    "The unfiltered Linux Go run hits TestChildExposureSystemProgram: the sandbox maps /usr/bin/dash to UID 65534. The same test fails on the untouched main commit, and the agent source is unchanged by this PR."
+    "The failed GitHub run recorded the count, not the member PIDs. The observed failure is consistent with a too-early sample, but the exact Windows Job Object snapshot from that run is unavailable.",
+    "No production code or hosted configuration was modified."
   ]
 }
