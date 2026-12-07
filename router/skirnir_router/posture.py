@@ -13,7 +13,7 @@ unit and cannot see that view, so it leaves this check out.
 
 Findings are facts, not errors: the router still starts. A finding the operator accepts stays visible on every start.
 
-`node_findings` (ADR-0161) adds what only the running router knows: the Ollama settings an agent reports for its Ollama
+`node_findings` (ADR-0162) adds what only the running router knows: the Ollama settings an agent reports for its Ollama
 child, against the role tiers on that node. They are no security risk but a configuration fact the operator reads in the
 same place (risk "performance"); the router logs them when a node's report changes them and shows them in the node view.
 """
@@ -175,7 +175,7 @@ def findings(cfg, environ=None, view=None):
     return out
 
 
-LARGE_CONTEXT_TOKENS = 32768   # a role tier with at least this num_ctx has a large KV cache (ADR-0161)
+LARGE_CONTEXT_TOKENS = 32768   # a role tier with at least this num_ctx has a large KV cache (ADR-0162)
 
 
 def ollama_num_parallel(env):
@@ -187,7 +187,7 @@ def ollama_num_parallel(env):
 
 
 def node_findings(cfg, nodes):
-    """ADR-0161: findings from the agents' reports of their Ollama settings. `nodes`: {name: {"ollama_env": {...} or None,
+    """ADR-0162: findings from the agents' reports of their Ollama settings. `nodes`: {name: {"ollama_env": {...} or None,
     "models": names of the models the node has}}. An Ollama that runs several requests in parallel (OLLAMA_NUM_PARALLEL
     above 1) may give every slot the role tier's whole context and so need its KV cache that many times: Ollama 0.40.21
     did, and a 27B model at 196k tokens went partly into system RAM. One finding per node with such a tier (local, its

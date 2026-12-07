@@ -2,7 +2,7 @@ package main
 
 import "strings"
 
-// OllamaEnv: the runtime settings of the Ollama child as a fact (agent 0.39.0, ADR-0161), sent with the heartbeat as
+// OllamaEnv: the runtime settings of the Ollama child as a fact (agent 0.39.0, ADR-0162), sent with the heartbeat as
 // ollama_env. Ollama reads them from its environment, and they decide how much memory a loaded model needs: Ollama
 // 0.40.21 took OLLAMA_NUM_PARALLEL=2 literally, gave each slot the full 196k context, doubled the KV cache and pushed a
 // 27B model partly into system RAM - nothing in /api/ps or the heartbeat said why.

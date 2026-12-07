@@ -181,11 +181,11 @@ class Node(Breaker):
         self.loaded_digest = {}          # digest -> size_vram GiB
         self.loaded_ctx = {}             # digest -> context_length, with which the model is loaded
         self.ram_spill = {}              # loaded name -> GiB Ollama placed in system RAM (size - size_vram): runs partly on the CPU
-        # Router 0.50.0 (ADR-0160): loaded name -> {"size_gib", "vram_gib", "ram_gib"} from /api/ps, each None when unknown
+        # Router 0.51.0 (ADR-0161): loaded name -> {"size_gib", "vram_gib", "ram_gib"} from /api/ps, each None when unknown
         self.ps_memory = {}
-        self.implausible_ps = []         # /api/ps fields the router dropped as out of range ("ps.size_vram", ADR-0160)
+        self.implausible_ps = []         # /api/ps fields the router dropped as out of range ("ps.size_vram", ADR-0161)
         self.implausible_ps_logged = 0.0
-        # Agent >= 0.39.0 (ADR-0161): {name: value} of the allowlisted Ollama settings its Ollama child starts with; None =
+        # Agent >= 0.39.0 (ADR-0162): {name: value} of the allowlisted Ollama settings its Ollama child starts with; None =
         # the agent cannot tell. env_findings: posture.node_findings for this node (logged when they change)
         self.ollama_env = None
         self.env_findings = []
@@ -380,7 +380,7 @@ class Node(Breaker):
 
     def offload_gib(self, model):
         """GiB of the loaded `model` (or a loaded alias with its digest) that Ollama holds in system RAM instead of VRAM,
-        from the router's latest /api/ps view (ADR-0160): the X-Skirnir-Offload header of an answer. None when the view
+        from the router's latest /api/ps view (ADR-0161): the X-Skirnir-Offload header of an answer. None when the view
         does not have it loaded, does not know both sizes, or the node has no GPU (there the whole model is in main memory
         by design, ADR-0102)."""
         if not self.gpu_present:
@@ -660,9 +660,9 @@ class Node(Breaker):
             "standby_models": sorted(self.standby_models - set(self.models)) if self.can_switch_to_standby else [],
             "models": sorted(self.models), "loaded": {k: round(v, 2) for k, v in self.loaded.items()},
             "ram_spill_gib": {k: round(v, 2) for k, v in self.ram_spill.items()},   # loaded models partly in system RAM
-            # 0.50.0 (ADR-0160): per loaded model size_gib, vram_gib and ram_gib (size - size_vram), None when unknown
+            # 0.51.0 (ADR-0161): per loaded model size_gib, vram_gib and ram_gib (size - size_vram), None when unknown
             "loaded_memory": {k: dict(v) for k, v in sorted(self.ps_memory.items())},
-            # 0.50.0 (ADR-0161): the allowlisted settings of the node's Ollama child (None = the agent cannot tell) and
+            # 0.51.0 (ADR-0162): the allowlisted settings of the node's Ollama child (None = the agent cannot tell) and
             # the posture findings on them
             "ollama_env": dict(self.ollama_env) if self.ollama_env is not None else None,
             "posture": [{"code": f.code, "severity": f.severity, "risk": f.risk, "text": f.text, "next_step": f.next_step}

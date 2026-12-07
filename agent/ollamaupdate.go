@@ -183,7 +183,7 @@ func (u *OllamaUpdater) UnmanagedReason() string {
 func (u *OllamaUpdater) Standby() bool { return u != nil && u.role == ollamaRoleStandby }
 
 // Child: the name of the Ollama child that serves this node (picked once in newOllamaUpdater, also while updates are
-// switched off); "" when Ollama is not a child of this agent. The heartbeat reports its settings (ADR-0161).
+// switched off); "" when Ollama is not a child of this agent. The heartbeat reports its settings (ADR-0162).
 func (u *OllamaUpdater) Child() string {
 	if u == nil {
 		return ""

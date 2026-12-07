@@ -9,14 +9,14 @@ decision-makers: maintainer (proposed by Claude)
 > Extends the heartbeat of the versioned protocol ([ADR-0107](0107-versioned-router-agent-protocol-with-a-written-specification.md))
 > and the posture report ([ADR-0064](0064-report-the-security-posture-as-facts.md)). Values are checked like the other
 > heartbeat facts ([ADR-0137](0137-the-router-uses-only-plausible-gpu-numbers-from-an-agent.md)); threat: TM-07.
-> Companion of [ADR-0160](0160-the-router-reports-each-loaded-models-share-in-system-ram.md), which shows the effect.
+> Companion of [ADR-0161](0161-the-router-reports-each-loaded-models-share-in-system-ram.md), which shows the effect.
 
 ## Context and Problem Statement
 
 How much memory a loaded model needs depends on settings Ollama reads from its environment, not only on the model and
 the context the router asks for. Ollama 0.40.21 took `OLLAMA_NUM_PARALLEL=2` literally, gave each of the two slots the
 full 196k context, doubled the KV cache and pushed a 27B model into system RAM. The router saw the spill (ADR-0159, and
-per answer with ADR-0160) but not its cause: the environment of the Ollama process lives on the node, in the agent's
+per answer with ADR-0161) but not its cause: the environment of the Ollama process lives on the node, in the agent's
 `children[].env` or in the variables of the account the child runs as. An operator had to log on to the node to find it.
 
 ## Decision Drivers
@@ -56,7 +56,7 @@ the schema, and puts the cause where the operator already reads configuration fa
 * **Protocol.** `heartbeat.schema.json` gains `ollama_env` (object, the four names, string values of at most 64
   characters, `additionalProperties: false`), since agent 0.39.0. Older routers ignore it; with older agents the router
   shows `null`.
-* **Router (0.50.0).** `poll.note_ollama_env` keeps only the listed names with printable string values of at most 64
+* **Router (0.51.0).** `poll.note_ollama_env` keeps only the listed names with printable string values of at most 64
   characters; anything else is dropped and named `ollama_env` in `implausible_fields`. The node view shows `ollama_env`
   (`null` = unknown, `{}` = nothing set) and `posture`, the findings below.
 * **Posture.** `posture.node_findings` reports `ollama_parallel_large_context` (severity info, risk `performance`) once

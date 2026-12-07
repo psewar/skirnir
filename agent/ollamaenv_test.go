@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// ADR-0161: the agent reports a fixed list of Ollama settings from the environment its Ollama child starts with.
+// ADR-0162: the agent reports a fixed list of Ollama settings from the environment its Ollama child starts with.
 
 func TestOllamaEnvOfTakesOnlyTheAllowlist(t *testing.T) {
 	env := []string{

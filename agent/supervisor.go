@@ -52,7 +52,7 @@ type childState struct {
 	kill        func()
 	held        bool      // Hold(): paused, no restart until Release() (Ollama update, ollamaupdate.go)
 	tree        *procTree // Job object of the running child (0.13.0: VRAM per child)
-	// ollamaEnv (0.39.0, ADR-0161): the allowlisted Ollama settings of an Ollama child's last start; nil before its first
+	// ollamaEnv (0.39.0, ADR-0162): the allowlisted Ollama settings of an Ollama child's last start; nil before its first
 	// start and for every other child. Kept while the child is held or restarting: its next start uses the same settings.
 	ollamaEnv *OllamaEnv
 }
@@ -170,7 +170,7 @@ func (s *Supervisor) runOnce(ctx context.Context, sp ChildSpec, st *childState, 
 	st.Running, st.Healthy, st.PID, st.Since, st.NextStart = true, sp.HealthTCPPort == 0, cmd.Process.Pid, time.Now(), time.Time{}
 	st.kill = func() { stopChild(cmd, tree) }
 	st.tree = tree
-	if isOllamaExe(sp.Cmd) { // ADR-0161: what this start passed to Ollama, from the environment the process really got
+	if isOllamaExe(sp.Cmd) { // ADR-0162: what this start passed to Ollama, from the environment the process really got
 		env := cmd.Env
 		if env == nil { // os/exec: a nil Env inherits the agent's own environment
 			env = os.Environ()

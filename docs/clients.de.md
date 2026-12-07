@@ -130,8 +130,8 @@ Gedächtnis-Recall zusätzlich `X-Skirnir-Memory-State` (`available`, `bank_miss
 siehe [design/hindsight-memory.md](../design/hindsight-memory.md)); eine Anfrage, deren Antwort gespeichert werden kann,
 trägt `X-Skirnir-Memory-Operation` mit der Operations-ID, um sie später zu löschen (ADR-0076). Eine Antwort eines
 lokalen Modells, das beim Antworten des Knotens mindestens 0,05 GiB im Arbeitsspeicher hatte, trägt
-`X-Skirnir-Offload: <GiB>` (Router 0.50.0,
-[ADR-0160](adr/0160-the-router-reports-each-loaded-models-share-in-system-ram.md)): Diese Schichten liefen auf der CPU,
+`X-Skirnir-Offload: <GiB>` (Router 0.51.0,
+[ADR-0161](adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md)): Diese Schichten liefen auf der CPU,
 die Antwort war also langsamer als sonst, und eine Messung daraus ist nicht repräsentativ. Fehlt der Header, lag nichts
 sichtbar im RAM; die erste Antwort eines Kaltstarts und ein Stream, der schon für Keep-alive-Pings offen ist, können ihn
 nicht tragen. Der Block `routing` im Body (Knoten, Modell, Stufe,

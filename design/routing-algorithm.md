@@ -91,9 +91,9 @@ GPU-Schutz    Zustand not_applicable: kein Problem, keine Deckelung
 ```
 Prewarm nimmt dasselbe Budget. Die VRAM-Messung des Katalogs braucht weiter eine GPU.
 
-Per-model offload and the Ollama child's settings (router 0.50.0, agent 0.39.0,
-[ADR-0160](../docs/adr/0160-the-router-reports-each-loaded-models-share-in-system-ram.md),
-[ADR-0161](../docs/adr/0161-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)):
+Per-model offload and the Ollama child's settings (router 0.51.0, agent 0.39.0,
+[ADR-0161](../docs/adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md),
+[ADR-0162](../docs/adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)):
 ```
 plausible_ps(entry)     size, size_vram as numbers 0..4 TiB, size_vram <= size + 256 MiB, context_length 1..16 Mi;
                         otherwise None and named ps.<field> in implausible_fields (warning at most every 10 min)
@@ -301,7 +301,7 @@ Heute misst der Router selbst (`POST /admin/measure`, seit 0.3.5 mit den GPU-Wer
 0.43.1 den angefragten `contexts` ([ADR-0146](../docs/adr/0146-a-measurement-takes-the-contexts-the-caller-names.md)),
 damit ein Kandidat ohne vorübergehende Rolle dort gemessen wird, wo er liefe. Ergebnis im Katalog: `vram_real_gib` je Kontext.
 Vorbedingung auf allen Knoten identisch: OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_FLASH_ATTENTION=1
-(seit Agent 0.39.0 in `/admin/state` → `ollama_env` sichtbar, ADR-0161).
+(seit Agent 0.39.0 in `/admin/state` → `ollama_env` sichtbar, ADR-0162).
 Wenn `size_vram` kleiner als `size` ist, läuft Partial-Offload -> Tier passt NICHT, auch
 wenn Ollama es lädt. Deshalb Fit-Prüfung im Router, nicht Ollama entscheiden lassen.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (ADR-0161, TM-07): the Ollama settings an agent reports, per node and in the posture report.
+"""Self-test (ADR-0162, TM-07): the Ollama settings an agent reports, per node and in the posture report.
 
 Ollama 0.40.21 took OLLAMA_NUM_PARALLEL=2 literally, gave each slot the full 196k context, doubled the KV cache and pushed a
 27B model into system RAM. Agent 0.39.0 reports the values of a fixed list of variables from the environment it starts

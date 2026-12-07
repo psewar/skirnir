@@ -455,7 +455,7 @@ class _Relay:
         self.ptoks = self.ctoks = 0  # Stage 4: Tokens for metrics/usage
         self.ttft_s = None
         self.info = self.headers = None
-        self.offload = None          # GiB of the model in system RAM once the node answers (X-Skirnir-Offload, ADR-0160)
+        self.offload = None          # GiB of the model in system RAM once the node answers (X-Skirnir-Offload, ADR-0161)
         self.resp = None             # Response to the client as soon as the stream is open (_open_stream)
         self.memory_capture = memory.Capture(request, req, body) if req.memory and req.memory["retain"] else None
         self.context_sensitive = req.context_sensitive
@@ -595,7 +595,7 @@ class _Relay:
             return await self._complete_stream(upstream)
 
     def _note_offload(self):
-        """X-Skirnir-Offload (ADR-0160): once the node answers, the model is loaded, and the router's latest /api/ps view
+        """X-Skirnir-Offload (ADR-0161): once the node answers, the model is loaded, and the router's latest /api/ps view
         (the agent reports a change within about a second) says whether part of it is in system RAM. A stream opened
         before the node answered (keep-alive) has sent its headers already; the value still goes to the log line."""
         self.offload = request_mod.offload_gib(self.node, self.model)

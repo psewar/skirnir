@@ -65,7 +65,7 @@ MAX_CONTEXT_TOKENS = 1 << 24   # 16 Mi tokens: more context than any model loads
 
 
 def plausible_ps(ps_entry):
-    """The numbers of an /api/ps entry as the router may use them (ADR-0137, ADR-0160): size and size_vram in bytes, each a
+    """The numbers of an /api/ps entry as the router may use them (ADR-0137, ADR-0161): size and size_vram in bytes, each a
     finite number from 0 to 4 TiB like a VRAM amount in a heartbeat, and size_vram not above size by more than the
     rounding slack (a larger size_vram makes Ollama's own models look bigger and gives the node room in its budget);
     context_length a whole number from 1 to MAX_CONTEXT_TOKENS (0 counts as not reported, as before); digest a string
@@ -109,7 +109,7 @@ def ram_spill_gib(ps_entry):
 
 
 def ps_memory(p):
-    """Where a loaded model's memory is, for the node view (ADR-0160): size_gib, vram_gib and ram_gib (size - size_vram,
+    """Where a loaded model's memory is, for the node view (ADR-0161): size_gib, vram_gib and ram_gib (size - size_vram,
     the part in system RAM) in GiB from a plausible_ps result; each None when unknown."""
     ram = _ram_bytes(p)
     return {"size_gib": None if p["size"] is None else round(p["size"] / GIB, 2),
@@ -145,7 +145,7 @@ def apply_ollama_state(node, tag_models, ps_models, now, source="poll"):
     node.digest_of = {m["name"]: m.get("digest") for m in tag_models}
     # Router 0.36.0 (ADR-0102): a node without a GPU computes in main memory, so what a model occupies there is its whole
     # size, and "in system RAM instead of VRAM" (ram_spill) is how it always runs, not a slowdown to report.
-    # Router 0.50.0 (ADR-0160): only plausible values count (plausible_ps, the heartbeat's rules of ADR-0137); a dropped
+    # Router 0.51.0 (ADR-0161): only plausible values count (plausible_ps, the heartbeat's rules of ADR-0137); a dropped
     # one is unknown, as for an entry without it.
     ps = {m["name"]: plausible_ps(m) for m in ps_models}
     held = "size_vram" if node.gpu_present else "size"
@@ -809,7 +809,7 @@ def plausible_gpu_facts(b):
 
 
 def note_implausible_ps(node, dropped, now):
-    """ADR-0160: /api/ps numbers the router did not use (plausible_ps), {model: [field, ...]}, as a fact on the node:
+    """ADR-0161: /api/ps numbers the router did not use (plausible_ps), {model: [field, ...]}, as a fact on the node:
     node.implausible_ps lists "ps.<field>" (the node view adds them to implausible_fields); one log line names the models
     at most every IMPLAUSIBLE_LOG_EVERY_S."""
     node.implausible_ps = sorted({f"ps.{k}" for keys in dropped.values() for k in keys})
@@ -819,14 +819,14 @@ def note_implausible_ps(node, dropped, now):
                     "; ".join(f"{m} {','.join(k)}" for m, k in sorted(dropped.items())))
 
 
-# ADR-0161: the Ollama settings an agent (>= 0.39.0) reports from the environment it starts its Ollama child with. A
+# ADR-0162: the Ollama settings an agent (>= 0.39.0) reports from the environment it starts its Ollama child with. A
 # fixed list, never the whole environment; the heartbeat schema lists the same names (additionalProperties false).
 OLLAMA_ENV_NAMES = ("OLLAMA_NUM_PARALLEL", "OLLAMA_KV_CACHE_TYPE", "OLLAMA_FLASH_ATTENTION", "OLLAMA_CONTEXT_LENGTH")
 OLLAMA_ENV_MAX_LEN = 64             # the agent cuts a longer value to this many characters (heartbeat schema maxLength)
 
 
 def note_ollama_env(node, b):
-    """Agent >= 0.39.0 (ADR-0161): the runtime settings of the node's Ollama child as a fact, {name: value} with names
+    """Agent >= 0.39.0 (ADR-0162): the runtime settings of the node's Ollama child as a fact, {name: value} with names
     from OLLAMA_ENV_NAMES; a name that is not set is absent ({} = none set, Ollama's defaults). Absent block = the agent
     cannot tell (older agent, Ollama not its child or not started yet): node.ollama_env None. A name outside the list or
     a value that is not a short printable string is dropped and named like an implausible GPU number (ADR-0137).
@@ -845,7 +845,7 @@ def note_ollama_env(node, b):
 
 
 def note_env_posture(node):
-    """ADR-0161: the posture findings of the node's reported Ollama settings against the configured role tiers
+    """ADR-0162: the posture findings of the node's reported Ollama settings against the configured role tiers
     (posture.node_findings), as a fact on the node for its view. A finding that is new or changed is logged once, like
     the posture lines at the start; the configuration can change in between, so the check runs with every heartbeat."""
     found = posture.node_findings(state.CFG, {node.name: {"ollama_env": node.ollama_env, "models": node.models}})
@@ -936,7 +936,7 @@ def apply_heartbeat(node, b, now):
             log.warning("node %s: invalid TLS fingerprint: %r", node.name, fp)
     facts, dropped = plausible_gpu_facts(b)   # ADR-0137: only numbers within range and consistent with the total
     dropped += note_ollama_runners(node, b)   # Agent >= 0.37.0 (ADR-0148): Ollama's runner processes and their memory
-    dropped += note_ollama_env(node, b)       # Agent >= 0.39.0 (ADR-0161): runtime settings of its Ollama child
+    dropped += note_ollama_env(node, b)       # Agent >= 0.39.0 (ADR-0162): runtime settings of its Ollama child
     note_env_posture(node)
     node.implausible_fields = dropped
     if dropped and now - node.implausible_logged >= IMPLAUSIBLE_LOG_EVERY_S:

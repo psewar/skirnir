@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (ADR-0160, TM-07): where a loaded model's memory is, per model and on the answer.
+"""Self-test (ADR-0161, TM-07): where a loaded model's memory is, per model and on the answer.
 
 A model that Ollama places partly in system RAM runs those layers on the CPU: on the test bench a 27B model with 5 GiB in
 RAM generated 41 instead of about 150 tokens per second, the run looked normal, and only /api/ps showed it.
@@ -138,7 +138,7 @@ class NodeView(unittest.TestCase):
         now = time.time()
         self.push([{"name": MODEL, "digest": "sha256:aa", "size": "big", "size_vram": "big"}], now)
         self.assertEqual((self.node.loaded, self.node.state), ({MODEL: 0.0}, "free"))
-        bad = ps(19.5, 14.5, digest=["sha256:aa"])   # a list is no dictionary key: it raised before router 0.50.0
+        bad = ps(19.5, 14.5, digest=["sha256:aa"])   # a list is no dictionary key: it raised before router 0.51.0
         self.push([bad], now + 1, rev=2)
         self.assertEqual(self.node.snapshot(now)["implausible_fields"], ["ps.digest"])
         self.assertEqual(self.node.loaded_context(MODEL), 196608, "the digest from /api/tags stands in")

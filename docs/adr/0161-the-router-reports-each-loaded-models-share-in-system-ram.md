@@ -8,7 +8,7 @@ decision-makers: maintainer (proposed by Claude)
 
 > Extends the spill fact of router 0.9.2 (`ram_spill`, problem `ram_spill`) and applies the plausibility rules of
 > [ADR-0137](0137-the-router-uses-only-plausible-gpu-numbers-from-an-agent.md) to `/api/ps`. Threat: TM-07. Companion of
-> [ADR-0161](0161-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md), which reports why a model
+> [ADR-0162](0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md), which reports why a model
 > may need more memory than expected.
 
 ## Context and Problem Statement

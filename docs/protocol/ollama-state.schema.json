@@ -19,7 +19,7 @@
   "$defs": {
     "model": {
       "type": "object",
-      "description": "An entry as the upstream reports it. The router uses entries with a string name and ignores the rest. An OpenAI-compatible upstream's models are reported in this shape (name, size 0). Of a loaded model (ps) the router uses size, size_vram and context_length only within the ranges below and size_vram at most 256 MiB above size (ADR-0137, ADR-0160); a value outside counts as unknown and is listed as ps.<field> in the node's implausible_fields.",
+      "description": "An entry as the upstream reports it. The router uses entries with a string name and ignores the rest. An OpenAI-compatible upstream's models are reported in this shape (name, size 0). Of a loaded model (ps) the router uses size, size_vram and context_length only within the ranges below and size_vram at most 256 MiB above size (ADR-0137, ADR-0161); a value outside counts as unknown and is listed as ps.<field> in the node's implausible_fields.",
       "properties": {
         "name": {"type": "string", "description": "Model name with tag."},
         "digest": {"type": "string", "description": "Content digest; models with the same digest are the same blob (an alias)."},

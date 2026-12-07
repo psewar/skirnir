@@ -276,7 +276,7 @@ def headers_for(info):
 
 def offload_gib(node, model):
     """GiB of the answering local model in system RAM, when the router's latest /api/ps view of the node has at least
-    nodes.RAM_SPILL_MIN_GIB of it there (below is rounding; ADR-0160), else None: the value of X-Skirnir-Offload."""
+    nodes.RAM_SPILL_MIN_GIB of it there (below is rounding; ADR-0161), else None: the value of X-Skirnir-Offload."""
     gib = node.offload_gib(model)
     return gib if gib is not None and gib >= nodes.RAM_SPILL_MIN_GIB else None
 

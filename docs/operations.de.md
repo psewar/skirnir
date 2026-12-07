@@ -150,16 +150,16 @@ anbinden: [clients.de.md](clients.de.md#home-assistant).
 Knoten als Fakt: `binary_sensor.skirnir_node_<knoten>_ram_spill` **Modell teilweise im RAM** ist an, solange Ollama einen Teil
 eines geladenen Modells in den Arbeitsspeicher legen musste (`/api/ps`: `size` größer als `size_vram`; diese Schichten rechnen
 auf der CPU, jede Anfrage ist vielfach langsamer), mit Modellen und GiB als Attribut; ab `router.ram_spill_problem_gib`
-(0,5 GiB, 0 = aus) ist es auch ein **Problem**. Seit Router 0.50.0 zeigt `/admin/state` je Knoten `loaded_memory`,
+(0,5 GiB, 0 = aus) ist es auch ein **Problem**. Seit Router 0.51.0 zeigt `/admin/state` je Knoten `loaded_memory`,
 für jedes geladene Modell `size_gib`, `vram_gib` und `ram_gib` (`null`, wenn unbekannt), und eine Antwort eines Modells mit
 mindestens 0,05 GiB im RAM trägt `X-Skirnir-Offload`
-([ADR-0160](adr/0160-the-router-reports-each-loaded-models-share-in-system-ram.md)). Die übliche Ursache steht seit Agent
+([ADR-0161](adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md)). Die übliche Ursache steht seit Agent
 0.39.0 in derselben Ansicht: `ollama_env`, die Werte von `OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`,
 `OLLAMA_FLASH_ATTENTION` und `OLLAMA_CONTEXT_LENGTH`, mit denen das Ollama-Kind des Agenten gestartet ist (`null` =
 unbekannt, z. B. Ollama kein Kind des Agenten), und `posture`, wo `ollama_parallel_large_context` sagt, dass mehr als ein
 paralleler Platz auf eine Rollen-Stufe mit großem `num_ctx` auf diesem Knoten trifft; Ollama reserviert den KV-Cache dann
 einmal je Platz. Der Router loggt diesen Befund einmal, wenn er auftritt, und einmal, wenn er weg ist
-([ADR-0161](adr/0161-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).
+([ADR-0162](adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).
 `sensor.skirnir_node_<knoten>_gen_tps` und `_prompt_tps` tragen die Erzeugungs-
 und Prompt-Rate (tok/s) der letzten warmen Anfrage auf dem Knoten, mit dem Modell als Attribut; eine Antwort unter 20 Token, ein
 Prompt unter 200 neuen Token und Benchmarks zählen nicht. Neu sind die Token, die Ollama nicht aus seinem Prompt-Cache bedient
