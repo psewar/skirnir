@@ -122,6 +122,12 @@ roles:
     tiers:
       - { model: qwen3-coder:30b, num_ctx: 65536 }
       - { model: qwen3-coder:30b, num_ctx: 32768 }
+  lang:                        # Router 0.50.0 (ADR-0160): context fit - a tier too small for the prompt is skipped,
+    exposed_as: "lang:latest"  # none fits -> 400 context_too_large. Rank 1 as standard, so prewarm stays the same.
+    context_fit: true
+    tiers:
+      - { model: qwen3.6:35b-a3b, num_ctx: 65536 }
+      - { model: granite4.2:8b,   num_ctx: 16384, busy_ok: true }
 
 decision_engine:               # Auto-Rolle (2026-09-16): Kette Fake-Jevlike (Port 21020) -> Regeln, Fallback standard
   enabled: true

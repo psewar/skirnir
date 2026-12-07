@@ -14,6 +14,10 @@ Two tiers, so a rough estimate does not trigger a false alarm:
             `context_truncated`, metric, warning, HA event. If roughly the estimate arrived, only the estimate
             overshot - no alarm, just an info line (calibration aid).
 Cloud tiers are excluded: providers reject overly long prompts with an error instead of silently truncating.
+
+Context fit (router 0.50.0, ADR-0160, off by default): the same estimate made BEFORE the scheduler picks a tier. A tier
+whose context cannot hold the prompt plus a reserve for the answer is skipped (`TOO_LARGE`), and a request that no tier it
+may use can hold is refused instead of truncated. `fit_need` measures the request once, `short` judges one tier.
 """
 import json
 
@@ -104,3 +108,49 @@ def after_request(estimated, received, ctx, info):
 def conservative_bound(body):
     """Reusable text/tool byte bound; excludes model-specific image token costs."""
     return _upper_bound(body)
+
+
+# --- Context fit before the selection (ADR-0160) ---------------------------------------------------------------------
+TOO_LARGE = "context_too_large"            # fixed reason: skipped tier, 503 blocker, 400 refusal (wire format)
+FIT_PATHS = ("/api/chat", "/api/generate")   # the paths whose prompt the estimate reads; embeddings carry `input`
+
+
+def tier_context(tier, client_ctx):
+    """The context a request gets on `tier`: its num_ctx, lowered by the client's own num_ctx on a local tier (as the
+    scheduler's ctx). A cloud tier never receives num_ctx, so there the tier's figure (the provider's context) holds."""
+    if client_ctx and not tier.get("cloud"):
+        return min(client_ctx, tier["num_ctx"])
+    return tier["num_ctx"]
+
+
+def output_reserve(body, fit):
+    """Tokens kept free for the answer: a positive num_predict of the request, at most fit[max_output_reserve_tokens];
+    otherwise fit[output_reserve_tokens] (no num_predict, or -1/-2 = until the context is full)."""
+    opts = body.get("options")
+    n = opts.get("num_predict") if isinstance(opts, dict) else None
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        return min(n, fit["max_output_reserve_tokens"])
+    return fit["output_reserve_tokens"]
+
+
+def fit_need(body, path, role, tiers, client_ctx, managed=False):
+    """What the request needs from a tier's context, {prompt_tokens, reserve_tokens, client_ctx}, or None when no tier
+    can be too small for it: the role has context fit off (default), the path carries no prompt the estimate reads, a
+    managed session fits its own history to the chosen tier (context manager), or the cheap upper bound plus the reserve
+    fits even the smallest tier. Images do not count (their cost depends on the model, as in estimate_body)."""
+    if not role.get("context_fit") or managed or path not in FIT_PATHS or not tiers:
+        return None
+    reserve = output_reserve(body, state.CFG.context_fit)
+    if _upper_bound(body) + reserve <= min(tier_context(t, client_ctx) for t in tiers):
+        return None   # fits every tier - most requests end here without the estimate
+    return {"prompt_tokens": estimate_body(body), "reserve_tokens": reserve, "client_ctx": client_ctx}
+
+
+def short(tier, need):
+    """{num_ctx, prompt_tokens, reserve_tokens} when `tier` cannot hold `need` (fit_need), else None - also for no need."""
+    if need is None:
+        return None
+    ctx = tier_context(tier, need["client_ctx"])
+    if need["prompt_tokens"] + need["reserve_tokens"] <= ctx:
+        return None
+    return {"num_ctx": ctx, "prompt_tokens": need["prompt_tokens"], "reserve_tokens": need["reserve_tokens"]}

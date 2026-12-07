@@ -88,7 +88,8 @@ statt auf den nächsten Kandidaten auszuweichen; schnelle Fehler kommen vorher u
 
 Fehler in Anthropic-Form `{"type": "error", "error": {"type", "message"}}`. Kein Platz (kein Knoten, `gpu_busy`, `vram_full`,
 Wartefrist) ist **HTTP 529 `overloaded_error`** mit `Retry-After`, wo Warten hilft – Claude Code wiederholt 529 von selbst;
-Grund-Code und Hindernisse stehen in `error.skirnir`. `count_tokens` liefert eine Schätzung (Zeichen je Token wie die
+Grund-Code und Hindernisse stehen in `error.skirnir`. Ein Prompt, der für jede Stufe einer Rolle mit Kontext-Passung zu
+lang ist (`context_too_large`), ist **400** `invalid_request_error`, weil Wiederholen nicht hilft. `count_tokens` liefert eine Schätzung (Zeichen je Token wie die
 Kontextprüfung). Claude Code schickt `ANTHROPIC_AUTH_TOKEN` als `Authorization: Bearer` und `ANTHROPIC_API_KEY` als `x-api-key`,
 der Router nimmt beides. `anthropic-version` und `anthropic-beta` werden angenommen und nur geloggt.
 `router.anthropic.enabled: false` schaltet die Endpunkte ab.
@@ -113,7 +114,7 @@ Der Client beschreibt, der Router entscheidet. Jeder Inferenz-Request darf einen
 |---|---|
 | `require` | Pflicht-Fähigkeiten (`tools`, `vision`, `thinking`, `structured`, `embedding`, `insert`, `completion`). Stufen ohne sie fallen weg; kann keine Stufe der Rolle, kommt **400** mit Klartext. |
 | `prefer` | Wunsch: Gibt es Stufen mit diesen Fähigkeiten, kommen nur sie in Frage, sonst wird der Wunsch ignoriert. |
-| `min_context` | Untergrenze für den Kontext der Stufe. |
+| `min_context` | Untergrenze für den Kontext der Stufe. Hat die Rolle die [Kontext-Passung](configuration.de.md#rollen-und-stufen) an, leitet der Router auch selbst eine aus dem Prompt ab und antwortet **400** `context_too_large`, wenn keine Stufe ihn fasst. |
 | `priority` | `interactive` < `normal` < `batch` für die Admission; sonst gilt die Rolle, gekappt durch das Client-Maximum. |
 | `deadline_ms` | Maximale Wartezeit in der Warteschlange, danach 503 mit Klartext. |
 | `session_id` | Affinität: Dieselbe Sitzung bleibt auf ihrem warmen Knoten (`session_affinity_ttl_s`, 30 min). |
