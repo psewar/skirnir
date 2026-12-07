@@ -88,6 +88,8 @@ jobs:
       - run: python test/selftest_game_prewarm.py
       - run: python test/selftest_quiet.py
       - run: python test/selftest_ollama_runners.py
+      - run: python test/selftest_ollama_offload.py
+      - run: python test/selftest_ollama_env.py
       - run: python test/selftest_power.py
       - run: python test/selftest_standby_switch.py
       - run: python test/selftest_upstream_window.py

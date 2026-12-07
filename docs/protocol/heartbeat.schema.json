@@ -26,6 +26,7 @@
     "game": {"$ref": "#/$defs/game", "x-since-agent": "0.17.0"},
     "memory": {"$ref": "#/$defs/memory", "x-since-agent": "0.17.0"},
     "ollama_runners": {"$ref": "#/$defs/ollama_runners", "x-since-agent": "0.37.0"},
+    "ollama_env": {"$ref": "#/$defs/ollama_env", "x-since-agent": "0.39.0"},
     "routes": {
       "type": "object",
       "description": "Health of the services behind configured tunnel routes (agent setting tunnel.routes), by route name. The router only sends a routed request (for example rerank) to a node whose route is up. Absent without routes.",
@@ -139,6 +140,17 @@
       "required": ["count", "private_mib"],
       "additionalProperties": true
     },
+    "ollama_env": {
+      "type": "object",
+      "description": "Runtime settings of the Ollama child that serves this node, as a fact (ADR-0162): the values of a fixed list of environment variables in the environment the agent last started it with (its own configuration's children[].env over the environment of the account it runs as; of two entries for a name the last counts, and on Windows names are case-insensitive). Only these names, never the rest of the environment. A name that is not set (or set empty) is absent, so {} means Ollama uses its defaults for all of them. Absent when the agent cannot tell: Ollama is not its child (tray app, own service, OpenAI-compatible upstream without a standby Ollama) or has not started yet. The router drops a name outside the list or a value that is not a printable string of at most 64 characters, shows the rest per node and compares OLLAMA_NUM_PARALLEL with the role tiers on the node (posture finding ollama_parallel_large_context).",
+      "properties": {
+        "OLLAMA_NUM_PARALLEL": {"type": "string", "maxLength": 64, "description": "How many requests one loaded model serves at once. Ollama versions that give every slot the full context need the KV cache that many times."},
+        "OLLAMA_KV_CACHE_TYPE": {"type": "string", "maxLength": 64, "description": "Quantisation of the KV cache (f16, q8_0, q4_0)."},
+        "OLLAMA_FLASH_ATTENTION": {"type": "string", "maxLength": 64, "description": "Flash attention switch as set (Ollama reads 1/true)."},
+        "OLLAMA_CONTEXT_LENGTH": {"type": "string", "maxLength": 64, "description": "Ollama's default context for a request without num_ctx; the router always sends the tier's num_ctx."}
+      },
+      "additionalProperties": false
+    },
     "route_health": {
       "type": "object",
       "description": "Health of one routed service. Only up true counts as up; an unknown reason counts as unhealthy.",
@@ -170,6 +182,7 @@
                "folders": 3, "procs": 1, "gpu_dedicated_mib": 3000, "gpu_shared_mib": 200, "gpu_pct": 35.0},
       "memory": {"ram_available_gib": 41.2, "ram_total_gib": 63.7, "commit_free_gib": 50.1, "commit_limit_gib": 80.0},
       "ollama_runners": {"count": 1, "private_mib": 3120},
+      "ollama_env": {"OLLAMA_NUM_PARALLEL": "2", "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"},
       "routes": {"rerank": {"up": true, "reason": ""}},
       "standby_models": ["example-model:8b"]
     }

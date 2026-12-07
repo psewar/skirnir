@@ -494,6 +494,7 @@ class _Relay:
         self.ptoks = self.ctoks = 0  # Stage 4: Tokens for metrics/usage
         self.ttft_s = None
         self.info = self.headers = None
+        self.offload = None          # GiB of the model in system RAM once the node answers (X-Skirnir-Offload, ADR-0161)
         self.resp = None             # Response to the client as soon as the stream is open (_open_stream)
         self.memory_capture = memory.Capture(request, req, body) if req.memory and req.memory["retain"] else None
         self.context_sensitive = req.context_sensitive
@@ -587,7 +588,8 @@ class _Relay:
             context_check.after_request(self.estimated_tokens, self.ptoks, self.ctx,
                                     {**(self.info or {}), "path": self.path, "request_id": self.req.request_id})
         admission.release(node)   # Stage 3: Space free -> wake up the highest-ranked waiter
-        log.info("done %s node=%s %.1fs%s", self.role["name"], node.name, elapsed, f" cost {cost:.4f}" if cost else "")
+        log.info("done %s node=%s %.1fs%s%s", self.role["name"], node.name, elapsed, f" cost {cost:.4f}" if cost else "",
+                 f" offload {self.offload:.2f} GiB" if self.offload is not None else "")
         fallback_observation.finish(self.obs_task, {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "request_id": self.req.request_id, "client": self.request.get("client"),
             "role": self.role["name"], "is_role": _is_role(self.role), "model": model, "node": node.name, "path": self.path,
@@ -626,9 +628,18 @@ class _Relay:
                 return await self._node_failed(upstream)
             if upstream.status >= 400:
                 return await self._pass_through_error(upstream)
+            self._note_offload()
             if not self.stream:
                 return await self._complete_unary(upstream)
             return await self._complete_stream(upstream)
+
+    def _note_offload(self):
+        """X-Skirnir-Offload (ADR-0161): once the node answers, the model is loaded, and the router's latest /api/ps view
+        (the agent reports a change within about a second) says whether part of it is in system RAM. A stream opened
+        before the node answered (keep-alive) has sent its headers already; the value still goes to the log line."""
+        self.offload = request_mod.offload_gib(self.node, self.model)
+        if self.offload is not None:
+            self.headers["X-Skirnir-Offload"] = f"{self.offload:.2f}"
 
     async def _connect(self, timeout):
         """Submit request and wait for the node's headers. Ollama sends them only with the first token, after

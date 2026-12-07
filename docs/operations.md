@@ -146,6 +146,14 @@ during a router restart. Connecting Home Assistant as a client: [clients.md](cli
 `binary_sensor.skirnir_node_<node>_ram_spill` **Model partly in RAM** is on while Ollama has placed part of a loaded model in
 system RAM (`/api/ps`: `size` larger than `size_vram`; those layers run on the CPU, every request is many times slower), with the
 models and GiB as attributes; from `router.ram_spill_problem_gib` (0.5 GiB, 0 = off) it is also a **Problem**.
+Since router 0.51.0 `/admin/state` shows per node `loaded_memory`, each loaded model's `size_gib`, `vram_gib` and
+`ram_gib` (`null` when unknown), and an answer from a model with at least 0.05 GiB in RAM carries `X-Skirnir-Offload`
+([ADR-0161](adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md)). The usual cause is in the same view
+since agent 0.39.0: `ollama_env`, the `OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_FLASH_ATTENTION` and
+`OLLAMA_CONTEXT_LENGTH` the agent's Ollama child started with (`null` = unknown, e.g. Ollama not a child of the agent),
+and `posture`, where `ollama_parallel_large_context` says that more than one parallel slot meets a role tier with a large
+`num_ctx` on that node; Ollama then reserves the KV cache once per slot. The router logs that finding once when it appears
+and once when it is gone ([ADR-0162](adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).
 `sensor.skirnir_node_<node>_gen_tps` and `_prompt_tps` carry the generation and prompt rate (tok/s) of the last warm request on
 the node, with the model as attribute; a reply under 20 tokens or a prompt under 200 new tokens does not count, nor do
 benchmarks. New tokens are those Ollama did not serve from its prompt cache (`prompt_eval_cached_count`, router 0.34.1,

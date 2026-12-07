@@ -2,126 +2,120 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "a6bc1eafd0f413637b90b58cb27916e0b4409d62",
- "change_digest": "d9d645c8166987b6de496a99b4fa297ba5e3b3630cacb2d1cdb5bc4f2cee764c",
+ "base_sha": "48ea7b3398a84c6062830df5d8213c28fa400610",
+ "change_digest": "f476edc8d61114b610fbb03e41cf457dae458a08d693757896faa80fdf279c10",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "README.de.md",
-  "README.md",
-  "design/continuous-security-review.md",
+  "agent/heartbeat.go",
+  "agent/ollamaenv.go",
+  "agent/ollamaenv_test.go",
+  "agent/ollamaupdate.go",
+  "agent/protocol_conformance_test.go",
+  "agent/supervisor.go",
+  "design/ollama-update.md",
   "design/routing-algorithm.md",
-  "docs/adr/0160-tier-selection-skips-tiers-too-small-for-the-prompt.md",
+  "docs/adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md",
+  "docs/adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md",
   "docs/adr/README.md",
   "docs/clients.de.md",
   "docs/clients.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/security/reviews/current.json",
+  "docs/install-router.de.md",
+  "docs/install-router.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
+  "docs/protocol.de.md",
+  "docs/protocol.md",
+  "docs/protocol/heartbeat.schema.json",
+  "docs/protocol/ollama-state.schema.json",
   "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
   "docs/security/threat-model.md",
   "docs/troubleshooting.de.md",
   "docs/troubleshooting.md",
-  "router/config.example.yaml",
-  "router/skirnir_router/admin.py",
-  "router/skirnir_router/auth.py",
-  "router/skirnir_router/cloud.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/config.py",
-  "router/skirnir_router/context_check.py",
-  "router/skirnir_router/fallback_observation.py",
-  "router/skirnir_router/managed.py",
-  "router/skirnir_router/memory.py",
-  "router/skirnir_router/metrics.py",
-  "router/skirnir_router/outcome.py",
+  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/poll.py",
+  "router/skirnir_router/posture.py",
   "router/skirnir_router/proxy.py",
   "router/skirnir_router/request.py",
-  "router/skirnir_router/scheduler.py",
-  "router/skirnir_router/settings.py",
-  "test/run_tests.py",
-  "test/selftest_context_tiers.py",
-  "test/test-config.yaml"
- ],
- "risk_ids": [
-  "TM-04",
-  "TM-05",
-  "TM-08",
-  "TM-15"
+  "test/selftest_ollama_env.py",
+  "test/selftest_ollama_offload.py",
+  "test/selftest_protocol.py",
+  "docs/security/reviews/current.json",
+  "router/skirnir_router/tunnel.py (heartbeat and OLLAMA frame dispatch, unchanged)",
+  "router/ui.js (no rendering of the new node fields)",
+  "router/skirnir_router/scheduler.py and context_check.py (changed by #232 on the new base; no shared state with the new fields)",
+  "test/protocol_schema.py",
+  "test/fake_agent.py"
  ],
  "boundaries": [
   "B1",
-  "B6",
+  "B3",
   "B9"
  ],
- "summary": "Router 0.50.0 (ADR-0160, proposed): optional context fit before the tier selection, off by default (modes.context_fit.enabled false, roles.<r>.context_fit empty). When on, proxy._prepare estimates the final prompt once with context_check's estimator (after memory recall, canary and cloud ordering) plus an answer reserve, scheduler.choose skips tiers whose context cannot hold it, and a request no usable tier can hold is refused with 400 context_too_large (journal event, metric skirnir_context_fit_total) instead of being truncated by Ollama. Traced: proxy._route_inner/_prepare (the fit runs after request parsing, body limits, auth.client_allows, managed.begin, memory.prepare and its second limit check, _with_canary, _cloud_ordered and _unsatisfiable, so unauthenticated or unauthorized clients never reach it), the error forms ollama_error/openai_error/anthropic_error_body (the new refusal reuses the existing 'why' path of the 503), scheduler.choose/probe_breakers/blockers/unavailable, _Acquire waiting and wake, fallback_observation.alternative, config/settings validation and the control-port override path (admin._roles_from passes roles.<r>.context_fit to config.write_overrides, which validates it as a boolean like the YAML; invalid values are refused). B1: the 400 refusal names the role's tier models and contexts (finding TM-04, baseline). B6/TM-05: req.tier_blocked (class floor, opt-out, budgets, capabilities, min_context) runs before the fit and a blocked tier does not count; a cloud tier with enough context stays eligible, so with fit on a long request may go to an allowed cloud tier where it previously went to a small local tier that truncated it; the relay's privacy rules, credential scan and classifier on the final payload are unchanged. TM-08: the estimate is linear in the body, which the existing body limits bound, and runs only for roles with fit on and only when the cheap upper bound plus reserve exceeds the smallest tier; waiting and waking consider fewer tiers, never more. TM-15: journal event and refusal carry role, request id and token counts only, no prompt content; metric labels are the configured role and a fixed outcome. No new endpoint, credential, egress, dependency, workflow permission or review-tooling change; ci.yml only gains the new self-test line.",
+ "risk_ids": [
+  "TM-03",
+  "TM-07",
+  "TM-08",
+  "TM-15"
+ ],
+ "summary": "Router 0.51.0 and agent 0.39.0 (ADR-0161, ADR-0162; renumbered after #232 took router 0.50.0 and ADR-0160, origin/main merged in at 48ea7b3, the content of this change is otherwise the one reviewed on a6bc1ea). Traced paths: (1) agent OLLAMA frame and the router's poll through the tunnel -> poll.apply_ollama_push/_named -> apply_ollama_state -> new plausible_ps -> node.loaded, loaded_digest, loaded_ctx, ps_memory, ram_spill, ollamaupdate.note_spill; (2) heartbeat -> poll.apply_heartbeat -> new note_ollama_env and note_env_posture -> posture.node_findings -> log lines and the node snapshot in /admin/state (control port, Basic Auth, admin networks unchanged); (3) API request -> proxy._Relay._begin (headers built) -> _via_node -> new _note_offload -> request.offload_gib -> node.offload_gib -> response header X-Skirnir-Offload on authenticated API answers; #232's context-fit changes are in tier resolution before _begin and do not touch these headers; (4) agent supervisor runOnce -> ollamaEnvOf on the environment the Ollama child really got -> Supervisor.ollamaEnv -> heartbeat payload. Trust: all new inputs come from an approved agent (TM-07) and are treated as untrusted: /api/ps sizes and context lengths now pass the ADR-0137 range checks (finite, 0..4 TiB, size_vram at most 256 MiB above size, context 1..16 Mi, digest a string), which closes an unchecked path where an invented size_vram gave a node budget room and a wrong type stopped the report half-way. ollama_env: the agent's struct is the allowlist (four names, values cut to 64 runes), so no other environment variable (tokens, paths) leaves the node; the router keeps only those names with printable strings of at most 64 characters, so values cannot inject newlines into logs. The values reach only the node view and an INFO posture finding whose text uses the parsed integer, the node name and configured role/model names. No routing, scheduling, authorization or update decision reads ollama_env. The web UI renders none of the new fields (TM-03: no new browser sink). The header value is a formatted float (at most 4096.00) from router state; it tells an authenticated client how much of the answering model was in system RAM, the same class of routing metadata as X-Skirnir-Node/-Model. Found and fixed: a non-string digest in an /api/ps entry raised TypeError in apply_ollama_state (pre-existing, from an approved agent only); now unknown and named ps.digest. Residual: plausible false values and a per-heartbeat posture log line by flipping the setting (bounded by the heartbeat rate).",
  "findings": [
   {
-   "id": "TM-04",
+   "id": "TM-07",
+   "disposition": "fixed",
+   "evidence": "apply_ollama_state used an /api/ps entry's digest as a dictionary key without a type check; an approved agent sending a list as digest raised TypeError after node.loaded was set, so the rest of its report (loaded_ctx, state transition, evaluate) was not applied. Sizes had the same problem with a string value (division).",
+   "resolution": "poll.plausible_ps keeps digest only as a string and sizes and context lengths only within the schema ranges; a dropped value is unknown and listed as ps.<field> in implausible_fields. A digest falling back from /api/tags is only used as a key when it is a string. selftest_ollama_offload.py test_a_wrong_type_no_longer_stops_the_report sends string sizes and a list digest and asserts the report applies; the new tests fail on the old main."
+  },
+  {
+   "id": "TM-07",
    "disposition": "baseline",
-   "evidence": "The 400 context_too_large refusal lists one blocker per tier with the tier's concrete model name and context, also for a client limited to roles. The same names already reach such a client today: scheduler.blockers in every 503 gpu_busy/vram_full refusal and handle_availability (/v1/skirnir/availability/{model}: served_by and blockers). The refusal only follows a passed auth.client_allows check for the requested role.",
-   "resolution": "Not introduced as a new exposure class: a name grants nothing, because a concrete model still needs the client's models grant (auth.client_allows, ADR-0140). Hiding tier model names from role-only clients in all refusals and the availability view would be a separate change across the existing 503 path."
+   "evidence": "A compromised approved agent can still report plausible but false sizes or Ollama settings. That is the existing TM-07 residual for agent reports (ADR-0137: plausible lies remain possible).",
+   "resolution": "This change narrows the accepted values and uses ollama_env only for display and an info finding. The header and loaded_memory reflect the agent's report; routing reads the same checked numbers as before."
+  },
+  {
+   "id": "TM-15",
+   "disposition": "baseline",
+   "evidence": "New log content: the posture line for a node's Ollama setting, the 'offload N GiB' suffix of the done line and a rate-limited warning naming models with dropped /api/ps fields. A compromised agent flipping OLLAMA_NUM_PARALLEL every heartbeat produces one warning and one info line per heartbeat (default 3 s) for its own node (TM-08 log volume).",
+   "resolution": "Values in log lines are node and model names, a parsed integer and a float; no prompts, tokens, addresses or environment values beyond the four allowlisted names. The volume is bounded by the heartbeat rate per approved node, the same order as other per-heartbeat agent-driven logs; the implausible-/api/ps warning is limited to one per ten minutes per node."
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_context_tiers.py",
+   "command": "python test/selftest_ollama_offload.py; python test/selftest_ollama_env.py; python test/selftest_protocol.py; python test/selftest_context_tiers.py; python test/selftest_ollama_update_spill.py; python test/selftest_posture.py",
    "result": "passed",
-   "evidence": "all PASS: fitting tier chosen, too-small (also warm) tier skipped, boundary, 400 refusal through _route_inner in Ollama/OpenAI/Anthropic forms with journal event and metric, 503 gpu_busy with context blockers, probe_breakers/wait/wake leave skipped tiers alone, images not counted, reserve rules, cloud tier eligible/not capped/too small skipped/blocked not counted, managed/embeddings/concrete untouched, default off, per-role override, invalid values refused."
+   "evidence": "All OK on the merged tree, including the rejected cases (out-of-range, NaN, inf, wrong types, list digest, names outside the list, non-printable and over-long values, every non-finding case of the posture rule) and #232's context-tier tests."
+  },
+  {
+   "command": "Same two self-tests and agent/ollamaenv_test.go copied onto a detached worktree of the previous main a6bc1ea",
+   "result": "passed",
+   "evidence": "Expected failure observed: selftest_ollama_offload 10 failures and 24 errors, selftest_ollama_env 1 failure and 32 errors, go vet: undefined ollamaEnvOf."
+  },
+  {
+   "command": "Every 'python ...' command of .github/workflows/*.yml (114, excluding pip installs, the e2e suite run separately, live memory, lock outdated, PyPI verification, package build and coverage restore)",
+   "result": "passed",
+   "evidence": "114 pass, 0 fail on Windows, on the merged tree."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "341 checks, 0 failures on Windows, including the new lang-role checks: a 30k prompt served by tier 0 with the 16k tier skipped as context_too_large, a 70k prompt refused with 400 context_too_large and one blocker per tier, one journal event, the refused metric line."
+   "evidence": "0 failures, on the merged tree."
   },
   {
-   "command": "ruff check .",
+   "command": "cd agent; gofmt -l .; GOOS=windows go vet ./...; GOOS=linux go vet ./...; go test ./...",
    "result": "passed",
-   "evidence": "All checks passed!"
+   "evidence": "gofmt prints nothing, both vets clean, go test ok on Windows (includes the real supervisor child start in TestSupervisorRecordsTheSettingsItsOllamaChildStartedWith), on the merged tree."
   },
   {
-   "command": "python router/router.py --check router/config.example.yaml --pure (and test/test-config.yaml)",
+   "command": "ruff check .; python test/check_control_flow.py; python test/check_adr_index.py; python router/router.py --check router/config.example.yaml --pure",
    "result": "passed",
-   "evidence": "both configurations valid."
-  },
-  {
-   "command": "python test/check_adr_index.py",
-   "result": "passed",
-   "evidence": "ADR index ok: 160 ADRs"
-  },
-  {
-   "command": "python test/check_pinned_references.py",
-   "result": "passed",
-   "evidence": "0 finding(s)"
-  },
-  {
-   "command": "python test/selftest_control_flow.py && python test/check_control_flow.py",
-   "result": "passed",
-   "evidence": "6 tests OK; control flow ok: 0 findings."
-  },
-  {
-   "command": "every 'python test/...' step of the workflows under .github/workflows (local runner script)",
-   "result": "passed",
-   "evidence": "117 passed on Windows; the only failure is tools/security/lock_requirements.py outdated (see next entry)."
-  },
-  {
-   "command": "python tools/security/lock_requirements.py outdated",
-   "result": "not_run",
-   "evidence": "Linux only (weekly security run); this change touches no requirements or locks."
-  },
-  {
-   "command": "go test ./... (agent)",
-   "result": "not_run",
-   "evidence": "agent unchanged."
-  },
-  {
-   "command": "bash test/smoke_container.sh / bash test/unit_hardening_check.sh",
-   "result": "not_run",
-   "evidence": "no Dockerfile, compose, unit or new program file; CI's container job runs the router self-tests in the image."
+   "evidence": "All clean; control flow 0 findings; 162 ADRs indexed; configuration ok."
   },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "run after staging this record; added lines also grepped manually for private names, hosts and paths."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -130,9 +124,9 @@
   }
  ],
  "limitations": [
-  "The estimate is a heuristic (real count up to 1.26 x the estimate on measured agent texts, whitespace-heavy text overestimated); near the boundary a tier can be skipped that would have fitted or used although it truncates a little. Images and per-model system_append text are not counted.",
-  "Tested with synthetic fakes only (test nodes, synthetic cloud target); no real node or provider.",
-  "Pre-existing, unchanged: a non-numeric options.num_ctx raises in proxy._client_num_ctx (500 through the generic handler); the new call site in _prepare reaches it a few lines earlier with the same outcome.",
-  "Local checks ran on Windows; CI runs them on Linux."
+  "go test on Linux runs in CI only; the Windows run covers the supervisor test with real child processes.",
+  "No real GPU node, Ollama process or live router was used; the header and node view were exercised with a stand-in Ollama through the router's in-process API app.",
+  "A compromised agent's plausible false values are not detectable by range checks (TM-07 residual).",
+  "The header reflects the router's latest /api/ps view at the moment the node answers: a stream already opened for keep-alive pings and the first answer of a cold load whose report has not arrived carry none."
  ]
 }
