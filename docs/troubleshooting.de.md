@@ -35,6 +35,7 @@ Was der Router selbst für falsch hält, steht in der Web-UI *Übersicht* unter 
 | **429** | `requests_per_minute` überschritten (Audit `rate_limited`) oder mehr als `max_concurrent` laufende Anfragen (Audit `concurrency_limited`, `Retry-After: 1`). Die Grenze für diesen Client anheben. |
 | **413** | Body über dem `max_body_mib` des Clients (Standard 16, Audit `body_too_large`) oder über den globalen Grenzen (`max_images` 16, `max_tools` 128, `max_messages` 1000, Body 64 MiB). |
 | **400** mit Klartext | Keine Stufe der Rolle hat eine Fähigkeit aus `routing.require`. |
+| **400** `context_too_large` | Die Rolle hat die [Kontext-Passung](configuration.de.md#rollen-und-stufen) an, und keine Stufe, die die Anfrage nutzen darf, fasst Prompt und Antwortreserve; der Text nennt die Zahlen. Verlauf kürzen oder verdichten, ein `num_ctx`, das der Client selbst schickt, erhöhen oder weglassen (es begrenzt die lokalen Stufen) oder der Rolle eine Stufe mit größerem Kontext geben. |
 | **404** | Unbekannte Rolle oder unbekanntes Modell, oder ein konkreter Cloud-Modellname (nur über Rollen aufrufbar). |
 | **503** mit Grund-Code | Kein Platz: kein Knoten online, `gpu_busy`, `vram_full`, `memory_pressure` (`Retry-After` 60 s), `server_busy` (`Retry-After` 30 s), Warteschlange voll (`max_queue`) oder Wartebudget überschritten. Anthropic-Clients bekommen stattdessen **529** `overloaded_error`. |
 | **424** `rerank_unavailable` | Gerade kann kein Knoten reranken ([reference.de.md](reference.de.md#optionaler-rerank-endpunkt)). |

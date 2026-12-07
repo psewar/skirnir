@@ -12,7 +12,7 @@ import json
 import os
 import time
 
-from . import admission, decision, scheduler, state
+from . import admission, context_check, decision, scheduler, state
 from .common import log, open_private, state_dir
 
 CLASSIFY_PATHS = ("/api/chat", "/api/generate")
@@ -39,6 +39,8 @@ def alternative(tiers, blocked_model, req, client_ctx=None, now=None):
     found = []
     for i, t in enumerate(tiers):
         if t.get("cloud") or t["model"] == blocked_model or (req is not None and req.tier_blocked(t)):
+            continue
+        if req is not None and context_check.short(t, req.context_need):   # ADR-0160: too small for this prompt
             continue
         _ctx, cands = scheduler.candidates_for(t, client_ctx, now)
         for n in cands:

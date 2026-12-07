@@ -324,6 +324,13 @@ modes:
   # "warm zuerst": Rangliste = Reihenfolge fuer Kaltstarts und Qualitaetsobergrenze; ist ein Modell der Liste
   # irgendwo schon geladen, gewinnt es (unter mehreren warmen das ranghoechste). Pro Rolle per latency_first ueberschreibbar.
   warm_first: true
+  # Context fit (router 0.50.0, ADR-0160): before choosing a tier the router estimates the prompt's tokens and skips tiers
+  # whose num_ctx cannot hold them plus a reserve for the answer; if no tier can, it refuses with 400 context_too_large
+  # instead of letting Ollama truncate the prompt silently. Off = the previous behaviour. Per role: roles.<r>.context_fit.
+  context_fit:
+    enabled: false
+    output_reserve_tokens: 2048       # kept free for the answer when the request names no num_predict
+    max_output_reserve_tokens: 8192   # a larger num_predict of the request (e.g. max_tokens 32000) counts only this much
   # Rang-1-Modelle vorladen, wenn ein Knoten (wieder) frei wird, sonst bleibt die Liste nach dem Spielen beim Kleinmodell haengen
   prewarm:
     on_free: true
@@ -462,6 +469,7 @@ roles:
       - { model: granite4.2:8b,   num_ctx: 16384, busy_ok: true }
   code:
     exposed_as: "code:latest"
+    # context_fit: true   # long agent conversations: skip tiers too small for the prompt instead of truncating (ADR-0160)
     tiers:
       - { model: qwen3-coder:30b, num_ctx: 65536 }
       - { model: qwen3-coder:30b, num_ctx: 32768 }

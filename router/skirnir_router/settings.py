@@ -19,6 +19,7 @@ from .outcome import failed, invalid  # noqa: E402
 from .problems import LANGUAGES as PROBLEM_LANGUAGES  # noqa: E402
 RELEASE_SOURCES = ("github", "document")   # modes.ollama_update.release_source (ADR-0117)
 SCORE_KEYS = ("warm", "inflight", "saturated", "vram_free", "weight", "speed", "errors", "half_open", "switch")
+CONTEXT_FIT_MAX_RESERVE = 262144   # modes.context_fit.*_reserve_tokens (ADR-0160): at most a 256k context's worth
 
 # typ: int | float | bool | str | choice | list | iplist | keep_alive | tristate
 # choices "data_classes" / "roles" are resolved at runtime. nullable: null = "not set" (Router-Default / Inheritance).
@@ -83,6 +84,14 @@ for k, lbl, lbl_en in (("warm", "warm (Bonus)", "warm (bonus)"), ("inflight", "j
        label_en=lbl_en, help_en="weight in the candidate score (scheduler.score)")
 _e("modes.warm_first", "bool", "warm zuerst (global)", "ein geladenes Modell der Rangliste schlaegt einen Kaltstart; je Rolle uebersteuerbar", G, True,
    label_en="warm first (global)", help_en="a loaded model from the ranking beats a cold start; can be overridden per role")
+_e("modes.context_fit.enabled", "bool", "Kontext-Passung (global)",
+   "Stufen ueberspringen, deren Kontext Prompt und Antwortreserve nicht fasst; passt keine, Ablehnung 400 statt stiller Kuerzung; je Rolle uebersteuerbar (ADR-0160)",
+   G, False, label_en="Context fit (global)",
+   help_en="skip tiers whose context cannot hold the prompt plus the answer's reserve; if none can, refuse with 400 instead of truncating silently; can be overridden per role (ADR-0160)")
+_e("modes.context_fit.output_reserve_tokens", "int", "Antwortreserve Tokens", "wenn die Anfrage kein num_predict nennt", G, 2048,
+   min=0, max=CONTEXT_FIT_MAX_RESERVE, label_en="Answer reserve tokens", help_en="when the request names no num_predict")
+_e("modes.context_fit.max_output_reserve_tokens", "int", "Antwortreserve hoechstens", "ein groesseres num_predict der Anfrage zaehlt nur so viel", G, 8192,
+   min=0, max=CONTEXT_FIT_MAX_RESERVE, label_en="Answer reserve at most", help_en="a larger num_predict of the request counts only this much")
 _e("modes.fit_overhead_gib", "float", "VRAM-Reserve je Modell GiB", "Aufschlag auf Gewichte + Kontext beim Passt-es-Test", G, 0.8, min=0, max=8, step=0.1,
    label_en="VRAM reserve per model GiB", help_en="added to weights + context in the fit test")
 

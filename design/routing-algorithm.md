@@ -205,6 +205,40 @@ from available RAM on a node without one. `role_possible_when_free` uses only th
 `test/selftest_node_assessment.py` asserts over a matrix of node states that selection, explanation, blockers and probe
 agree.
 
+### Context fit before the selection (router 0.50.0, ADR-0160)
+
+Off by default (`modes.context_fit.enabled`, per role `context_fit`). When on, the request is measured once, before any
+tier is judged, and a tier that cannot hold it is left out before its nodes are assessed. Why: [ADR-0160](../docs/adr/0160-tier-selection-skips-tiers-too-small-for-the-prompt.md).
+
+```
+_prepare(request):                                   # after recall, canary and cloud order: final body and tiers
+    need = context_check.fit_need(body, path, role, tiers, client num_ctx, managed=req.session)
+        None when: role has context fit off, managed session, path not /api/chat|/api/generate,
+                   or upper_bound(body) + reserve <= smallest tier context     # most requests: no estimate at all
+        else {prompt_tokens: estimate_body(body),     # digits 1 token, rest UTF-8 bytes / 3.5; images not counted
+              reserve_tokens: num_predict > 0 ? min(num_predict, max_output_reserve_tokens) : output_reserve_tokens,
+              client_ctx}
+    if every tier not blocked by tier_blocked() is short(tier, need):
+        journal context_too_large, metric refused
+        -> 400 {code: context_too_large, blockers: one per tier (node null), no Retry-After}
+
+tier_context(tier, client_ctx) = tier.cloud ? tier.num_ctx : min(client_ctx, tier.num_ctx)   # num_ctx never reaches a provider
+short(tier, need) = need.prompt_tokens + need.reserve_tokens > tier_context(tier, need.client_ctx)
+
+choose(): per tier, after tier_blocked():
+    short(tier, need)       -> skipped {tier, model, ctx, reason: context_too_large, prompt_tokens, reserve_tokens}
+probe_breakers(), loading_for(), tier_loading(), wakeable_for(): only tiers that are not short
+blockers(..., need): a short tier (local or cloud) is one entry {code: context_too_large, node: null} instead of its nodes
+unavailable(..., need): code from the other blockers (gpu_busy first, as before); context_too_large only when none is
+                        left; the detail appends which tiers were too small for how many tokens
+```
+
+Views without a request (availability, Home Assistant, `/metrics`, problems) pass no need and are unchanged. The context
+check after the answer (`before_request`/`after_request`, journal `context_truncated`) still runs for every request; with
+context fit on it should only fire near the boundary, where the estimate's error (real count up to 1.26 times the
+estimate) decides. `test/selftest_context_tiers.py` covers selection, refusal, explanation, images, cloud tiers and the
+configuration.
+
 ## 3. Weiterleitung
 
 ```
