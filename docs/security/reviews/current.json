@@ -2,10 +2,10 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "e3800f250b361fafb9c899e0c370c2dcc649c4bd",
- "change_digest": "db2a6ec04b430326ceaba5d660ebbc2ad888f60ab2b7ac5877eb148a33e42455",
+ "base_sha": "95582e9fdae7df956bcfd11626bdfa69fb866505",
+ "change_digest": "21dad65b8c9f0d4be3e36b80e819def4eb6cb0138f82ec0190a1a57bca29c383",
  "reviewed_paths": [
-  "router/Dockerfile",
+  "router/compose.yaml",
   "docs/security/reviews/current.json",
   "test/check_pinned_references.py",
   ".github/dependabot.yml"
@@ -16,18 +16,18 @@
  "boundaries": [
   "B9"
  ],
- "summary": "Dependabot update of the pinned digest of python:3.15-slim-trixie in router/Dockerfile; the tag stays the same and the reference stays pinned by digest (ADR-0055). It is the base image of the router container (router/Dockerfile); the router's Python packages still come only from the hash-locked router/requirements-container-lock.txt (ADR-0121), so only the base system and CPython build change. Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e equals the one Docker Hub reports for the official image python:3.15-slim-trixie (tag active, pushed 2026-11-27), so the pin names the official rebuild of the same tag. Nothing else changes in the file: no new port, volume, environment variable, user or capability.",
+ "summary": "Dependabot update of the pinned digest of postgres:19-trixie in router/compose.yaml; the tag stays the same and the reference stays pinned by digest (ADR-0055). It is the optional PostgreSQL service of the router's compose file (profile sessions, off by default; a single host can use SQLite instead, ADR-0114). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e equals the one Docker Hub reports for the official image postgres:19-trixie (tag active, pushed 2026-11-26), so the pin names the official rebuild of the same tag. Nothing else changes in the file: no new port, volume, environment variable, user or capability.",
  "findings": [],
  "tests": [
   {
-   "command": "Docker Hub registry lookup of library/python:3.15-slim-trixie",
+   "command": "Docker Hub registry lookup of library/postgres:19-trixie",
    "result": "passed",
-   "evidence": "hub.docker.com tag API: digest sha256:08a4c22c92b7... equals the pinned digest; tag_status active."
+   "evidence": "hub.docker.com tag API: digest sha256:4ea94de574c1... equals the pinned digest; tag_status active."
   },
   {
-   "command": "CI 'Router container image (build, check, start, health)' on the Dependabot commit",
+   "command": "CI 'Router container image' and 'Session store PostgreSQL integration' on the Dependabot commit",
    "result": "passed",
-   "evidence": "passed: the image built on the new base, router --check and --init, start, health check and the router self-tests inside the image."
+   "evidence": "passed; note that neither starts this compose service: the container job starts only the router, and the PostgreSQL job uses its own service image."
   },
   {
    "command": "python test/check_pinned_references.py",
