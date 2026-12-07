@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (TM-03, ADR-0065, ADR-0128, ADR-0130): browser-facing protections of the control UI.
+"""Self-test (TM-03, ADR-0065, ADR-0128, ADR-0130, ADR-0163, ADR-0164, ADR-0165): browser-facing protections of the control UI.
 
 Headers: the UI, its script and style sheet, admin JSON and refusals carry the Content-Security-Policy (scripts and styles
 only from the router: no 'unsafe-inline', no 'unsafe-eval'; no foreign code, connect-src 'self', frame-ancestors 'none',
@@ -7,11 +7,16 @@ only from the router: no 'unsafe-inline', no 'unsafe-eval'; no foreign code, con
 need the control login like the page. Styles: no style element or attribute in ui.html or in markup ui.js builds; every
 utility class the markup uses is defined in ui.css; the legend classes have the colours of the charts' palette.
 CORS: no answer carries Access-Control-Allow-*, also not for a foreign Origin or a preflight.
-UI (static, ui.html and ui.js): no inline event handler and no inline script anywhere, also not in markup the script
-builds; every data-args value goes through args() (esc() of a JSON array; esc() escapes the single quote); every action an
-element names exists in ACTIONS; nothing is evaluated as code; the UI loads nothing from another origin.
+UI (static, ui.html and ui.js): no inline event handler and no inline script anywhere; ui.js builds markup from DOM nodes
+only (no innerHTML, outerHTML, insertAdjacentHTML, document.write), sets no attribute that could carry script or a foreign
+address except links from the route helper, and passes action arguments as JSON (ADR-0164); every action an element names
+exists in ACTIONS; nothing is evaluated as code; the UI loads nothing from another origin. Routes (ADR-0163): every view
+has a route, links point only to known views, the tabs before the redesign map to views, all requests stay below the
+page's own path. Changes (ADR-0165): one save button, confirmations in the page's dialog, never window.confirm/alert.
+Language: every text the script or the page shows in German has an English entry, and the table holds nothing unused.
 Synthetic values only."""
 import base64
+import json
 import os
 import re
 import sys
@@ -113,6 +118,39 @@ class HeaderTests(unittest.IsolatedAsyncioTestCase):
 INLINE_HANDLER = re.compile(r"\son[a-z]+=|\son[a-z]+\s*=\s*[\"']")
 # style="..." / style='...' as an attribute; not CSSOM such as `el.style.width = ...`
 INLINE_STYLE = re.compile(r"\sstyle\s*=\s*[\"'`$]")
+# a JavaScript string literal on one line ('...' or "..."); template literals are not translation keys
+STRING = re.compile(r"'((?:[^'\\\n]|\\.)*)'|\"((?:[^\"\\\n]|\\.)*)\"")
+# names the static frame keeps in every language
+SAME_IN_EVERY_LANGUAGE = {"Skirnir", "DE", "EN", "Clients", "Cloud", "System", "OK"}
+
+
+def literal(match):
+    return (match.group(1) if match.group(1) is not None else match.group(2)).replace("\\'", "'")
+
+
+def expression(text, start):
+    """The expression that starts at text[start], up to the comma or bracket that ends it (strings skipped)."""
+    depth, i, out = 0, start, []
+    while i < len(text):
+        c = text[i]
+        if c in "'\"`":
+            j = i + 1
+            while text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif c == "," and depth == 0:
+            break
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 class UiTests(unittest.TestCase):
@@ -126,13 +164,14 @@ class UiTests(unittest.TestCase):
             cls.css = f.read()
         body = re.search(r"\nconst ACTIONS = \{\n(.*?)\n\};\n", cls.js, re.S)
         cls.actions = set(re.findall(r"^  (\w+): ", body.group(1), re.M)) if body else set()
-
-    def test_esc_and_args_helpers(self):
-        esc = re.search(r"const esc = s => (.*);", self.js)
-        self.assertIsNotNone(esc)
-        self.assertIn("'", esc.group(1).split(".replace(", 1)[1].split(",")[0], "esc() matches the single quote")
-        self.assertIn("&#39;", esc.group(1))
-        self.assertIn("const args = (...xs) => esc(JSON.stringify(xs));", self.js)
+        start = cls.js.index("\nconst I18N_EN = {")
+        end = cls.js.index("\n};\n", start)
+        cls.code = cls.js[:start] + cls.js[end:]   # the script without its translation table
+        table = cls.js[cls.js.index("\n", start + 1) + 1:end]
+        cls.table = {json.loads(k): json.loads(v) for k, v in re.findall(r'^  ("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),$', table, re.M)}
+        cls.table_lines = len(table.strip().splitlines())
+        views = re.search(r"const VIEWS = \[([^\]]*)\];", cls.js)
+        cls.views = re.findall(r"'(\w+)'", views.group(1)) if views else []
 
     def test_no_inline_script_and_no_inline_handler(self):
         self.assertEqual(INLINE_HANDLER.findall(self.ui), [], "ui.html: no inline event handler")
@@ -143,16 +182,45 @@ class UiTests(unittest.TestCase):
         for code in ("eval(", "new Function", "javascript:", "setTimeout('", 'setTimeout("', "setTimeout(`"):
             self.assertNotIn(code, self.js, f"nothing is evaluated as code: {code}")
 
-    def test_data_args_go_through_args(self):
-        values = re.findall(r'data-args="([^"]*)"', self.js)
-        self.assertGreater(len(values), 40, "instrument: action arguments found")
-        bad = [v for v in values if not re.fullmatch(r"\$\{args\([^`]*\)\}", v)]
-        self.assertEqual(bad, [], "every data-args value is ${args(...)}, i.e. an escaped JSON array")
+    def test_markup_is_built_from_nodes(self):
+        # ADR-0164: text from the router or the operator only ever becomes a text node or an attribute value.
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "createContextualFragment"):
+            self.assertEqual(self.code.count(sink), 0, f"ui.js parses no markup: {sink}")
+        h = re.search(r"\nfunction h\(tag, a, \.\.\.kids\) \{\n(.*?)\n\}\n", self.js, re.S)
+        self.assertIsNotNone(h, "instrument: h() found")
+        forbidden = re.search(r"const FORBIDDEN_ATTR = /\^\((.*)\)\$/i;", self.js)
+        self.assertIsNotNone(forbidden, "h() refuses attributes that could carry script or a foreign address")
+        refused = forbidden.group(1).split("|")
+        for name in ("on.*", "style", "href", "src", "srcdoc", "action", "formaction", "xlink:href"):
+            self.assertIn(name, refused, f"FORBIDDEN_ATTR covers {name}")
+        body = h.group(1)
+        self.assertLess(body.index("FORBIDDEN_ATTR.test(k)"), body.index("el.setAttribute(k,"),
+                        "the refusal comes before the generic attribute")
+        self.assertIn("el.setAttribute('href', href(...v));", body, "the only link is a route built by href()")
+        self.assertIn("el.dataset.args = JSON.stringify(v.slice(1));", body, "action arguments are JSON in data-args")
+        self.assertIn("else el.append(c instanceof Node ? c : document.createTextNode(String(c)));", self.js,
+                      "every child string is a text node")
+        # attributes set with a computed name: in h() (after the refusal), in morph() (copying h()'s output) and when the
+        # static frame is translated (a fixed list of three label attributes)
+        computed = re.findall(r"[^\n]*setAttribute\((?!['\"])[^\n]*", self.js)
+        self.assertEqual(len(computed), 3, "setAttribute with a computed name only in h(), morph() and translateDom()")
+        self.assertIn("else el.setAttribute(k, v === true ? '' : String(v));", computed[1] if len(computed) > 1 else "")
+        self.assertIn("for (const at of n.attributes) if (o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value);",
+                      self.js)
+        self.assertIn("for (const a of ['title', 'placeholder', 'aria-label']) if (n.hasAttribute(a)) n.setAttribute(a, ", self.js)
+        literal_names = re.findall(r"setAttribute\('([^']+)'", self.js)
+        self.assertGreater(len(literal_names), 3, "instrument: setAttribute with a literal name")
+        bad = [n for n in literal_names if re.fullmatch(forbidden.group(1), n, re.I) and n != "href"]
+        self.assertEqual(bad, [], "no script-capable attribute is set directly")
+        self.assertEqual(self.js.count("setAttribute('href'"), 1, "href only from h()'s route")
+        self.assertEqual(re.findall(r"\.href\s*=|\.src\s*=", self.js), [], "no link or source set as a property")
+        self.assertEqual(re.findall(r"\bhref:", self.code), [], "links are given as route: [...], never as a ready address")
         self.assertEqual(re.findall(r'data-args="', self.ui), [], "static markup passes one string with data-arg")
 
     def test_every_named_action_exists(self):
         self.assertGreater(len(self.actions), 30, "instrument: ACTIONS parsed")
-        named = set(re.findall(r'data-(?:click|change|input)="(\w+)"', self.ui + self.js))
+        named = set(re.findall(r'data-(?:click|change|input)="(\w+)"', self.ui))
+        named |= set(re.findall(r"\b(?:click|change|input): \['(\w+)'", self.js))
         self.assertGreater(len(named), 30, "instrument: actions named in the markup")
         self.assertEqual(sorted(named - self.actions), [], "an element names an action that does not exist")
         self.assertEqual(sorted(self.actions - named), [], "ACTIONS holds an action no element names")
@@ -162,6 +230,69 @@ class UiTests(unittest.TestCase):
         self.assertIn("ev.composedPath()", self.js)
         self.assertIn("if (!Object.hasOwn(ACTIONS, name))", self.js, "only listed actions, nothing inherited")
         self.assertRegex(self.js, r"\}, true\);\n\}", "the listener runs in the capture phase")
+
+    def test_routes(self):
+        # ADR-0163: every view has a route and a function; links name only known views; old bookmarks still land.
+        self.assertGreater(len(self.views), 10, "instrument: VIEWS parsed")
+        fns = re.search(r"const VIEW_FN = \{(.*?)\};", self.js, re.S)
+        self.assertEqual(sorted(re.findall(r"(\w+): view\w+", fns.group(1))), sorted(self.views), "one function per view")
+        legacy = dict(re.findall(r"(\w+): '(\w+)'", re.search(r"const LEGACY = \{([^}]*)\}", self.js).group(1)))
+        self.assertEqual(sorted(legacy), ["agenten", "einstellungen", "katalog", "rollen", "uebersicht"], "tabs before ADR-0163")
+        self.assertEqual(sorted(set(legacy.values()) - set(self.views)), [], "an old tab maps to a view")
+        nav_of = dict(re.findall(r"(\w+): '(\w+)'", re.search(r"const NAV_OF = \{([^}]*)\}", self.js).group(1)))
+        self.assertEqual(sorted((set(nav_of) | set(nav_of.values())) - set(self.views)), [], "NAV_OF names views")
+        targets = re.findall(r"(?:route: \[|link\(\[|(?<![\w.])go\(|(?<![\w.])href\()'(\w+)'", self.js)
+        targets += re.findall(r'href="#(\w+)"', self.ui)
+        self.assertGreater(len(targets), 30, "instrument: links found")
+        self.assertEqual(sorted(set(targets) - set(self.views)), [], "a link points to a view that does not exist")
+        area = re.search(r"const AREA_LABEL = \{(.*?)\};", self.js).group(1)
+        self.assertEqual(sorted(set(re.findall(r"(\w+): \(\)", area)) - set(self.views)), [], "save bar links name views")
+        parse = re.search(r"\nfunction parseHash\(hash\) \{\n(.*?)\n\}\n", self.js, re.S).group(1)
+        self.assertLess(parse.index(".test(arg)"), parse.index("decodeURIComponent(arg)"), "a malformed escape is checked first")
+        self.assertIn("if (!VIEWS.includes(view)) view = 'overview';", parse, "an unknown route shows the start page")
+
+    def test_requests_stay_below_the_page(self):
+        # ADR-0153/0157: the page may sit under a proxy prefix or base path; every request is relative to it.
+        self.assertEqual(self.js.count("fetch("), 1, "one place sends requests")
+        self.assertIn("r = await fetch(BASE + path, opts);", self.js)
+        self.assertIn("const BASE = location.pathname.replace(/\\/[^/]*$/, '');", self.js)
+        paths = re.findall(r"(?<![\w.])(?:api|post|put|fetchInto)\((?:'\w+', )?['`](/[^'`]*)['`]", self.js)
+        self.assertGreater(len(paths), 5, "instrument: request paths found")
+        self.assertEqual([p for p in paths if not p.startswith(("/admin/", "/metrics"))], [], "only the control API")
+        self.assertEqual(re.findall(r"location\.(?:href|assign|replace)\s*[=(]", self.js), [], "the page never leaves itself")
+
+    def test_changes_are_confirmed_in_the_page(self):
+        # ADR-0165: one save button; destructive steps ask in the page's own dialog, never with window.confirm/alert/prompt.
+        self.assertEqual(re.findall(r"(?<![\w.])(?:window\.)?(?:confirm|alert|prompt)\(", self.code), [], "no browser dialog")
+        self.assertEqual(len(re.findall(r'data-click="save"', self.ui)) + len(re.findall(r"click: \['save'", self.js)), 1,
+                         "exactly one save button")
+        self.assertRegex(self.ui, r'<dialog id="dlg"[^>]*>\s*<form method="dialog">', "confirmation in the page's dialog")
+        self.assertRegex(self.ui, r'id="notices" aria-live="polite"', "notices are announced")
+        self.assertIn("dlg.showModal();", self.js)
+        self.assertIn("addEventListener('beforeunload'", self.js, "unsaved changes are not lost by leaving silently")
+
+    def test_every_text_has_a_translation(self):
+        # The same rule that builds the table: the first argument of t()/tn() (or a branch of a conditional in it), the
+        # labels of two tables translated where they are used, and the static frame's texts and labels.
+        keys = []
+        for m in re.finditer(r"(?<![\w.])tn?\(", self.code):
+            arg = expression(self.code, m.end())
+            for s in STRING.finditer(arg):
+                if arg.strip() == s.group(0) or arg[:s.start()].rstrip().endswith(("?", ":")):
+                    keys.append(literal(s))
+        for name in ("OLLAMA_UNMANAGED", "THEME_LABEL"):
+            block = re.search(name + r" = \{(.*?)\n?\};", self.code, re.S).group(1)
+            keys += [literal(s) for s in STRING.finditer(block) if not re.fullmatch(r"[a-z_]+", literal(s))]
+        page = self.ui.split("<body>", 1)[1]
+        keys += re.findall(r'(?:title|aria-label|placeholder)="([^"]+)"', page)
+        keys += [re.sub(r"\s+", " ", m.replace("&amp;", "&")).strip() for m in re.findall(r">([^<>]+)<", page)]
+        keys = {k for k in keys if k and k not in SAME_IN_EVERY_LANGUAGE}
+        self.assertGreater(len(keys), 400, "instrument: texts found")
+        self.assertEqual(self.table_lines, len(self.table), "every line of the table is one parsed entry")
+        self.assertEqual(sorted(keys - set(self.table)), [], "a German text has no English translation")
+        self.assertEqual(sorted(set(self.table) - keys), [], "the table holds a text nothing shows")
+        for k, v in self.table.items():
+            self.assertEqual(sorted(re.findall(r"\{\w+\}", k)), sorted(re.findall(r"\{\w+\}", v)), f"placeholders: {k}")
 
     def test_no_inline_style(self):
         # The same patterns find the style element and the 52 style attributes of ui.html/ui.js before ADR-0130.
@@ -173,11 +304,16 @@ class UiTests(unittest.TestCase):
 
     def test_utility_and_palette_classes_are_defined(self):
         used = set()
-        for value in re.findall(r'class="([^"]*)"', self.ui + self.js):
-            used.update(c for c in re.sub(r"\$\{[^}]*\}", " ", value).split())
+        for value in re.findall(r'class="([^"]*)"', self.ui):
+            used.update(value.split())
+        for m in re.finditer(r"\bclass: ", self.js):   # h('div', { class: 'a b' }) and { class: ['a', x && 'b'] }
+            for s in STRING.finditer(expression(self.js, m.end())):
+                used.update(literal(s).split())
+        self.assertGreater(len(used), 40, "instrument: classes found")
         defined = set(re.findall(r"^\.([\w-]+) \{[^}]*!important; \}$", self.css, re.M))
-        self.assertGreater(len(defined), 20, "instrument: utility classes parsed")
+        self.assertGreater(len(defined), 15, "instrument: utility classes parsed")
         utility = {c for c in used if re.fullmatch(r"(?:w|fs|fw|mt|mb|ml|m)-[\w-]+|span-all|flex-row-4|acc", c)}
+        self.assertGreater(len(utility), 3, "instrument: utility classes used")
         self.assertEqual(sorted(utility - defined), [], "a utility class the markup uses is not defined in ui.css")
         pal_js = re.findall(r"'(#[0-9a-fA-F]{6})'", re.search(r"const PAL = \[([^\]]*)\];", self.js).group(1))
         pal_css = re.findall(r"^\.pal(\d+) \{ color:(#[0-9a-fA-F]{6}) !important; \}$", self.css, re.M)
@@ -188,6 +324,7 @@ class UiTests(unittest.TestCase):
     def test_ui_loads_nothing_from_elsewhere(self):
         for name, text in (("ui.html", self.ui), ("ui.js", self.js)):
             self.assertEqual(re.findall(r'(?:src|href)="https?://', text), [], f"{name}: only the router's own origin")
+            self.assertEqual(re.findall(r"https?://(?!www\.w3\.org/)", text), [], f"{name}: no address of another origin")
         self.assertEqual(re.findall(r"url\(|@import", self.css), [], "ui.css loads nothing")
         self.assertNotIn("connect-src 'self' https:", browser_headers.CONTROL_CSP)
 

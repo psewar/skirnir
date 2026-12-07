@@ -4,25 +4,53 @@
 
 ## Web UI
 
-![Overview page of the web UI with live charts and node table](../design/ui-uebersicht.png)
+![Start page of the web UI: attention band, five key figures, node cards](../design/ui-uebersicht.png)
 
-*Overview in the local development environment (`test/dev_env.py`) with two fake nodes and synthetic traffic. The UI is available in English and German (toggle in the header).*
+*Start page in the local development environment (`test/dev_env.py`) with fake nodes and synthetic traffic. The UI is available in English and German (toggle in the header).*
 
 `https://<name>:11435/`, login with a user from `control_auth.users`. One page ([router/ui.html](../router/ui.html) with its script [router/ui.js](../router/ui.js) and styles [router/ui.css](../router/ui.css), no inline script or style), no
-external libraries, six tabs:
+external libraries, fonts or CDNs. How it is built and why: [design/control-ui.md](../design/control-ui.md) and ADR-0163 to ADR-0165.
 
-- **Overview:** the active **problems** (severity, code and text in the UI language, [below](#problems));
-  nodes with state, breaker, GPU, VRAM, load and loaded models; cloud providers with budget bars; operations tiles; recent decisions; **live charts** (canvas from `/metrics`): requests/min,
-  tokens/s, GPU and VRAM per node, daily history, latency histogram, shares by node/role/client, effectively used models.
-- **Agents:** registered agents with facts, approval, per-node policy (WOL, weight, busy thresholds, GPU guard, MQTT,
-  auto-update), the staged agent version and the update state; a dot on the tab while an agent waits for approval.
-- **Roles:** tier editor with priority, canary, shadow; **Try** (role or model, num_ctx, execution, data class, priority, think)
-  with node, tier, reason, skipped tiers, duration split into queue / model / router; **load test** (n requests with concurrency c,
-  plus probes with `interactive`).
-- **Clients:** one card per client, generate and rotate secrets, source IPs, roles, limits.
-- **Model catalogue:** weights, context cost, VRAM need, speed, capabilities, measure and benchmark; cloud models with prices.
-- **Settings:** everything the router reads at runtime (allowlist in [settings.py](../router/skirnir_router/settings.py)), with the
-  config.yaml value, changed values marked, and reset.
+The **start page** answers "is everything fine, and if not, where do I act?": first what needs attention (active
+**problems**, critical first, in the UI language, [below](#problems), each linked to the node, client, role, model or
+setting it concerns; agents waiting for approval), or a line saying all is clear; then five key figures (requests
+running and waiting with requests/min and tokens/s, error share over the last 30 s and today, cloud spend this month
+against the budget, open and failed agent and Ollama updates, the memory outbox), the node cards and the latest events.
+
+Ten areas in the top bar, with a counter where something needs attention:
+
+- **Nodes** (`#nodes`, `#node/<name>`, `#updates`): runtime state, GPU, VRAM split into models, foreign use and free,
+  loaded models (with their VRAM/RAM split when part of a model is in system RAM), the Ollama child's settings and
+  notes on them; registered agents with facts, approval, per-node policy (WOL, weight, busy thresholds, GPU guard,
+  MQTT, auto-update), revoke and delete; *Updates*: staged agent version, Ollama version check and rollout per node.
+- **Roles** (`#roles`, `#role/<name>`, `#try`): tier editor with priority, canary, shadow; **Try it** (role or model,
+  num_ctx, execution, data class, priority, think) with node, tier, reason, skipped tiers, duration split into queue /
+  model / router; **load test** (n requests with concurrency c, plus probes with `interactive`).
+- **Clients** (`#clients`, `#client/<name>`): one card per client, generate and rotate secrets, source IPs, roles,
+  limits, statistics.
+- **Models** (`#models`, `#model/<name>`): catalogue with weights, context cost, VRAM need, speed, capabilities,
+  measure and benchmark; cloud models with prices.
+- **Cloud** (`#cloud`): providers, spend against budget, breaker, data class ceilings.
+- **Traffic** (`#traffic`): **live charts** (canvas from `/metrics` and `/admin/usage`): requests/min, tokens/s, GPU and
+  VRAM per node, daily history, latency histogram, shares by node/role/client, effectively used models.
+- **Decisions** (`#decisions?q=...&events=1`): the decision and event log with a filter that stays in the address.
+- **Settings** (`#settings`, `#settings/<group>`): everything the router reads at runtime (allowlist in
+  [settings.py](../router/skirnir_router/settings.py)), with the config.yaml value, changed values marked, and reset.
+- **System** (`#system`): context gateway and memory, operations (usage today, scheduler, admission, breaker), build and
+  supply chain, TLS and client authentication.
+
+Every object has its own address in the URL fragment, so a link in a chat or a ticket opens exactly that node, client,
+role, model or problem (`#problem/<code>`). The addresses are relative and also work under a proxy prefix or base path.
+Bookmarks of the earlier tabs (`#uebersicht`, `#agenten`, `#rollen`, `#katalog`, `#einstellungen`) still open the
+matching area.
+
+Changes to roles, client settings, the model catalogue and settings are collected in **one bar** at the bottom
+(*Save & go live* or *Discard*, with a count per area); a value edited back to what is live no longer counts, and leaving
+the page with unsaved changes asks first. Adding or deleting a client, renewing a secret and node actions take effect
+at once. Anything that deletes, revokes or invalidates asks first in the page's own dialog and says the consequence.
+Colour scheme Auto/Light/Dark in the header; the page works at phone width and with the keyboard (skip link, visible
+focus); it refreshes every 3 s without losing focus or what is being typed and pauses while the tab is hidden. The browser
+keeps four preferences in `localStorage` (language, last area, colour scheme, length of the decision log), no data.
 
 Look at it locally without real nodes: `python test/dev_env.py` starts fake nodes, fake cloud, fake agent and the router without
 TLS and login at `http://127.0.0.1:21435/`.
@@ -212,7 +240,7 @@ hand with its tag.
 
 Router 0.3.0, agent 0.12.0. Once Ollama runs as a child of the agent service, the tray app's own updater no longer applies (it
 runs under the desktop user, and the installer is per-user). The router checks the latest Ollama release every few hours and
-shows it per node in the *Agents* tab; a per-node policy *Ollama auto-update* lets the rollout loop update nodes inside a night
+shows it per node under *Nodes* › *Updates*; a per-node policy *Ollama auto-update* lets the rollout loop update nodes inside a night
 window (`modes.ollama_update`, default 02:00 to 05:00 router local time), canary first, only when the node is free. The agent
 downloads the release archive (`ollama.exe` plus `lib/ollama`, no installer) from its own fixed source and verifies it against
 the release's `sha256sum.txt` while Ollama keeps serving requests. Only then does it report *ready*; the router takes the node
@@ -234,7 +262,7 @@ the backup and checks the version again at the standby's next start; if it does 
 backup goes back and the update is reported failed. A node that the agent does not update reports why
 (`ollama_unmanaged_reason`): `not_a_child` (Ollama is a tray app or its own service), `no_ollama` (an OpenAI-compatible
 server without a standby), `update_disabled` (`ollama_update.enabled: false`), `unsupported_platform` (no archive the agent
-can install, Linux for now). The *Agents* tab and the HA node attribute `ollama_unmanaged_reason` show that code, and an
+can install, Linux for now). The node view in the web UI and the HA node attribute `ollama_unmanaged_reason` show that code, and an
 order is refused with it, also with *force*. Agents before 0.38.0 send no reason; for them the router still guesses `tray`
 from `ollama_managed: false` (legacy).
 

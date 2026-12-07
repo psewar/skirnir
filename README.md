@@ -49,7 +49,8 @@ optional model reviews are advisory and require an explicitly configured endpoin
   the cloud.
 - **Client identities** on the inference port (Bearer, Basic, source IP), role and model locks, rate limit, audit log.
 - **Observable:** Prometheus endpoint with problems as alertable metrics, usage per day and client, decision log, Home
-  Assistant device via MQTT discovery, web UI with live charts, catalogue, role editor, playground and load test.
+  Assistant device via MQTT discovery, web UI with a start page of what needs attention, a link for every node, client,
+  role and problem, live charts, catalogue, role editor, playground and load test.
 - **Operations-ready:** config schema with suggestions on typos, idempotency key, canary and shadow tiers per role, deploy manifest
   with SHA-256, Ollama versions and model digests per node.
 - **TLS on every link** once configured (see [security essentials](#security-essentials)), one process, one event loop, no
@@ -89,7 +90,7 @@ python test/run_tests.py     # once: creates the self-signed test/test-cert.pem 
 python test/dev_env.py       # fake nodes, fake cloud, fake agent and the router; open http://127.0.0.1:21435/
 ```
 
-No TLS and no login in this environment; the fake agent `big` waits for approval in the *Agents* tab.
+No TLS and no login in this environment; the fake agent `big` waits for approval under *Nodes*.
 
 **2. Install the router** on Debian or Ubuntu (Python 3.11 or newer), from a clone or release:
 
@@ -122,7 +123,7 @@ on IIS as a self-contained package without a Python installation ([docs/install-
 The node must trust the router's certificate (a public one, or a private CA in `router.ca_file`). Details:
 [docs/install-agent.md](docs/install-agent.md).
 
-**4. Approve the node.** It appears as pending in the web UI, tab *Agents*. On the node run `skirnir-agent identity` (as
+**4. Approve the node.** It appears as pending in the web UI under *Nodes*. On the node run `skirnir-agent identity` (as
 administrator or root) and approve only if the fingerprint matches the one in the UI.
 
 **5. First request** with the client token from step 2, OpenAI-compatible:

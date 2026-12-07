@@ -49,8 +49,8 @@ the UAC prompt and answer three questions:
 Setup then writes `C:\ProgramData\skirnir-agent\config.yaml`, copies itself to `C:\Program Files\skirnir-agent\`, installs the
 service *Skirnir Agent* (technical name `SkirnirAgent`, LocalSystem, automatic start, restart after a crash), creates the
 GPU-Z relay task (at logon, without admin rights), starts the service and shows its health and fingerprint. The key is
-created on first start under `…\identity\` (DPAPI-protected), logs go to `…\logs\`. The node appears in the web UI, tab
-*Agents*, for approval.
+created on first start under `…\identity\` (DPAPI-protected), logs go to `…\logs\`. The node appears in the web UI under
+*Nodes* (and on the start page) for approval.
 
 Running setup again updates in place. With an existing configuration it offers to add a missing update key and to switch an
 old `NT SERVICE` account to LocalSystem (needed for the GPU guard); identity and logs stay. The Windows setup asks no CA
@@ -177,8 +177,8 @@ router:
 
 ## Approving the node
 
-A new agent creates its Ed25519 key on first start, logs in and waits as *pending* in the web UI, tab *Agents* (a dot on the
-tab; the Home Assistant sensor *Node awaiting approval*). Before approving:
+A new agent creates its Ed25519 key on first start, logs in and waits as *pending* in the web UI under *Nodes* (a counter on
+*Nodes*, a line on the start page; the Home Assistant sensor *Node awaiting approval*). Before approving:
 
 1. On the node, as administrator or root, run `skirnir-agent identity` (Windows:
    `"C:\Program Files\skirnir-agent\skirnir-agent.exe" identity`; Linux: `sudo skirnir-agent identity`).

@@ -50,7 +50,7 @@ Danach schreibt setup `C:\ProgramData\skirnir-agent\config.yaml`, kopiert sich n
 den Dienst *Skirnir Agent* ein (technischer Name `SkirnirAgent`, LocalSystem, Autostart, Neustart nach Absturz), legt die
 GPU-Z-Relay-Aufgabe an (bei Anmeldung, ohne Adminrechte), startet den Dienst und zeigt Gesundheit und Fingerprint. Der Schlüssel
 entsteht beim ersten Start unter `…\identity\` (DPAPI-geschützt), Logs liegen unter `…\logs\`. Der Knoten erscheint in der
-Web-UI im Tab *Agenten* zur Freigabe.
+Web-UI unter *Knoten* (und auf der Startseite) zur Freigabe.
 
 Ein erneuter Aufruf von setup aktualisiert an Ort und Stelle. Bei vorhandener Konfiguration bietet es an, einen fehlenden
 Update-Schlüssel zu ergänzen und ein altes `NT SERVICE`-Konto auf LocalSystem umzustellen (nötig für den GPU-Schutz);
@@ -185,8 +185,8 @@ router:
 
 ## Knoten freigeben
 
-Ein neuer Agent erzeugt beim ersten Start seinen Ed25519-Schlüssel, meldet sich an und wartet in der Web-UI im Tab *Agenten*
-als *wartend* (Punkt am Tab; Home-Assistant-Sensor *Knoten wartet auf Freigabe*). Vor der Freigabe:
+Ein neuer Agent erzeugt beim ersten Start seinen Ed25519-Schlüssel, meldet sich an und wartet in der Web-UI unter *Knoten*
+als *wartend* (Zähler an *Knoten*, eine Zeile auf der Startseite; Home-Assistant-Sensor *Knoten wartet auf Freigabe*). Vor der Freigabe:
 
 1. Auf dem Knoten als Administrator bzw. root `skirnir-agent identity` ausführen (Windows:
    `"C:\Program Files\skirnir-agent\skirnir-agent.exe" identity`; Linux: `sudo skirnir-agent identity`).

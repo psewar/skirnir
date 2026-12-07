@@ -2,120 +2,72 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "48ea7b3398a84c6062830df5d8213c28fa400610",
- "change_digest": "f476edc8d61114b610fbb03e41cf457dae458a08d693757896faa80fdf279c10",
+ "base_sha": "4a8347c9fbc722da267d114bda046b8f2cf7417d",
+ "change_digest": "b34b71cc88eb75fe27323ba04d93373a7c944f4e0aabb9c338e08a6c0369c929",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "agent/heartbeat.go",
-  "agent/ollamaenv.go",
-  "agent/ollamaenv_test.go",
-  "agent/ollamaupdate.go",
-  "agent/protocol_conformance_test.go",
-  "agent/supervisor.go",
-  "design/ollama-update.md",
-  "design/routing-algorithm.md",
-  "docs/adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md",
-  "docs/adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md",
+  "README.de.md",
+  "README.md",
+  "design/control-ui.md",
+  "design/ui-uebersicht.png",
+  "docs/adr/0163-the-control-ui-is-a-start-page-with-deep-links.md",
+  "docs/adr/0164-the-control-ui-builds-its-markup-from-dom-nodes.md",
+  "docs/adr/0165-the-control-ui-saves-configuration-changes-from-one-bar.md",
   "docs/adr/README.md",
-  "docs/clients.de.md",
-  "docs/clients.md",
-  "docs/install-router.de.md",
-  "docs/install-router.md",
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
   "docs/operations.de.md",
   "docs/operations.md",
-  "docs/protocol.de.md",
-  "docs/protocol.md",
-  "docs/protocol/heartbeat.schema.json",
-  "docs/protocol/ollama-state.schema.json",
   "docs/security/risk-register.json",
   "docs/security/threat-model.de.md",
   "docs/security/threat-model.md",
   "docs/troubleshooting.de.md",
   "docs/troubleshooting.md",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/poll.py",
-  "router/skirnir_router/posture.py",
-  "router/skirnir_router/proxy.py",
-  "router/skirnir_router/request.py",
-  "test/selftest_ollama_env.py",
-  "test/selftest_ollama_offload.py",
-  "test/selftest_protocol.py",
-  "docs/security/reviews/current.json",
-  "router/skirnir_router/tunnel.py (heartbeat and OLLAMA frame dispatch, unchanged)",
-  "router/ui.js (no rendering of the new node fields)",
-  "router/skirnir_router/scheduler.py and context_check.py (changed by #232 on the new base; no shared state with the new fields)",
-  "test/protocol_schema.py",
-  "test/fake_agent.py"
- ],
- "boundaries": [
-  "B1",
-  "B3",
-  "B9"
+  "router/ui.css",
+  "router/ui.html",
+  "router/ui.js",
+  "test/selftest_browser.py",
+  "docs/security/reviews/current.json"
  ],
  "risk_ids": [
-  "TM-03",
-  "TM-07",
-  "TM-08",
-  "TM-15"
+  "TM-03"
  ],
- "summary": "Router 0.51.0 and agent 0.39.0 (ADR-0161, ADR-0162; renumbered after #232 took router 0.50.0 and ADR-0160, origin/main merged in at 48ea7b3, the content of this change is otherwise the one reviewed on a6bc1ea). Traced paths: (1) agent OLLAMA frame and the router's poll through the tunnel -> poll.apply_ollama_push/_named -> apply_ollama_state -> new plausible_ps -> node.loaded, loaded_digest, loaded_ctx, ps_memory, ram_spill, ollamaupdate.note_spill; (2) heartbeat -> poll.apply_heartbeat -> new note_ollama_env and note_env_posture -> posture.node_findings -> log lines and the node snapshot in /admin/state (control port, Basic Auth, admin networks unchanged); (3) API request -> proxy._Relay._begin (headers built) -> _via_node -> new _note_offload -> request.offload_gib -> node.offload_gib -> response header X-Skirnir-Offload on authenticated API answers; #232's context-fit changes are in tier resolution before _begin and do not touch these headers; (4) agent supervisor runOnce -> ollamaEnvOf on the environment the Ollama child really got -> Supervisor.ollamaEnv -> heartbeat payload. Trust: all new inputs come from an approved agent (TM-07) and are treated as untrusted: /api/ps sizes and context lengths now pass the ADR-0137 range checks (finite, 0..4 TiB, size_vram at most 256 MiB above size, context 1..16 Mi, digest a string), which closes an unchecked path where an invented size_vram gave a node budget room and a wrong type stopped the report half-way. ollama_env: the agent's struct is the allowlist (four names, values cut to 64 runes), so no other environment variable (tokens, paths) leaves the node; the router keeps only those names with printable strings of at most 64 characters, so values cannot inject newlines into logs. The values reach only the node view and an INFO posture finding whose text uses the parsed integer, the node name and configured role/model names. No routing, scheduling, authorization or update decision reads ollama_env. The web UI renders none of the new fields (TM-03: no new browser sink). The header value is a formatted float (at most 4096.00) from router state; it tells an authenticated client how much of the answering model was in system RAM, the same class of routing metadata as X-Skirnir-Node/-Model. Found and fixed: a non-string digest in an /api/ps entry raised TypeError in apply_ollama_state (pre-existing, from an approved agent only); now unknown and named ps.digest. Residual: plausible false values and a per-heartbeat posture log line by flipping the setting (bounded by the heartbeat rate).",
- "findings": [
-  {
-   "id": "TM-07",
-   "disposition": "fixed",
-   "evidence": "apply_ollama_state used an /api/ps entry's digest as a dictionary key without a type check; an approved agent sending a list as digest raised TypeError after node.loaded was set, so the rest of its report (loaded_ctx, state transition, evaluate) was not applied. Sizes had the same problem with a string value (division).",
-   "resolution": "poll.plausible_ps keeps digest only as a string and sizes and context lengths only within the schema ranges; a dropped value is unknown and listed as ps.<field> in implausible_fields. A digest falling back from /api/tags is only used as a key when it is a string. selftest_ollama_offload.py test_a_wrong_type_no_longer_stops_the_report sends string sizes and a list digest and asserts the report applies; the new tests fail on the old main."
-  },
-  {
-   "id": "TM-07",
-   "disposition": "baseline",
-   "evidence": "A compromised approved agent can still report plausible but false sizes or Ollama settings. That is the existing TM-07 residual for agent reports (ADR-0137: plausible lies remain possible).",
-   "resolution": "This change narrows the accepted values and uses ollama_env only for display and an info finding. The header and loaded_memory reflect the agent's report; routing reads the same checked numbers as before."
-  },
-  {
-   "id": "TM-15",
-   "disposition": "baseline",
-   "evidence": "New log content: the posture line for a node's Ollama setting, the 'offload N GiB' suffix of the done line and a rate-limited warning naming models with dropped /api/ps fields. A compromised agent flipping OLLAMA_NUM_PARALLEL every heartbeat produces one warning and one info line per heartbeat (default 3 s) for its own node (TM-08 log volume).",
-   "resolution": "Values in log lines are node and model names, a parsed integer and a float; no prompts, tokens, addresses or environment values beyond the four allowlisted names. The volume is bounded by the heartbeat rate per approved node, the same order as other per-heartbeat agent-driven logs; the implausible-/api/ps warning is limited to one per ten minutes per node."
-  }
+ "boundaries": [
+  "B2"
  ],
+ "summary": "Rebuild of the control UI (router 0.52.0; ADR-0163, ADR-0164, ADR-0165, proposed), reviewed again after merging main (router 0.50.0 and 0.51.0 of PRs 232 and 231; their files are unchanged here except the conflict resolution in CHANGELOG.md, docs/adr/README.md and VERSION): router/ui.js rewritten, router/ui.html and router/ui.css changed, version bump, docs, ADRs, threat model and risk register text, test/selftest_browser.py rewritten. No server-side code path changes: admin.py, app.py, browser_headers.py, auth, CSRF and the admin API are untouched; the only Python change is VERSION. Inspected surface (B2, TM-03): (1) XSS: every element is created by h() with document.createElement; child strings become text nodes via createTextNode; there is no innerHTML/outerHTML/insertAdjacentHTML/document.write/DOMParser in ui.js. Attribute names come only from object literals in the code, never from data; h() refuses on*, style, href, src, srcdoc, action, formaction and xlink:href before the generic setAttribute, links are set only from href() (relative '#view/arg' fragments, parts encodeURIComponent-ed), morph() copies attributes only from a node h() built, and translateDom() sets only title/placeholder/aria-label of the static frame. Data in attribute values (title, value, aria-label, id, data-args) cannot run as script under setAttribute. (2) Actions: the ADR-0128 dispatcher is unchanged (one capturing listener per event type, Object.hasOwn(ACTIONS, name)); action names are code literals, arguments are JSON in data-args and only used as data. (3) Requests: one fetch(BASE + path) site; BASE is derived from location.pathname, so requests stay on the page's origin and prefix; every non-GET /admin/ request carries X-Skirnir-UI: 1 as before; interpolated paths (client tokens, node actions) use encodeURIComponent, so a name cannot redirect a request to another admin route. (4) Routing: the fragment is parsed with a pattern check before decodeURIComponent, unknown views fall back to the start page, route arguments are compared or looked up with Object.hasOwn and only rendered as text; a crafted link can choose which object is shown, nothing else. (5) Storage: localStorage holds language, last route, theme and decision count; each is validated on read (language and theme against fixed lists, route through parseHash, count through Number); no token or configuration is stored. A new client secret stays in page memory as before and is copied only on a user click through navigator.clipboard. (6) Confirmations use the page's own <dialog>; no window.confirm/alert/prompt; nothing opens a window or leaves the page. (7) CSP unchanged (script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'); no inline script or style, no external origin in ui.html/ui.js/ui.css. (8) Node view addition: loaded_memory (VRAM/RAM split per model), ollama_env (allowlisted Ollama child settings) and posture findings from /admin/state are shown only through h() as text; model names are looked up with Object.hasOwn; a markup payload injected into ollama_env and posture in the browser created no element. Public data: the screenshot and docs use only the synthetic dev router (fake nodes big/small/spare, loopback, test model names).",
+ "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_ollama_offload.py; python test/selftest_ollama_env.py; python test/selftest_protocol.py; python test/selftest_context_tiers.py; python test/selftest_ollama_update_spill.py; python test/selftest_posture.py",
+   "command": "python test/selftest_browser.py",
    "result": "passed",
-   "evidence": "All OK on the merged tree, including the rejected cases (out-of-range, NaN, inf, wrong types, list digest, names outside the list, non-printable and over-long values, every non-finding case of the posture rule) and #232's context-tier tests."
+   "evidence": "16 tests: headers/CSP/CORS as before, plus DOM-node rules (no parser sinks, refused attributes, links only from href(), computed setAttribute only in h()/morph()/translateDom()), actions, routes, requests below the page, save bar and dialog, translations complete."
   },
   {
-   "command": "Same two self-tests and agent/ollamaenv_test.go copied onto a detached worktree of the previous main a6bc1ea",
+   "command": "mutation run of selftest_browser.py against modified copies of ui.js",
    "result": "passed",
-   "evidence": "Expected failure observed: selftest_ollama_offload 10 failures and 24 errors, selftest_ollama_env 1 failure and 32 errors, go vet: undefined ollamaEnvOf."
+   "evidence": "11 injected violations (innerHTML, href key, setAttribute onerror, unknown action, unknown route, confirm(), untranslated text, undefined utility class, second fetch, request to /api/chat, second save button) each made the matching test fail."
   },
   {
-   "command": "Every 'python ...' command of .github/workflows/*.yml (114, excluding pip installs, the e2e suite run separately, live memory, lock outdated, PyPI verification, package build and coverage restore)",
+   "command": "manual check in a browser against the synthetic local dev router",
    "result": "passed",
-   "evidence": "114 pass, 0 fail on Windows, on the merged tree."
+   "evidence": "every view and action at desktop and 375 px width; markup typed into a client note rendered as text; X-Skirnir-UI header present on POST and DELETE; no console errors; after the merge the node view with injected ollama_env/posture/loaded_memory values, markup stayed text, no overflow at 375 px."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "0 failures, on the merged tree."
+   "evidence": "341 passed, 0 failures, on the merged tree."
   },
   {
-   "command": "cd agent; gofmt -l .; GOOS=windows go vet ./...; GOOS=linux go vet ./...; go test ./...",
+   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "gofmt prints nothing, both vets clean, go test ok on Windows (includes the real supervisor child start in TestSupervisorRecordsTheSettingsItsOllamaChildStartedWith), on the merged tree."
-  },
-  {
-   "command": "ruff check .; python test/check_control_flow.py; python test/check_adr_index.py; python router/router.py --check router/config.example.yaml --pure",
-   "result": "passed",
-   "evidence": "All clean; control flow 0 findings; 162 ADRs indexed; configuration ok."
+   "evidence": "110 of 110 commands passed on the merged tree (every selftest_*.py and check_*.py named in the workflows; check_public_changes.py run separately below)."
   },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "run after staging this record; added lines also grepped manually for private names, hosts and paths."
+   "evidence": "run after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -124,9 +76,8 @@
   }
  ],
  "limitations": [
-  "go test on Linux runs in CI only; the Windows run covers the supervisor test with real child processes.",
-  "No real GPU node, Ollama process or live router was used; the header and node view were exercised with a stand-in Ollama through the router's in-process API app.",
-  "A compromised agent's plausible false values are not detectable by range checks (TM-07 residual).",
-  "The header reflects the router's latest /api/ps view at the moment the node answers: a stream already opened for keep-alive pings and the first answer of a cold load whose report has not arrived carry none."
+  "The browser checks were manual; CI checks the DOM rules statically from the source, not in a browser.",
+  "Copy to clipboard needs a real user gesture and was not exercised end to end in the pane.",
+  "Existing residual TM-03 risks (same-origin compromise, stolen admin credentials) are unchanged and out of scope."
  ]
 }
