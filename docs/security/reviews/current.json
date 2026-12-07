@@ -1,49 +1,51 @@
 {
-  "schema_version": 1,
-  "status": "completed",
-  "reviewer": "OpenAI assistant, scoped test-only review",
-  "base_sha": "2c2c6315a2371c055bb556f8734f8b69258e2e71",
-  "change_digest": "b764963d1757dea25d94b83e908980c41d614968b7c34d028d3b7796f8ec035c",
-  "summary": "Only Windows test setup changes. The fixture waits for a complete Job Object snapshot containing both exact test process IDs. It times out with diagnostics after five seconds rather than passing on a missing PID. Count, console-host filtering, memory and unlistable-tree assertions remain in place. Process creation, access rights, termination, production metrics, workflow permissions and dependency versions do not change.",
-  "reviewed_paths": [
-    "agent/ollamarunners_windows_test.go",
-    "agent/supervisor_windows_test.go",
-    "agent/gpuproc_windows.go",
-    "agent/platform_windows.go",
-    "agent/ollamarunners.go",
-    ".github/workflows/ci.yml"
-  ],
-  "boundaries": [
-    "B9"
-  ],
-  "risk_ids": [
-    "TM-16"
-  ],
-  "findings": [],
-  "tests": [
-    {
-      "command": "git diff --cached --check; python test/check_public_changes.py",
-      "result": "passed",
-      "evidence": "No whitespace errors or public-change findings; the changed test uses only local synthetic processes."
-    },
-    {
-      "command": "go test ./... (Windows runner)",
-      "result": "not_run",
-      "evidence": "The local workspace runs Linux. Native execution is performed by the existing Windows CI job."
-    },
-    {
-      "command": "GOOS=windows GOARCH=amd64 go test -c; GOOS=windows GOARCH=amd64 go vet ./...",
-      "result": "passed",
-      "evidence": "The Windows test executable cross-compiled and Windows vet passed under Go 1.27.0."
-    },
-    {
-      "command": "go vet ./...; go test -run 'Test.*(Runner|Ollama)' ./...",
-      "result": "passed",
-      "evidence": "Linux vet and targeted runner and Ollama tests passed; Windows-only tests are not included in this invocation."
-    }
-  ],
-  "limitations": [
-    "The failed GitHub run recorded the count, not the member PIDs. The observed failure is consistent with a too-early sample, but the exact Windows Job Object snapshot from that run is unavailable.",
-    "No production code or hosted configuration was modified."
-  ]
+ "schema_version": 1,
+ "status": "completed",
+ "reviewer": "Claude Code (Opus 5.5) repository security review",
+ "base_sha": "e3800f250b361fafb9c899e0c370c2dcc649c4bd",
+ "change_digest": "db2a6ec04b430326ceaba5d660ebbc2ad888f60ab2b7ac5877eb148a33e42455",
+ "reviewed_paths": [
+  "router/Dockerfile",
+  "docs/security/reviews/current.json",
+  "test/check_pinned_references.py",
+  ".github/dependabot.yml"
+ ],
+ "risk_ids": [
+  "TM-16"
+ ],
+ "boundaries": [
+  "B9"
+ ],
+ "summary": "Dependabot update of the pinned digest of python:3.15-slim-trixie in router/Dockerfile; the tag stays the same and the reference stays pinned by digest (ADR-0055). It is the base image of the router container (router/Dockerfile); the router's Python packages still come only from the hash-locked router/requirements-container-lock.txt (ADR-0121), so only the base system and CPython build change. Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e equals the one Docker Hub reports for the official image python:3.15-slim-trixie (tag active, pushed 2026-11-27), so the pin names the official rebuild of the same tag. Nothing else changes in the file: no new port, volume, environment variable, user or capability.",
+ "findings": [],
+ "tests": [
+  {
+   "command": "Docker Hub registry lookup of library/python:3.15-slim-trixie",
+   "result": "passed",
+   "evidence": "hub.docker.com tag API: digest sha256:08a4c22c92b7... equals the pinned digest; tag_status active."
+  },
+  {
+   "command": "CI 'Router container image (build, check, start, health)' on the Dependabot commit",
+   "result": "passed",
+   "evidence": "passed: the image built on the new base, router --check and --init, start, health check and the router self-tests inside the image."
+  },
+  {
+   "command": "python test/check_pinned_references.py",
+   "result": "passed",
+   "evidence": "run after staging this record."
+  },
+  {
+   "command": "python test/check_public_changes.py",
+   "result": "passed",
+   "evidence": "run after staging this record."
+  },
+  {
+   "command": "python tools/security/review.py check --base origin/main --head INDEX",
+   "result": "passed",
+   "evidence": "run after staging this record."
+  }
+ ],
+ "limitations": [
+  "The image was not started locally; CI's container job builds and starts the router image."
+ ]
 }
