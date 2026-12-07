@@ -20,7 +20,8 @@ against the budget, open and failed agent and Ollama updates, the memory outbox)
 Ten areas in the top bar, with a counter where something needs attention:
 
 - **Nodes** (`#nodes`, `#node/<name>`, `#updates`): runtime state, GPU, VRAM split into models, foreign use and free,
-  loaded models; registered agents with facts, approval, per-node policy (WOL, weight, busy thresholds, GPU guard,
+  loaded models (with their VRAM/RAM split when part of a model is in system RAM), the Ollama child's settings and
+  notes on them; registered agents with facts, approval, per-node policy (WOL, weight, busy thresholds, GPU guard,
   MQTT, auto-update), revoke and delete; *Updates*: staged agent version, Ollama version check and rollout per node.
 - **Roles** (`#roles`, `#role/<name>`, `#try`): tier editor with priority, canary, shadow; **Try it** (role or model,
   num_ctx, execution, data class, priority, think) with node, tier, reason, skipped tiers, duration split into queue /

@@ -22,7 +22,8 @@ Agent- und Ollama-Updates, die Gedächtnis-Outbox), die Knotenkarten und die let
 Zehn Bereiche in der Kopfleiste, mit einem Zähler, wo etwas Aufmerksamkeit braucht:
 
 - **Knoten** (`#nodes`, `#node/<name>`, `#updates`): Laufzeitzustand, GPU, VRAM aufgeteilt in Modelle, fremde Nutzung
-  und frei, geladene Modelle; registrierte Agenten mit Fakten, Freigabe, Policy je Knoten (WOL, Gewicht,
+  und frei, geladene Modelle (mit ihrer Aufteilung auf VRAM und RAM, wenn ein Teil im Arbeitsspeicher liegt), die
+  Einstellungen des Ollama-Kindprozesses und Hinweise dazu; registrierte Agenten mit Fakten, Freigabe, Policy je Knoten (WOL, Gewicht,
   Busy-Schwellen, GPU-Schutz, MQTT, Auto-Update), Widerrufen und Löschen; *Updates*: hinterlegte Agent-Version,
   Ollama-Versionsprüfung und Rollout je Knoten.
 - **Rollen** (`#roles`, `#role/<name>`, `#try`): Stufen-Editor mit Priorität, Canary, Shadow; **Ausprobieren** (Rolle oder

@@ -151,6 +151,10 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "{a} frei von {t}": "{a} free of {t}",
   "Ollama-Runner": "Ollama runners",
   "{c} Prozesse · {m} MiB": "{c} processes · {m} MiB",
+  "Ollama-Einstellungen": "Ollama settings",
+  "keine gesetzt": "none set",
+  "Hinweise zur Ollama-Konfiguration": "Notes on the Ollama configuration",
+  "{v} VRAM · {r} RAM": "{v} VRAM · {r} RAM",
   "Geladen": "Loaded",
   "Auf dem Knoten": "On the node",
   "geladen": "loaded",
@@ -910,7 +914,7 @@ function nodeCard(name, n, extra) {
       : n.gpu_present === false ? t('keine GPU') : t('keine GPU-Werte (kein Agent)')),
     loaded.length ? h('ul', { class: 'models-loaded' }, loaded.map(([m, g]) => h('li', null,
       h('a', { class: 'lift', route: ['model', m] }, m), h('span', { class: 'muted' }, gib(g)),
-      spill[m] ? badge('bad', t('{g} GiB im RAM', { g: Number(spill[m]).toFixed(1) }), t('ein Teil liegt im Arbeitsspeicher und läuft auf der CPU: jede Anfrage ist viel langsamer')) : null)))
+      Object.hasOwn(spill, m) ? badge('bad', t('{g} GiB im RAM', { g: Number(spill[m]).toFixed(1) }), t('ein Teil liegt im Arbeitsspeicher und läuft auf der CPU: jede Anfrage ist viel langsamer')) : null)))
       : h('div', { class: 'sub' }, t('nichts geladen')),
     h('div', { class: 'sub' }, t('Anfragen {i} / {m}', { i: n.inflight ?? 0, m: n.max_inflight ?? '?' }), waiting ? h('span', { class: 'warn' }, ' · ' + t('{n} wartend', { n: waiting })) : null),
     extra || null);
@@ -1095,13 +1099,25 @@ function viewNode(name) {
         n.children_vram_gib ? [t('Kindprozesse'), gib(n.children_vram_gib)] : null,
         n.memory ? [t('Arbeitsspeicher'), t('{a} frei von {t}', { a: gib(n.memory.ram_available_gib), t: gib(n.memory.ram_total_gib) })] : null,
         n.ollama_runners ? [t('Ollama-Runner'), t('{c} Prozesse · {m} MiB', { c: n.ollama_runners.count, m: n.ollama_runners.private_mib })] : null,
+        // the allowlisted settings of the node's Ollama child (ADR-0162); null = the agent cannot tell, {} = none set
+        n.ollama_env ? [t('Ollama-Einstellungen'), Object.keys(n.ollama_env).length
+          ? Object.entries(n.ollama_env).map(([k, v]) => `${k}=${v}`).join(' · ') : t('keine gesetzt')] : null,
       ])))));
+    const posture = Array.isArray(n.posture) ? n.posture : [];   // findings on those settings, e.g. parallel slots with a large context
+    if (posture.length) out.push(sec('posture', t('Hinweise zur Ollama-Konfiguration'), null, card(null, h('ul', { class: 'plain lines' },
+      posture.map((f, i) => h('li', { sec: 'pf:' + i }, badge(f.severity === 'warning' || f.severity === 'critical' ? 'warn' : '', tv(f.severity || 'info')),
+        ' ', f.text || f.code, f.next_step ? h('div', { class: 'muted small' }, f.next_step) : null))))));
+    const memOf = m => Object.hasOwn(n.loaded_memory || {}, m) ? n.loaded_memory[m] : null;   // ADR-0161: size, VRAM and RAM per model
+    // only where part of the model is in system RAM (from 0.05 GiB, the threshold of X-Skirnir-Offload); a node without a
+    // GPU always computes in RAM, so the split says nothing there
+    const split = m => { const x = memOf(m); return x && n.gpu_present !== false && x.vram_gib != null && x.ram_gib >= 0.05
+      ? h('span', { class: 'muted small' }, t('{v} VRAM · {r} RAM', { v: gib(x.vram_gib), r: gib(x.ram_gib) })) : null; };
     const loaded = Object.entries(n.loaded || {}), spill = n.ram_spill_gib || {};
     const lset = new Set([...loaded.map(([m]) => m), ...(n.loaded_names_by_digest || [])]);
     out.push(sec('models', t('Modelle'), null, card(null,
       h('h3', null, t('Geladen')),
       loaded.length ? h('ul', { class: 'models-loaded' }, loaded.map(([m, g]) => h('li', null, link(['model', m], m), h('span', { class: 'muted' }, gib(g)),
-        spill[m] ? badge('bad', t('{g} GiB im RAM', { g: Number(spill[m]).toFixed(1) })) : null))) : empty(t('nichts geladen')),
+        split(m), Object.hasOwn(spill, m) ? badge('bad', t('{g} GiB im RAM', { g: Number(spill[m]).toFixed(1) })) : null))) : empty(t('nichts geladen')),
       h('h3', { class: 'mt-10' }, t('Auf dem Knoten')),
       h('div', null, (n.models || []).map(m => h('a', { route: ['model', m], class: ['badge', lset.has(m) ? 'loaded' : ''], title: lset.has(m) ? t('geladen') : null }, m))),
       (n.standby_models || []).length ? [h('h3', { class: 'mt-10' }, t('Standby-Ollama')), h('div', null, n.standby_models.map(m => badge('', m)))] : null)));

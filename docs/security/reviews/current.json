@@ -2,17 +2,17 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "a6bc1eafd0f413637b90b58cb27916e0b4409d62",
- "change_digest": "7ef0ba8bde52b1a76df975cfc61e9bdcbfab31479f2dac724760a9d766981d9f",
+ "base_sha": "4a8347c9fbc722da267d114bda046b8f2cf7417d",
+ "change_digest": "b34b71cc88eb75fe27323ba04d93373a7c944f4e0aabb9c338e08a6c0369c929",
  "reviewed_paths": [
   "CHANGELOG.md",
   "README.de.md",
   "README.md",
   "design/control-ui.md",
   "design/ui-uebersicht.png",
-  "docs/adr/0160-the-control-ui-is-a-start-page-with-deep-links.md",
-  "docs/adr/0161-the-control-ui-builds-its-markup-from-dom-nodes.md",
-  "docs/adr/0162-the-control-ui-saves-configuration-changes-from-one-bar.md",
+  "docs/adr/0163-the-control-ui-is-a-start-page-with-deep-links.md",
+  "docs/adr/0164-the-control-ui-builds-its-markup-from-dom-nodes.md",
+  "docs/adr/0165-the-control-ui-saves-configuration-changes-from-one-bar.md",
   "docs/adr/README.md",
   "docs/install-agent.de.md",
   "docs/install-agent.md",
@@ -36,7 +36,7 @@
  "boundaries": [
   "B2"
  ],
- "summary": "Rebuild of the control UI (router 0.50.0; ADR-0160, ADR-0161, ADR-0162, proposed): router/ui.js rewritten, router/ui.html and router/ui.css changed, version bump, docs, ADRs, threat model and risk register text, test/selftest_browser.py rewritten. No server-side code path changes: admin.py, app.py, browser_headers.py, auth, CSRF and the admin API are untouched; the only Python change is VERSION. Inspected surface (B2, TM-03): (1) XSS: every element is created by h() with document.createElement; child strings become text nodes via createTextNode; there is no innerHTML/outerHTML/insertAdjacentHTML/document.write/DOMParser in ui.js. Attribute names come only from object literals in the code, never from data; h() refuses on*, style, href, src, srcdoc, action, formaction and xlink:href before the generic setAttribute, links are set only from href() (relative '#view/arg' fragments, parts encodeURIComponent-ed), morph() copies attributes only from a node h() built, and translateDom() sets only title/placeholder/aria-label of the static frame. Data in attribute values (title, value, aria-label, id, data-args) cannot run as script under setAttribute. (2) Actions: the ADR-0128 dispatcher is unchanged (one capturing listener per event type, Object.hasOwn(ACTIONS, name)); action names are code literals, arguments are JSON in data-args and only used as data. (3) Requests: one fetch(BASE + path) site; BASE is derived from location.pathname, so requests stay on the page's origin and prefix; every non-GET /admin/ request carries X-Skirnir-UI: 1 as before; interpolated paths (client tokens, node actions) use encodeURIComponent, so a name cannot redirect a request to another admin route. (4) Routing: the fragment is parsed with a pattern check before decodeURIComponent, unknown views fall back to the start page, route arguments are compared or looked up with Object.hasOwn and only rendered as text; a crafted link can choose which object is shown, nothing else. (5) Storage: localStorage holds language, last route, theme and decision count; each is validated on read (language and theme against fixed lists, route through parseHash, count through Number); no token or configuration is stored. A new client secret stays in page memory as before and is copied only on a user click through navigator.clipboard. (6) Confirmations use the page's own <dialog>; no window.confirm/alert/prompt; nothing opens a window or leaves the page. (7) CSP unchanged (script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'); no inline script or style, no external origin in ui.html/ui.js/ui.css. Public data: the screenshot and docs use only the synthetic dev router (fake nodes big/small/spare, loopback, test model names).",
+ "summary": "Rebuild of the control UI (router 0.52.0; ADR-0163, ADR-0164, ADR-0165, proposed), reviewed again after merging main (router 0.50.0 and 0.51.0 of PRs 232 and 231; their files are unchanged here except the conflict resolution in CHANGELOG.md, docs/adr/README.md and VERSION): router/ui.js rewritten, router/ui.html and router/ui.css changed, version bump, docs, ADRs, threat model and risk register text, test/selftest_browser.py rewritten. No server-side code path changes: admin.py, app.py, browser_headers.py, auth, CSRF and the admin API are untouched; the only Python change is VERSION. Inspected surface (B2, TM-03): (1) XSS: every element is created by h() with document.createElement; child strings become text nodes via createTextNode; there is no innerHTML/outerHTML/insertAdjacentHTML/document.write/DOMParser in ui.js. Attribute names come only from object literals in the code, never from data; h() refuses on*, style, href, src, srcdoc, action, formaction and xlink:href before the generic setAttribute, links are set only from href() (relative '#view/arg' fragments, parts encodeURIComponent-ed), morph() copies attributes only from a node h() built, and translateDom() sets only title/placeholder/aria-label of the static frame. Data in attribute values (title, value, aria-label, id, data-args) cannot run as script under setAttribute. (2) Actions: the ADR-0128 dispatcher is unchanged (one capturing listener per event type, Object.hasOwn(ACTIONS, name)); action names are code literals, arguments are JSON in data-args and only used as data. (3) Requests: one fetch(BASE + path) site; BASE is derived from location.pathname, so requests stay on the page's origin and prefix; every non-GET /admin/ request carries X-Skirnir-UI: 1 as before; interpolated paths (client tokens, node actions) use encodeURIComponent, so a name cannot redirect a request to another admin route. (4) Routing: the fragment is parsed with a pattern check before decodeURIComponent, unknown views fall back to the start page, route arguments are compared or looked up with Object.hasOwn and only rendered as text; a crafted link can choose which object is shown, nothing else. (5) Storage: localStorage holds language, last route, theme and decision count; each is validated on read (language and theme against fixed lists, route through parseHash, count through Number); no token or configuration is stored. A new client secret stays in page memory as before and is copied only on a user click through navigator.clipboard. (6) Confirmations use the page's own <dialog>; no window.confirm/alert/prompt; nothing opens a window or leaves the page. (7) CSP unchanged (script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'); no inline script or style, no external origin in ui.html/ui.js/ui.css. (8) Node view addition: loaded_memory (VRAM/RAM split per model), ollama_env (allowlisted Ollama child settings) and posture findings from /admin/state are shown only through h() as text; model names are looked up with Object.hasOwn; a markup payload injected into ollama_env and posture in the browser created no element. Public data: the screenshot and docs use only the synthetic dev router (fake nodes big/small/spare, loopback, test model names).",
  "findings": [],
  "tests": [
   {
@@ -52,17 +52,17 @@
   {
    "command": "manual check in a browser against the synthetic local dev router",
    "result": "passed",
-   "evidence": "every view and action at desktop and 375 px width; markup typed into a client note rendered as text; X-Skirnir-UI header present on POST and DELETE; no console errors."
+   "evidence": "every view and action at desktop and 375 px width; markup typed into a client note rendered as text; X-Skirnir-UI header present on POST and DELETE; no console errors; after the merge the node view with injected ollama_env/posture/loaded_memory values, markup stayed text, no overflow at 375 px."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "338 passed, 0 failures."
+   "evidence": "341 passed, 0 failures, on the merged tree."
   },
   {
    "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "107 of 107 commands passed (every selftest_*.py and check_*.py named in the workflows; check_public_changes.py run separately below)."
+   "evidence": "110 of 110 commands passed on the merged tree (every selftest_*.py and check_*.py named in the workflows; check_public_changes.py run separately below)."
   },
   {
    "command": "python test/check_public_changes.py",
