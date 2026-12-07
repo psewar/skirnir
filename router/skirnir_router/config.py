@@ -72,6 +72,8 @@ BENCH_PROMPT_MAX_CHARS = 4000
 # decision_engine.observe_light when the key is absent: the classes for which a free lower tier might do (observation mode,
 # fallback_observation.py). Kept from router 0.6.7 so behaviour is unchanged; only names among decision_engine.options apply.
 OBSERVE_LIGHT_DEFAULT = ("standard", "assist")
+# modes.context_fit (ADR-0160): the largest answer reserve in tokens a configuration may name (settings.EDITABLE shares it)
+CONTEXT_FIT_MAX_RESERVE = settings_mod.CONTEXT_FIT_MAX_RESERVE
 _CANARY = {"model": None, "num_ctx": None, "percent": None, "busy_ok": None}
 # Sampling defaults a role gives its local tiers for what the client leaves out (ADR-0093): Ollama option names,
 # (type, lowest, highest). A cloud tier never gets them (gpt-5 models refuse a temperature other than their default).
@@ -135,6 +137,8 @@ SCHEMA = {
                           "timezone": None, "check_interval_h": None, "release_url": None, "release_source": None,
                           "spill_gate_gib": None},
         "upstream_window": {"enabled": None, "window_start": None, "window_end": None, "timezone": None, "idle_hold_s": None},
+        # since 0.50.0 (ADR-0160): skip tiers whose context cannot hold the prompt plus the answer's reserve; per role context_fit
+        "context_fit": {"enabled": None, "output_reserve_tokens": None, "max_output_reserve_tokens": None},
     },
     "models": {"*": {"weights_gib": None, "kv_gib_per_1k": None, "capabilities": None, "source": None, "note": None, "measured_at": None,
                      "measured_on": None, "vram_gib_8k": None, "vram_gib_32k": None, "partial_offload": None,
@@ -151,7 +155,7 @@ SCHEMA = {
                     "gpu": None, "ollama_tls_fingerprint": None, "ollama_tls_cert": None, "max_inflight": None,
                     "waker": None}},
     "roles": {"*": {"exposed_as": None, "tiers": [_TIER], "latency_first": None, "priority": None, "canary": _CANARY, "shadow": _CANARY,
-                    "options": dict.fromkeys(ROLE_OPTIONS), "system_append": None}},
+                    "options": dict.fromkeys(ROLE_OPTIONS), "system_append": None, "context_fit": None}},
     # Decision Engine (2026-09-16): Auto-role, whose role selects a chain of engines (decision/__init__.py)
     "decision_engine": {"enabled": None, "role": None, "options": None, "default": None, "chain": None, "context_chars": None,
                         "policy": {"min_top_probability": None, "min_margin": None, "max_entropy_ratio": None},
@@ -672,6 +676,10 @@ class Config:
         self.overhead_gib = float(m.get("fit_overhead_gib", _d("modes.fit_overhead_gib")))
         # warm first: an already loaded model from the tier list beats a cold start of a higher tier
         self.warm_first = bool(m.get("warm_first", _d("modes.warm_first")))
+        # Context fit (0.50.0, ADR-0160): before the selection, skip tiers whose context cannot hold the prompt plus a reserve
+        # for the answer, and refuse a request none can hold instead of letting Ollama truncate it. Off by default.
+        if failed(problem := self._parse_context_fit(m.get("context_fit"))):
+            return problem
         # Prewarming of rank-1 models so the list doesn't stay stuck on the small model after busy
         pw = m.get("prewarm") or {}
         self.prewarm_on_free = bool(pw.get("on_free", _d("modes.prewarm.on_free")))
@@ -780,6 +788,26 @@ class Config:
                     return invalid(f"models.{mname}.reasoning_off needs cloud: <provider> and reasoning: true - it names the "
                                    "reasoning_effort value that turns a cloud model's reasoning off (ADR-0098)")
 
+    def _parse_context_fit(self, raw):
+        """modes.context_fit (ADR-0160) as {enabled, output_reserve_tokens, max_output_reserve_tokens}, or a Problem."""
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict):
+            return invalid("modes.context_fit: must be a mapping")
+        enabled = raw.get("enabled", _d("modes.context_fit.enabled"))
+        if not isinstance(enabled, bool):
+            return invalid("modes.context_fit.enabled: true or false expected")
+        fit = {"enabled": enabled}
+        for key in ("output_reserve_tokens", "max_output_reserve_tokens"):
+            v = number(raw.get(key, _d(f"modes.context_fit.{key}")), f"modes.context_fit.{key}", integer=True)
+            if failed(v):
+                return v
+            if not 0 <= v <= CONTEXT_FIT_MAX_RESERVE:
+                return invalid(f"modes.context_fit.{key} must be between 0 and {CONTEXT_FIT_MAX_RESERVE}")
+            fit[key] = v
+        self.context_fit = fit
+        return None
+
     def _parse_roles(self, roles):
         self.roles = {}
         for rname, r in roles.items():
@@ -806,9 +834,13 @@ class Config:
             append = role_system_append(rname, r.get("system_append"), self.models)
             if failed(append):
                 return append
+            fit = r.get("context_fit")   # None = global modes.context_fit.enabled (ADR-0160)
+            if fit is not None and not isinstance(fit, bool):
+                return invalid(f"roles.{rname}.context_fit: true, false or empty (global modes.context_fit.enabled) expected")
             role = {"name": rname, "exposed": exposed, "tiers": tiers,
                     "latency_first": self.warm_first if lf is None else bool(lf),
-                    "latency_first_override": lf, "priority": prio, "options": options, "system_append": append}
+                    "latency_first_override": lf, "priority": prio, "options": options, "system_append": append,
+                    "context_fit": self.context_fit["enabled"] if fit is None else fit, "context_fit_override": fit}
             for kind in ("canary", "shadow"):   # Stage 6: Measure candidate model with real traffic
                 spec = r.get(kind)
                 if spec:
@@ -1042,4 +1074,5 @@ def roles_as_config():
                         "latency_first_effective": r["latency_first"], "priority": r["priority"],
                         "canary": r.get("canary"), "shadow": r.get("shadow"), "options": dict(r.get("options") or {}),
                         "system_append": dict(r.get("system_append") or {}),
+                        "context_fit": r.get("context_fit_override"), "context_fit_effective": bool(r.get("context_fit")),
                         "tiers": [dict(t) for t in r["tiers"]]} for r in state.CFG.roles.values()}

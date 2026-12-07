@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (TM-03, ADR-0065, ADR-0128, ADR-0130, ADR-0160, ADR-0161, ADR-0162): browser-facing protections of the control UI.
+"""Self-test (TM-03, ADR-0065, ADR-0128, ADR-0130, ADR-0163, ADR-0164, ADR-0165): browser-facing protections of the control UI.
 
 Headers: the UI, its script and style sheet, admin JSON and refusals carry the Content-Security-Policy (scripts and styles
 only from the router: no 'unsafe-inline', no 'unsafe-eval'; no foreign code, connect-src 'self', frame-ancestors 'none',
@@ -9,10 +9,10 @@ utility class the markup uses is defined in ui.css; the legend classes have the 
 CORS: no answer carries Access-Control-Allow-*, also not for a foreign Origin or a preflight.
 UI (static, ui.html and ui.js): no inline event handler and no inline script anywhere; ui.js builds markup from DOM nodes
 only (no innerHTML, outerHTML, insertAdjacentHTML, document.write), sets no attribute that could carry script or a foreign
-address except links from the route helper, and passes action arguments as JSON (ADR-0161); every action an element names
-exists in ACTIONS; nothing is evaluated as code; the UI loads nothing from another origin. Routes (ADR-0160): every view
+address except links from the route helper, and passes action arguments as JSON (ADR-0164); every action an element names
+exists in ACTIONS; nothing is evaluated as code; the UI loads nothing from another origin. Routes (ADR-0163): every view
 has a route, links point only to known views, the tabs before the redesign map to views, all requests stay below the
-page's own path. Changes (ADR-0162): one save button, confirmations in the page's dialog, never window.confirm/alert.
+page's own path. Changes (ADR-0165): one save button, confirmations in the page's dialog, never window.confirm/alert.
 Language: every text the script or the page shows in German has an English entry, and the table holds nothing unused.
 Synthetic values only."""
 import base64
@@ -183,7 +183,7 @@ class UiTests(unittest.TestCase):
             self.assertNotIn(code, self.js, f"nothing is evaluated as code: {code}")
 
     def test_markup_is_built_from_nodes(self):
-        # ADR-0161: text from the router or the operator only ever becomes a text node or an attribute value.
+        # ADR-0164: text from the router or the operator only ever becomes a text node or an attribute value.
         for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "createContextualFragment"):
             self.assertEqual(self.code.count(sink), 0, f"ui.js parses no markup: {sink}")
         h = re.search(r"\nfunction h\(tag, a, \.\.\.kids\) \{\n(.*?)\n\}\n", self.js, re.S)
@@ -232,12 +232,12 @@ class UiTests(unittest.TestCase):
         self.assertRegex(self.js, r"\}, true\);\n\}", "the listener runs in the capture phase")
 
     def test_routes(self):
-        # ADR-0160: every view has a route and a function; links name only known views; old bookmarks still land.
+        # ADR-0163: every view has a route and a function; links name only known views; old bookmarks still land.
         self.assertGreater(len(self.views), 10, "instrument: VIEWS parsed")
         fns = re.search(r"const VIEW_FN = \{(.*?)\};", self.js, re.S)
         self.assertEqual(sorted(re.findall(r"(\w+): view\w+", fns.group(1))), sorted(self.views), "one function per view")
         legacy = dict(re.findall(r"(\w+): '(\w+)'", re.search(r"const LEGACY = \{([^}]*)\}", self.js).group(1)))
-        self.assertEqual(sorted(legacy), ["agenten", "einstellungen", "katalog", "rollen", "uebersicht"], "tabs before ADR-0160")
+        self.assertEqual(sorted(legacy), ["agenten", "einstellungen", "katalog", "rollen", "uebersicht"], "tabs before ADR-0163")
         self.assertEqual(sorted(set(legacy.values()) - set(self.views)), [], "an old tab maps to a view")
         nav_of = dict(re.findall(r"(\w+): '(\w+)'", re.search(r"const NAV_OF = \{([^}]*)\}", self.js).group(1)))
         self.assertEqual(sorted((set(nav_of) | set(nav_of.values())) - set(self.views)), [], "NAV_OF names views")
@@ -262,7 +262,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(re.findall(r"location\.(?:href|assign|replace)\s*[=(]", self.js), [], "the page never leaves itself")
 
     def test_changes_are_confirmed_in_the_page(self):
-        # ADR-0162: one save button; destructive steps ask in the page's own dialog, never with window.confirm/alert/prompt.
+        # ADR-0165: one save button; destructive steps ask in the page's own dialog, never with window.confirm/alert/prompt.
         self.assertEqual(re.findall(r"(?<![\w.])(?:window\.)?(?:confirm|alert|prompt)\(", self.code), [], "no browser dialog")
         self.assertEqual(len(re.findall(r'data-click="save"', self.ui)) + len(re.findall(r"click: \['save'", self.js)), 1,
                          "exactly one save button")

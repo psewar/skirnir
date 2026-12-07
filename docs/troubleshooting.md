@@ -35,6 +35,7 @@ What the router itself considers wrong is listed on the start page of the web UI
 | **429** | `requests_per_minute` exceeded (audit `rate_limited`) or more than `max_concurrent` requests in progress (audit `concurrency_limited`, `Retry-After: 1`). Raise the limit for that client. |
 | **413** | Body above the client's `max_body_mib` (default 16, audit `body_too_large`), or above the global limits (`max_images` 16, `max_tools` 128, `max_messages` 1000, body 64 MiB). |
 | **400** with a plain-text reason | No tier of the role has a capability from `routing.require`. |
+| **400** `context_too_large` | The role has [context fit](configuration.md#roles-and-tiers) on and no tier it may use can hold the prompt plus the answer's reserve; the text names the numbers. Shorten or compact the history, raise or drop a `num_ctx` the client sends itself (it caps the local tiers), or give the role a tier with a larger context. |
 | **404** | Unknown role or model, or a concrete cloud model name (only callable through roles). |
 | **503** with a reason code | No capacity: no node online, `gpu_busy`, `vram_full`, `memory_pressure` (`Retry-After` 60 s), `server_busy` (`Retry-After` 30 s), queue full (`max_queue`) or waiting budget exceeded. Anthropic clients get **529** `overloaded_error` instead. |
 | **424** `rerank_unavailable` | No node can rerank right now ([reference.md](reference.md#optional-rerank-endpoint)). |
@@ -54,7 +55,7 @@ In observe mode unknown callers are served and logged as `auth_missing`; switch 
 | Update refused, "invalid manifest signature" | The node does not trust the signing key; add it with `Set-UpdateKey.cmd` or `update.public_keys` ([operations.md](operations.md#key-rotation)). Kind `downgrade`: the release is older than the running agent. |
 | Node shows no models / role not servable | Ollama not reachable on `127.0.0.1:11434` or the role's models not pulled on that node. |
 | Node stays `busy` | A game or foreign GPU load; `skirnir-agent game` shows game detection, `skirnir-agent gpu` the sensors, `/admin/state` `game_heavy` and its reason. |
-| Model slow | Part of it is in system RAM: problem `ram_spill`, Home Assistant `binary_sensor.skirnir_node_<node>_ram_spill` ([operations.md](operations.md#home-assistant-entities)). |
+| Model slow | Part of it is in system RAM: problem `ram_spill`, Home Assistant `binary_sensor.skirnir_node_<node>_ram_spill` ([operations.md](operations.md#home-assistant-entities)), the answer's header `X-Skirnir-Offload`, and per model `loaded_memory` in `/admin/state`. The node's `ollama_env` and `posture` (`ollama_parallel_large_context`) there show whether `OLLAMA_NUM_PARALLEL` multiplies a large context. |
 | Ollama rollout stops after the canary | Problems `ollama_rollout_held` and `ollama_update_spill`: since the update a model has more in system RAM than under the previous version; check the node's environment (e.g. `OLLAMA_NUM_PARALLEL`, context size), or update the others by hand ([operations.md](operations.md#ollama-updates)). |
 
 Agent commands for diagnosis: `skirnir-agent check-config` (configuration), `status` (service and `/health`), `gpu`

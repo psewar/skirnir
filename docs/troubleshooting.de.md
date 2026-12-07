@@ -35,6 +35,7 @@ Was der Router selbst für falsch hält, steht auf der Startseite der Web-UI unt
 | **429** | `requests_per_minute` überschritten (Audit `rate_limited`) oder mehr als `max_concurrent` laufende Anfragen (Audit `concurrency_limited`, `Retry-After: 1`). Die Grenze für diesen Client anheben. |
 | **413** | Body über dem `max_body_mib` des Clients (Standard 16, Audit `body_too_large`) oder über den globalen Grenzen (`max_images` 16, `max_tools` 128, `max_messages` 1000, Body 64 MiB). |
 | **400** mit Klartext | Keine Stufe der Rolle hat eine Fähigkeit aus `routing.require`. |
+| **400** `context_too_large` | Die Rolle hat die [Kontext-Passung](configuration.de.md#rollen-und-stufen) an, und keine Stufe, die die Anfrage nutzen darf, fasst Prompt und Antwortreserve; der Text nennt die Zahlen. Verlauf kürzen oder verdichten, ein `num_ctx`, das der Client selbst schickt, erhöhen oder weglassen (es begrenzt die lokalen Stufen) oder der Rolle eine Stufe mit größerem Kontext geben. |
 | **404** | Unbekannte Rolle oder unbekanntes Modell, oder ein konkreter Cloud-Modellname (nur über Rollen aufrufbar). |
 | **503** mit Grund-Code | Kein Platz: kein Knoten online, `gpu_busy`, `vram_full`, `memory_pressure` (`Retry-After` 60 s), `server_busy` (`Retry-After` 30 s), Warteschlange voll (`max_queue`) oder Wartebudget überschritten. Anthropic-Clients bekommen stattdessen **529** `overloaded_error`. |
 | **424** `rerank_unavailable` | Gerade kann kein Knoten reranken ([reference.de.md](reference.de.md#optionaler-rerank-endpunkt)). |
@@ -55,7 +56,7 @@ sein Token hat.
 | Update abgelehnt, „ungültige Manifest-Signatur“ | Der Knoten vertraut dem Signierschlüssel nicht; mit `Set-UpdateKey.cmd` oder `update.public_keys` ergänzen ([operations.de.md](operations.de.md#schlüsselwechsel)). Art `downgrade`: Das Release ist älter als der laufende Agent. |
 | Knoten zeigt keine Modelle / Rolle nicht bedienbar | Ollama auf `127.0.0.1:11434` nicht erreichbar, oder die Modelle der Rolle sind auf diesem Knoten nicht geladen. |
 | Knoten bleibt `busy` | Ein Spiel oder fremde GPU-Last; `skirnir-agent game` zeigt die Spielerkennung, `skirnir-agent gpu` die Sensoren, `/admin/state` `game_heavy` und seinen Grund. |
-| Modell langsam | Ein Teil liegt im Arbeitsspeicher: Problem `ram_spill`, Home Assistant `binary_sensor.skirnir_node_<knoten>_ram_spill` ([operations.de.md](operations.de.md#home-assistant-entitäten)). |
+| Modell langsam | Ein Teil liegt im Arbeitsspeicher: Problem `ram_spill`, Home Assistant `binary_sensor.skirnir_node_<knoten>_ram_spill` ([operations.de.md](operations.de.md#home-assistant-entitäten)), der Header `X-Skirnir-Offload` der Antwort und je Modell `loaded_memory` in `/admin/state`. `ollama_env` und `posture` (`ollama_parallel_large_context`) des Knotens zeigen dort, ob `OLLAMA_NUM_PARALLEL` einen großen Kontext vervielfacht. |
 | Ollama-Rollout bleibt nach dem Kanarienvogel stehen | Probleme `ollama_rollout_held` und `ollama_update_spill`: Seit dem Update liegt ein Modell mehr im Arbeitsspeicher als unter der vorigen Version; Umgebung des Knotens prüfen (z. B. `OLLAMA_NUM_PARALLEL`, Kontextgrösse) oder die anderen von Hand aktualisieren ([operations.de.md](operations.de.md#ollama-updates)). |
 
 Agent-Befehle zur Diagnose: `skirnir-agent check-config` (Konfiguration), `status` (Dienst und `/health`), `gpu` (Messquelle und

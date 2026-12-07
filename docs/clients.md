@@ -85,7 +85,8 @@ keep the fall-over.
 
 Errors use Anthropic's form `{"type": "error", "error": {"type", "message"}}`. No capacity (no node, `gpu_busy`, `vram_full`,
 queue deadline) is **HTTP 529 `overloaded_error`** with `Retry-After` where waiting helps, because Claude Code retries 529 by
-itself; reason code and blockers are in `error.skirnir`. `count_tokens` returns an estimate (characters per token as in the
+itself; reason code and blockers are in `error.skirnir`. A prompt too long for every tier of a role with context fit
+(`context_too_large`) is **400** `invalid_request_error`, since retrying does not help. `count_tokens` returns an estimate (characters per token as in the
 context check). Claude Code sends `ANTHROPIC_AUTH_TOKEN` as `Authorization: Bearer` and `ANTHROPIC_API_KEY` as `x-api-key`; the
 router accepts both. `anthropic-version` and `anthropic-beta` are accepted and only logged. `router.anthropic.enabled: false`
 switches the endpoints off.
@@ -110,7 +111,7 @@ The client describes, the router decides. Every inference request may carry a `r
 |---|---|
 | `require` | Required capabilities (`tools`, `vision`, `thinking`, `structured`, `embedding`, `insert`, `completion`). Tiers without them are dropped; if no tier of the role can, the answer is **400** with a plain-text reason. |
 | `prefer` | Wish: if there are tiers with these capabilities, only they are considered, otherwise the wish is ignored. |
-| `min_context` | Lower bound for the tier's context. |
+| `min_context` | Lower bound for the tier's context. With [context fit](configuration.md#roles-and-tiers) on for the role, the router also derives one from the prompt itself and answers **400** `context_too_large` when no tier can hold it. |
 | `priority` | `interactive` < `normal` < `batch` for admission; otherwise the role's priority applies, capped by the client maximum. |
 | `deadline_ms` | Maximum waiting time in the queue, then 503 with a plain-text reason. |
 | `session_id` | Affinity: the same session stays on its warm node (`session_affinity_ttl_s`, 30 min). |
@@ -125,7 +126,11 @@ structured, `suffix` → insert. Capabilities come from Ollama's `/api/show`, co
 The response always carries the headers `X-Skirnir-Request-Id`, `-Node`, `-Model`, `-Tier`, `-Warm`; a request with memory
 recall also carries `X-Skirnir-Memory-State` (`available`, `bank_missing`, `query_filtered` or `unavailable[:<kind>]`, see
 [design/hindsight-memory.md](../design/hindsight-memory.md)); a request whose answer may be retained carries
-`X-Skirnir-Memory-Operation` with the operation id to delete it later (ADR-0076). The `routing` block in the
+`X-Skirnir-Memory-Operation` with the operation id to delete it later (ADR-0076). An answer from a local model that
+had at least 0.05 GiB in system RAM when the node answered carries `X-Skirnir-Offload: <GiB>` (router 0.51.0,
+[ADR-0161](adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md)): those layers ran on the CPU, so the
+answer was slower than usual and a measurement taken from it is not representative. Absent means not seen in RAM; the
+first answer of a cold load and a stream already opened for keep-alive pings can lack it. The `routing` block in the
 body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`) is
 only included if the client itself sent a `routing` block – legacy clients see an unchanged body. For `/v1` it is in the
 `chat.completion` or in the last SSE chunk.

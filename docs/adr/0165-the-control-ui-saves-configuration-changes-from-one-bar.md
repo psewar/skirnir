@@ -7,7 +7,7 @@ decision-makers: maintainer (asked for the redesign; drafted by Claude while the
 # The control UI saves configuration changes from one bar and confirms actions in the page
 
 > Design: [design/control-ui.md](../../design/control-ui.md#changing-things). Related:
-> [ADR-0160](0160-the-control-ui-is-a-start-page-with-deep-links.md) (start page and deep links).
+> [ADR-0163](0163-the-control-ui-is-a-start-page-with-deep-links.md) (start page and deep links).
 
 ## Context and Problem Statement
 

@@ -91,7 +91,7 @@ async def _route(request, path, body, shape, err):
 async def _route_inner(request, path, body, shape, err):
     prepared = await _prepare(request, path, body)
     if failed(prepared):
-        return err(prepared.status, prepared.message)
+        return err(prepared.status, prepared.message, getattr(prepared, "why", None))
     name, role, tiers, req = prepared
     req.priority = _priority_for(req, role, request)
     acquire = _Acquire(name, role, tiers, req, _client_num_ctx(body), body, path, request.get("client"))
@@ -162,6 +162,11 @@ async def _prepare(request, path, body):
     unsatisfiable = _unsatisfiable(name, role, tiers, req)
     if unsatisfiable:
         return unsatisfiable
+    # ADR-0160: measured once, on the final body (after recall) and the final tier list (canary, cloud order)
+    req.context_need = context_check.fit_need(body, path, role, tiers, _client_num_ctx(body), managed=bool(req.session))
+    too_large = _context_refusal(name, role, tiers, req)
+    if too_large:
+        return too_large
     return name, role, tiers, req
 
 
@@ -220,6 +225,31 @@ def _unsatisfiable(name, role, tiers, req):
     return Refusal(400, f"model '{name}' cannot serve this request ({reasons})")
 
 
+def _context_refusal(name, role, tiers, req):
+    """No tier this request may use can hold its prompt plus the answer's reserve (ADR-0160) -> Refusal 400 with code
+    context_too_large, instead of a tier that would truncate it silently; otherwise None. Waiting does not help: the
+    configured contexts (or the request's own num_ctx) are too small. Tiers the request blocks otherwise do not count."""
+    need = req.context_need
+    usable = [(i, t) for i, t in enumerate(tiers) if not req.tier_blocked(t)]
+    shorts = [(i, t, context_check.short(t, need)) for i, t in usable]
+    if need is None or not shorts or any(short is None for _i, _t, short in shorts):
+        return None
+    bl = [{"tier": i, "model": t["model"], "num_ctx": short["num_ctx"], "node": None, "code": context_check.TOO_LARGE,
+           "prompt_tokens": short["prompt_tokens"], "reserve_tokens": short["reserve_tokens"]} for i, t, short in shorts]
+    largest = max(b["num_ctx"] for b in bl)
+    capped = need["client_ctx"] and any(not t.get("cloud") and need["client_ctx"] < t["num_ctx"] for _i, t in usable)
+    state.remember({"event": "context_too_large", "role": role["name"], "request_id": req.request_id,
+                    "prompt_tokens": need["prompt_tokens"], "reserve_tokens": need["reserve_tokens"], "largest_ctx": largest,
+                    "client_ctx": need["client_ctx"]})
+    metrics.count_context_fit(role["name"], "refused")
+    what = f"model '{name}'" if not _is_role(role) else f"'{name}'"
+    msg = (f"prompt is too long for {what}: about {need['prompt_tokens']} tokens plus {need['reserve_tokens']} reserved for "
+           f"the answer, the largest context of its tiers is {largest}"
+           + (f" (the request's num_ctx {need['client_ctx']} caps the local tiers)" if capped else ""))
+    return Refusal(400, msg, why={"code": context_check.TOO_LARGE, "retry_after_s": None, "blockers": bl,
+                                  "detail": msg})
+
+
 def _client_num_ctx(body):
     ctx = (body.get("options") or {}).get("num_ctx")
     return int(ctx) if ctx else None
@@ -250,6 +280,11 @@ class _Acquire:
         self.t_enq = None
         # Wait budget: client's deadline_ms, otherwise per priority class (interactive short, batch long)
         self.deadline_at = time.time() + (req.deadline_ms / 1000.0 if req.deadline_ms else admission.max_wait_s(req.priority))
+        # ADR-0160: waiting for a load and waking a node only for tiers that can hold this request
+        self.fitting = self._fitting(tiers)
+
+    def _fitting(self, tiers):
+        return [t for t in tiers if context_check.short(t, self.req.context_need) is None]
 
     async def next_candidate(self):
         """(tier_idx, tier, ctx, node) of the next candidate, or a Refusal (503 with reason), if none remain."""
@@ -259,7 +294,7 @@ class _Acquire:
             scheduler.probe_breakers(self.tiers, now, self.tried, self.req)
             pick = scheduler.choose(self.role, self.tiers, self.client_ctx, now, self.tried, self.req)
             if pick is None:
-                if await self._wait_for_load(now, scheduler.loading_for(self.tiers, now, self.tried)):
+                if await self._wait_for_load(now, scheduler.loading_for(self.fitting, now, self.tried)):
                     continue   # Loading finished (or deadline reached): re-select
                 refused = await self._wake_or_refuse()
                 if refused:
@@ -267,7 +302,7 @@ class _Acquire:
                 continue
             node, model = pick[3], pick[1]["model"]
             if not node.is_loaded(model) and await self._wait_for_load(
-                    now, scheduler.tier_loading(self.tiers[:pick[0]], now, self.tried)):
+                    now, scheduler.tier_loading(self._fitting(self.tiers[:pick[0]]), now, self.tried)):
                 # ADR-0095/0096: the pick is cold (a cloud tier is never warm) while a tier before it is loading its model on
                 # a node (the load's claim takes the budget, so that tier has no candidate yet) - wait once for that load
                 # instead of starting a second, lower model or going to the cloud, then re-select.
@@ -279,6 +314,8 @@ class _Acquire:
                 continue   # re-select: space free, node gone or another one meanwhile better
             if self.t_enq is not None:
                 self.req.queued_ms = (time.time() - self.t_enq) * 1000
+            if not self.tried and any(s["reason"] == context_check.TOO_LARGE for s in self.req.skipped):
+                metrics.count_context_fit(self.role["name"], "skipped")   # once per request: its first pick
             self.tried.add(node.name)
             return pick
 
@@ -315,11 +352,13 @@ class _Acquire:
 
     async def _wake_or_refuse(self):
         """Candidates exhausted -> one wake attempt (None: woken, re-select), then a Refusal 503."""
-        node = None if self.woke else scheduler.wakeable_for(self.tiers)
+        node = None if self.woke else scheduler.wakeable_for(self.fitting)
         if node is None:
-            why = scheduler.unavailable(self.tiers, self.client_ctx, time.time(), self.tried)
+            why = scheduler.unavailable(self.tiers, self.client_ctx, time.time(), self.tried, self.req.context_need)
             state.remember({"event": "no_node", "role": self.role["name"], "tried": sorted(self.tried),
                             "code": why["code"], "detail": why["detail"], "blockers": why["blockers"]})
+            if any(b["code"] == context_check.TOO_LARGE for b in why["blockers"]):
+                metrics.count_context_fit(self.role["name"], "unavailable")
             return Refusal(503, f"no node available for model '{self.name}': {why['detail']}", why=why)
         self.woke = True
         if not await wakers.wake(node):
@@ -455,6 +494,7 @@ class _Relay:
         self.ptoks = self.ctoks = 0  # Stage 4: Tokens for metrics/usage
         self.ttft_s = None
         self.info = self.headers = None
+        self.offload = None          # GiB of the model in system RAM once the node answers (X-Skirnir-Offload, ADR-0161)
         self.resp = None             # Response to the client as soon as the stream is open (_open_stream)
         self.memory_capture = memory.Capture(request, req, body) if req.memory and req.memory["retain"] else None
         self.context_sensitive = req.context_sensitive
@@ -548,7 +588,8 @@ class _Relay:
             context_check.after_request(self.estimated_tokens, self.ptoks, self.ctx,
                                     {**(self.info or {}), "path": self.path, "request_id": self.req.request_id})
         admission.release(node)   # Stage 3: Space free -> wake up the highest-ranked waiter
-        log.info("done %s node=%s %.1fs%s", self.role["name"], node.name, elapsed, f" cost {cost:.4f}" if cost else "")
+        log.info("done %s node=%s %.1fs%s%s", self.role["name"], node.name, elapsed, f" cost {cost:.4f}" if cost else "",
+                 f" offload {self.offload:.2f} GiB" if self.offload is not None else "")
         fallback_observation.finish(self.obs_task, {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "request_id": self.req.request_id, "client": self.request.get("client"),
             "role": self.role["name"], "is_role": _is_role(self.role), "model": model, "node": node.name, "path": self.path,
@@ -587,9 +628,18 @@ class _Relay:
                 return await self._node_failed(upstream)
             if upstream.status >= 400:
                 return await self._pass_through_error(upstream)
+            self._note_offload()
             if not self.stream:
                 return await self._complete_unary(upstream)
             return await self._complete_stream(upstream)
+
+    def _note_offload(self):
+        """X-Skirnir-Offload (ADR-0161): once the node answers, the model is loaded, and the router's latest /api/ps view
+        (the agent reports a change within about a second) says whether part of it is in system RAM. A stream opened
+        before the node answered (keep-alive) has sent its headers already; the value still goes to the log line."""
+        self.offload = request_mod.offload_gib(self.node, self.model)
+        if self.offload is not None:
+            self.headers["X-Skirnir-Offload"] = f"{self.offload:.2f}"
 
     async def _connect(self, timeout):
         """Submit request and wait for the node's headers. Ollama sends them only with the first token, after

@@ -22,7 +22,7 @@ sent a `routing` block (legacy clients like the HA-Ollama integration see an unc
 import secrets
 import time
 
-from . import cloud, state
+from . import cloud, nodes, state
 from .managed import parse as parse_session_request
 from .memory_config import parse_memory_request
 from .outcome import failed, invalid
@@ -143,6 +143,9 @@ class Routing:
         self.memory = None
         self.memory_scope = None
         self.decision = None       # Decision Engine: result (as_dict), if the auto role was requested
+        # ADR-0160: what a tier's context must hold for this request (context_check.fit_need), None = no tier can be too
+        # small (context fit off for the role, managed session, or the prompt fits every tier)
+        self.context_need = None
 
     def tier_blocked(self, tier):
         """Reason why this tier is not suitable for the request - or None."""
@@ -272,6 +275,13 @@ def headers_for(info):
     if info.get("memory_operation"):   # retained only if the answer qualifies; delete it via the memory operations API
         h["X-Skirnir-Memory-Operation"] = info["memory_operation"]
     return h
+
+
+def offload_gib(node, model):
+    """GiB of the answering local model in system RAM, when the router's latest /api/ps view of the node has at least
+    nodes.RAM_SPILL_MIN_GIB of it there (below is rounding; ADR-0161), else None: the value of X-Skirnir-Offload."""
+    gib = node.offload_gib(model)
+    return gib if gib is not None and gib >= nodes.RAM_SPILL_MIN_GIB else None
 
 
 # --- Session affinity (small, §10): same node + same model, as long as warm; entries expire ---

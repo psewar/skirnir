@@ -88,7 +88,8 @@ statt auf den nächsten Kandidaten auszuweichen; schnelle Fehler kommen vorher u
 
 Fehler in Anthropic-Form `{"type": "error", "error": {"type", "message"}}`. Kein Platz (kein Knoten, `gpu_busy`, `vram_full`,
 Wartefrist) ist **HTTP 529 `overloaded_error`** mit `Retry-After`, wo Warten hilft – Claude Code wiederholt 529 von selbst;
-Grund-Code und Hindernisse stehen in `error.skirnir`. `count_tokens` liefert eine Schätzung (Zeichen je Token wie die
+Grund-Code und Hindernisse stehen in `error.skirnir`. Ein Prompt, der für jede Stufe einer Rolle mit Kontext-Passung zu
+lang ist (`context_too_large`), ist **400** `invalid_request_error`, weil Wiederholen nicht hilft. `count_tokens` liefert eine Schätzung (Zeichen je Token wie die
 Kontextprüfung). Claude Code schickt `ANTHROPIC_AUTH_TOKEN` als `Authorization: Bearer` und `ANTHROPIC_API_KEY` als `x-api-key`,
 der Router nimmt beides. `anthropic-version` und `anthropic-beta` werden angenommen und nur geloggt.
 `router.anthropic.enabled: false` schaltet die Endpunkte ab.
@@ -113,7 +114,7 @@ Der Client beschreibt, der Router entscheidet. Jeder Inferenz-Request darf einen
 |---|---|
 | `require` | Pflicht-Fähigkeiten (`tools`, `vision`, `thinking`, `structured`, `embedding`, `insert`, `completion`). Stufen ohne sie fallen weg; kann keine Stufe der Rolle, kommt **400** mit Klartext. |
 | `prefer` | Wunsch: Gibt es Stufen mit diesen Fähigkeiten, kommen nur sie in Frage, sonst wird der Wunsch ignoriert. |
-| `min_context` | Untergrenze für den Kontext der Stufe. |
+| `min_context` | Untergrenze für den Kontext der Stufe. Hat die Rolle die [Kontext-Passung](configuration.de.md#rollen-und-stufen) an, leitet der Router auch selbst eine aus dem Prompt ab und antwortet **400** `context_too_large`, wenn keine Stufe ihn fasst. |
 | `priority` | `interactive` < `normal` < `batch` für die Admission; sonst gilt die Rolle, gekappt durch das Client-Maximum. |
 | `deadline_ms` | Maximale Wartezeit in der Warteschlange, danach 503 mit Klartext. |
 | `session_id` | Affinität: Dieselbe Sitzung bleibt auf ihrem warmen Knoten (`session_affinity_ttl_s`, 30 min). |
@@ -128,7 +129,13 @@ Auch ohne Block liest der Router den Request: `tools` → tools, Bilder → visi
 Die Antwort trägt immer die Header `X-Skirnir-Request-Id`, `-Node`, `-Model`, `-Tier`, `-Warm`; eine Anfrage mit
 Gedächtnis-Recall zusätzlich `X-Skirnir-Memory-State` (`available`, `bank_missing`, `query_filtered` oder `unavailable[:<art>]`,
 siehe [design/hindsight-memory.md](../design/hindsight-memory.md)); eine Anfrage, deren Antwort gespeichert werden kann,
-trägt `X-Skirnir-Memory-Operation` mit der Operations-ID, um sie später zu löschen (ADR-0076). Der Block `routing` im Body (Knoten, Modell, Stufe,
+trägt `X-Skirnir-Memory-Operation` mit der Operations-ID, um sie später zu löschen (ADR-0076). Eine Antwort eines
+lokalen Modells, das beim Antworten des Knotens mindestens 0,05 GiB im Arbeitsspeicher hatte, trägt
+`X-Skirnir-Offload: <GiB>` (Router 0.51.0,
+[ADR-0161](adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md)): Diese Schichten liefen auf der CPU,
+die Antwort war also langsamer als sonst, und eine Messung daraus ist nicht repräsentativ. Fehlt der Header, lag nichts
+sichtbar im RAM; die erste Antwort eines Kaltstarts und ein Stream, der schon für Keep-alive-Pings offen ist, können ihn
+nicht tragen. Der Block `routing` im Body (Knoten, Modell, Stufe,
 `reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`) kommt nur, wenn der
 Client selbst einen `routing`-Block geschickt hat – Altclients sehen einen unveränderten Body. Bei `/v1` steht er im
 `chat.completion` bzw. im letzten SSE-Chunk.

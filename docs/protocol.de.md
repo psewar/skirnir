@@ -139,13 +139,26 @@ entladenen Modells ist also frei; nach `keep_alive: 0` kommt das Sekunden nach d
 der Agent es nicht sagen kann (Ollama nicht sein Kind oder nicht gestartet, Linux). Der Router (0.44.0) verwirft einen
 Block außerhalb des Schemas als unplausibel und nutzt ihn nur, solange der Heartbeat frisch ist.
 
+Seit Agent 0.39.0 (ADR-0162) trägt der Heartbeat `ollama_env`, wenn Ollama ein Kind des Agenten ist: die Werte von
+`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_FLASH_ATTENTION` und `OLLAMA_CONTEXT_LENGTH` aus der Umgebung, mit
+der das Kind gestartet ist, das den Knoten bedient (die Umgebung des Kontos mit dem `env` des Kindes darüber), je
+höchstens 64 Zeichen. Nur diese vier Namen gibt es im Typ des Agenten; keine andere Variable verlässt den Knoten. Ein
+nicht gesetzter Name fehlt, `{}` heißt, keiner der vier ist gesetzt, und der Block fehlt, wo der Agent es nicht sagen kann
+(Ollama nicht sein Kind oder noch nicht gestartet). Der Router (0.51.0) behält nur diese Namen mit druckbaren Werten,
+nennt alles andere `ollama_env` in `implausible_fields`, zeigt den Block je Knoten und meldet den Befund
+`ollama_parallel_large_context` im Posture-Bericht, wenn `OLLAMA_NUM_PARALLEL` über 1 liegt auf einem Knoten, der das Modell
+einer lokalen Rollen-Stufe mit `num_ctx` ab 32768 hält.
+
 ### Upstream-Zustand
 
 Mit OLLAMA meldet der Agent, was sein Upstream hält: `up`, die Einträge von `/api/tags` und `/api/ps` unverändert, und bei
 einem OpenAI-kompatiblen Upstream, ob er angehalten, im Start, blockiert oder durch das Bereitschafts-Ollama ersetzt ist.
 Er schickt den Rahmen zu Beginn jeder Sitzung, bei jeder Änderung, nach der Freigabe und mindestens alle 30 s. Solange
 eine Meldung jünger als 45 s ist, fragt der Router den Knoten nicht selbst ab. `up: false` nimmt den Knoten sofort aus
-dem Routing.
+dem Routing. Seit Router 0.51.0 (ADR-0161) nutzt der Router `size` und `size_vram` eines `/api/ps`-Eintrags nur als
+Zahlen von 0 bis 4 TiB, `size_vram` nur bis 256 MiB über `size`, `context_length` nur als ganze Zahl bis 16 Mi Token
+und `digest` nur als Zeichenkette, dieselben Regeln wie beim Heartbeat (ADR-0137); ein Wert außerhalb ist unbekannt, der
+Rest der Meldung gilt, und die Knotenansicht nennt ihn als `ps.<feld>` in `implausible_fields`.
 
 ### Energie
 

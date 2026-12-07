@@ -91,6 +91,21 @@ GPU-Schutz    Zustand not_applicable: kein Problem, keine Deckelung
 ```
 Prewarm nimmt dasselbe Budget. Die VRAM-Messung des Katalogs braucht weiter eine GPU.
 
+Per-model offload and the Ollama child's settings (router 0.51.0, agent 0.39.0,
+[ADR-0161](../docs/adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md),
+[ADR-0162](../docs/adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)):
+```
+plausible_ps(entry)     size, size_vram as numbers 0..4 TiB, size_vram <= size + 256 MiB, context_length 1..16 Mi;
+                        otherwise None and named ps.<field> in implausible_fields (warning at most every 10 min)
+loaded_memory[model]    {size_gib, vram_gib, ram_gib = max(0, size - size_vram)}, null when unknown
+X-Skirnir-Offload       ram_gib of the answering model (or loaded alias) >= 0.05 GiB on a GPU node,
+                        read from the router's /api/ps view when the node answers; also in the "done" log line
+ollama_env              heartbeat: OLLAMA_NUM_PARALLEL, _KV_CACHE_TYPE, _FLASH_ATTENTION, _CONTEXT_LENGTH
+                        of the child that serves the node, as it started; absent = unknown, {} = none set
+node_findings           NUM_PARALLEL > 1 and a local tier's model on the node with num_ctx >= 32768
+                        -> posture ollama_parallel_large_context (info, risk performance), logged once per change
+```
+
 ## 2. Auswahl pro Anfrage
 
 Eingang: `POST /api/chat | /api/generate | /api/embed`, Body mit `model`, optional
@@ -205,6 +220,40 @@ from available RAM on a node without one. `role_possible_when_free` uses only th
 `test/selftest_node_assessment.py` asserts over a matrix of node states that selection, explanation, blockers and probe
 agree.
 
+### Context fit before the selection (router 0.50.0, ADR-0160)
+
+Off by default (`modes.context_fit.enabled`, per role `context_fit`). When on, the request is measured once, before any
+tier is judged, and a tier that cannot hold it is left out before its nodes are assessed. Why: [ADR-0160](../docs/adr/0160-tier-selection-skips-tiers-too-small-for-the-prompt.md).
+
+```
+_prepare(request):                                   # after recall, canary and cloud order: final body and tiers
+    need = context_check.fit_need(body, path, role, tiers, client num_ctx, managed=req.session)
+        None when: role has context fit off, managed session, path not /api/chat|/api/generate,
+                   or upper_bound(body) + reserve <= smallest tier context     # most requests: no estimate at all
+        else {prompt_tokens: estimate_body(body),     # digits 1 token, rest UTF-8 bytes / 3.5; images not counted
+              reserve_tokens: num_predict > 0 ? min(num_predict, max_output_reserve_tokens) : output_reserve_tokens,
+              client_ctx}
+    if every tier not blocked by tier_blocked() is short(tier, need):
+        journal context_too_large, metric refused
+        -> 400 {code: context_too_large, blockers: one per tier (node null), no Retry-After}
+
+tier_context(tier, client_ctx) = tier.cloud ? tier.num_ctx : min(client_ctx, tier.num_ctx)   # num_ctx never reaches a provider
+short(tier, need) = need.prompt_tokens + need.reserve_tokens > tier_context(tier, need.client_ctx)
+
+choose(): per tier, after tier_blocked():
+    short(tier, need)       -> skipped {tier, model, ctx, reason: context_too_large, prompt_tokens, reserve_tokens}
+probe_breakers(), loading_for(), tier_loading(), wakeable_for(): only tiers that are not short
+blockers(..., need): a short tier (local or cloud) is one entry {code: context_too_large, node: null} instead of its nodes
+unavailable(..., need): code from the other blockers (gpu_busy first, as before); context_too_large only when none is
+                        left; the detail appends which tiers were too small for how many tokens
+```
+
+Views without a request (availability, Home Assistant, `/metrics`, problems) pass no need and are unchanged. The context
+check after the answer (`before_request`/`after_request`, journal `context_truncated`) still runs for every request; with
+context fit on it should only fire near the boundary, where the estimate's error (real count up to 1.26 times the
+estimate) decides. `test/selftest_context_tiers.py` covers selection, refusal, explanation, images, cloud tiers and the
+configuration.
+
 ## 3. Weiterleitung
 
 ```
@@ -285,7 +334,8 @@ Heute misst der Router selbst (`POST /admin/measure`, seit 0.3.5 mit den GPU-Wer
 `size_vram`): je Kontext alles entladen, laden, den echten Zuwachs lesen, bei 8k, 32k, jedem Kontext einer Rolle und seit
 0.43.1 den angefragten `contexts` ([ADR-0146](../docs/adr/0146-a-measurement-takes-the-contexts-the-caller-names.md)),
 damit ein Kandidat ohne vorübergehende Rolle dort gemessen wird, wo er liefe. Ergebnis im Katalog: `vram_real_gib` je Kontext.
-Vorbedingung auf allen Knoten identisch: OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_FLASH_ATTENTION=1.
+Vorbedingung auf allen Knoten identisch: OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_FLASH_ATTENTION=1
+(seit Agent 0.39.0 in `/admin/state` → `ollama_env` sichtbar, ADR-0162).
 Wenn `size_vram` kleiner als `size` ist, läuft Partial-Offload -> Tier passt NICHT, auch
 wenn Ollama es lädt. Deshalb Fit-Prüfung im Router, nicht Ollama entscheiden lassen.
 

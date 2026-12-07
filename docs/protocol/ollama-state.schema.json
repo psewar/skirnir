@@ -19,9 +19,13 @@
   "$defs": {
     "model": {
       "type": "object",
-      "description": "An entry as the upstream reports it. The router uses entries with a string name and ignores the rest. An OpenAI-compatible upstream's models are reported in this shape (name, size 0).",
+      "description": "An entry as the upstream reports it. The router uses entries with a string name and ignores the rest. An OpenAI-compatible upstream's models are reported in this shape (name, size 0). Of a loaded model (ps) the router uses size, size_vram and context_length only within the ranges below and size_vram at most 256 MiB above size (ADR-0137, ADR-0161); a value outside counts as unknown and is listed as ps.<field> in the node's implausible_fields.",
       "properties": {
-        "name": {"type": "string", "description": "Model name with tag."}
+        "name": {"type": "string", "description": "Model name with tag."},
+        "digest": {"type": "string", "description": "Content digest; models with the same digest are the same blob (an alias)."},
+        "size": {"type": "number", "minimum": 0, "maximum": 4398046511104, "description": "Bytes the model occupies in all (ps), or its file size (tags)."},
+        "size_vram": {"type": "number", "minimum": 0, "maximum": 4398046511104, "description": "Bytes of a loaded model in VRAM (ps). size - size_vram is the part in system RAM, which runs on the CPU (node view loaded_memory ram_gib, header X-Skirnir-Offload)."},
+        "context_length": {"type": "integer", "minimum": 0, "maximum": 16777216, "description": "Context the model is loaded with, in tokens (ps); 0 counts as not reported."}
       },
       "required": ["name"],
       "additionalProperties": true,

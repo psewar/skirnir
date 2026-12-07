@@ -88,6 +88,8 @@ jobs:
       - run: python test/selftest_game_prewarm.py
       - run: python test/selftest_quiet.py
       - run: python test/selftest_ollama_runners.py
+      - run: python test/selftest_ollama_offload.py
+      - run: python test/selftest_ollama_env.py
       - run: python test/selftest_power.py
       - run: python test/selftest_standby_switch.py
       - run: python test/selftest_upstream_window.py
@@ -129,6 +131,7 @@ jobs:
       - run: python test/selftest_system_append.py
       - run: python test/selftest_cloud_wait_for_load.py
       - run: python test/selftest_fallback_keeps_busy_model.py
+      - run: python test/selftest_context_tiers.py
       - run: python test/selftest_node_assessment.py
       - run: python test/selftest_poll_yields_to_push.py
       - run: python test/selftest_cloud_reasoning.py

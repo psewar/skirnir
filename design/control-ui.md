@@ -1,9 +1,9 @@
 # Control UI
 
 > How the operator web UI on the control port is organised and why it looks the way it does. Decisions:
-> [ADR-0160](../docs/adr/0160-the-control-ui-is-a-start-page-with-deep-links.md) (start page and deep links),
-> [ADR-0161](../docs/adr/0161-the-control-ui-builds-its-markup-from-dom-nodes.md) (markup from DOM nodes, TM-03),
-> [ADR-0162](../docs/adr/0162-the-control-ui-saves-configuration-changes-from-one-bar.md) (one save bar, confirmation
+> [ADR-0163](../docs/adr/0163-the-control-ui-is-a-start-page-with-deep-links.md) (start page and deep links),
+> [ADR-0164](../docs/adr/0164-the-control-ui-builds-its-markup-from-dom-nodes.md) (markup from DOM nodes, TM-03),
+> [ADR-0165](../docs/adr/0165-the-control-ui-saves-configuration-changes-from-one-bar.md) (one save bar, confirmation
 > in the page). Earlier and still valid: [ADR-0128](../docs/adr/0128-the-control-ui-runs-no-inline-script.md) and
 > [ADR-0130](../docs/adr/0130-the-control-ui-uses-no-inline-style.md) (no inline script or style),
 > [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md) and
@@ -186,7 +186,7 @@ and build details (→ *System*), anything editable.
 
 * **Configuration** (roles, clients' settings, model catalog, settings) is collected in the browser and saved together in
   one `PUT /admin/config`, as before. One bar at the bottom of the window shows what is pending per area (with links to
-  it), *Discard* and *Save & go live*; it is the only save button (ADR-0162). Unsaved changes are found by comparing with
+  it), *Discard* and *Save & go live*; it is the only save button (ADR-0165). Unsaved changes are found by comparing with
   the loaded configuration, so editing a value back clears it.
 * **Immediate actions** (approve, revoke and delete a node, policy changes, agent and Ollama update, version check,
   create and delete a client, rotate a secret, remove a cloud model from the pending changes, measure, benchmark, load
@@ -220,7 +220,7 @@ and build details (→ *System*), anything editable.
   same files.
 * Markup is built with DOM calls (`h()` creates elements, sets attributes one by one and turns every child string into a
   text node). `ui.js` assigns no `innerHTML`, `outerHTML` or `insertAdjacentHTML` and writes no document, so a name or
-  message from an agent, node or client cannot become markup, whatever it contains (ADR-0161). Links are built only
+  message from an agent, node or client cannot become markup, whatever it contains (ADR-0164). Links are built only
   from route parts through `encodeURIComponent`, never from a value as a whole.
 * Actions stay named (`data-click`, `data-change`, `data-input` with the arguments as JSON in `data-args`, ADR-0128); the
   one capturing listener per event type calls only actions listed in `ACTIONS`.

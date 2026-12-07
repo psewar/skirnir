@@ -6,8 +6,8 @@ decision-makers: maintainer (asked for the redesign; drafted by Claude while the
 
 # The control UI is a start page with deep links
 
-> Design: [design/control-ui.md](../../design/control-ui.md). Related: [ADR-0161](0161-the-control-ui-builds-its-markup-from-dom-nodes.md)
-> (markup from DOM nodes), [ADR-0162](0162-the-control-ui-saves-configuration-changes-from-one-bar.md) (one save bar),
+> Design: [design/control-ui.md](../../design/control-ui.md). Related: [ADR-0164](0164-the-control-ui-builds-its-markup-from-dom-nodes.md)
+> (markup from DOM nodes), [ADR-0165](0165-the-control-ui-saves-configuration-changes-from-one-bar.md) (one save bar),
 > [ADR-0153](0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md) and
 > [ADR-0157](0157-the-router-can-run-under-a-base-path-behind-a-proxy.md) (proxy prefix and base path).
 

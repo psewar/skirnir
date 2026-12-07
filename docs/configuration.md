@@ -117,6 +117,35 @@ roles:
   Fit check: `VRAM need = weights + context cost × num_ctx/1000 + 0.8 GiB`. Weights and context cost per model live in the
   catalogue (`models:`), measured with the UI button **Measure** (loads at 8k and 32k, reads `/api/ps`) or estimated.
   Reference values: [operations.md](operations.md#measurements-as-a-reference).
+- **Context fit** (router 0.50.0, [ADR-0160](adr/0160-tier-selection-skips-tiers-too-small-for-the-prompt.md), off by
+  default). Ollama does not refuse a prompt longer than `num_ctx`: it drops the oldest messages and answers as usual. With
+  context fit on, the router estimates the prompt's tokens before it chooses a tier (digits one token each, other text UTF-8
+  bytes / 3.5; images do not count) and skips every tier whose context cannot hold the prompt plus a reserve for the
+  answer. The reserve is the request's `num_predict` (OpenAI and Anthropic `max_tokens` arrive as it), at most
+  `max_output_reserve_tokens`, otherwise `output_reserve_tokens`. A local tier's context is its `num_ctx`, lowered by a
+  `num_ctx` the request sends itself; a cloud tier keeps its `num_ctx`, so a cloud tier with enough context stays
+  eligible. The decision log lists a skipped tier in `skipped` with reason `context_too_large`. If no tier the request may
+  use can hold it, the answer is **400** `context_too_large` with the numbers; if one can but cannot serve right now, the
+  request waits for it as usual or gets that tier's 503 (for example `gpu_busy`), whose blockers and text also name the
+  skipped tiers. Managed sessions (the context manager fits them), embeddings and concrete models are not checked.
+
+  ```yaml
+  modes:
+    context_fit:
+      enabled: false                    # global; also in the web UI
+      output_reserve_tokens: 2048       # reserve when the request names no num_predict
+      max_output_reserve_tokens: 8192   # a larger num_predict counts only this much
+  roles:
+    code:
+      context_fit: true                 # per role; empty = the global value
+  ```
+
+  A client that sends its whole history with its own small `num_ctx` and relies on Ollama to cut it gets 400 for a long
+  history once its role has context fit on. The estimate is not exact (measured: the real count up to a quarter above it,
+  whitespace-heavy text well below it), so near the boundary a tier can be skipped or used wrongly; role text from
+  `system_append` is not counted; the context check after the answer still reports a truncation it
+  confirms (`context_truncated`). Metric `skirnir_context_fit_total{role, outcome}`: `skipped` (served after skipping a
+  tier), `refused` (400), `unavailable` (503 with skipped tiers).
 - **Benchmark.** The UI button **Benchmark** measures generation and prompt speed of a loaded model (one warm-up, two runs,
   200 tokens, temperature 0) with `router.benchmark.prompt` (router 0.37.0,
   [ADR-0106](adr/0106-language-dependent-defaults-live-in-the-configuration.md)). The default is the German prompt of all

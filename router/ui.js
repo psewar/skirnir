@@ -1,7 +1,7 @@
 // Control UI script (ADR-0128): served as /ui.js, so the Content-Security-Policy needs no 'unsafe-inline' for script.
-// Concept: design/control-ui.md. A start page with key figures and deep links as URL fragments (ADR-0160); every view is
-// built from DOM nodes by h(), never from HTML strings, so names from agents, nodes and clients stay text (ADR-0161, TM-03);
-// configuration changes are saved from one bar, actions confirm in a page dialog (ADR-0162).
+// Concept: design/control-ui.md. A start page with key figures and deep links as URL fragments (ADR-0163); every view is
+// built from DOM nodes by h(), never from HTML strings, so names from agents, nodes and clients stay text (ADR-0164, TM-03);
+// configuration changes are saved from one bar, actions confirm in a page dialog (ADR-0165).
 // Elements name their action in data-click / data-change / data-input (arguments as JSON in data-args); the delegated
 // listeners at the end of this file call ACTIONS. No inline handler, no string evaluated as code.
 // Expected conditions are values here too (AGENTS.md, explicit control flow): api() returns {ok, status, data, error};
@@ -588,7 +588,7 @@ function translateDom() {   // the static frame once: text nodes (trimmed) and t
   }
 }
 
-// ---- DOM building (ADR-0161): elements, attributes one by one, every child string a text node ----
+// ---- DOM building (ADR-0164): elements, attributes one by one, every child string a text node ----
 // Attributes that could carry script or a foreign address are refused: links come only from href() (route parts), styles
 // only through CSSOM (pct). A refused name is a programming error in this file, not something data can reach.
 const FORBIDDEN_ATTR = /^(on.*|style|href|src|srcdoc|action|formaction|xlink:href)$/i;
@@ -620,7 +620,7 @@ function add(el, kids) {
   }
   return el;
 }
-// Routes (ADR-0160): '#section', '#kind/name', optional '?q=...&events=1'. Relative, so they work under any prefix or base path.
+// Routes (ADR-0163): '#section', '#kind/name', optional '?q=...&events=1'. Relative, so they work under any prefix or base path.
 function href(...parts) {
   const last = parts.length && typeof parts[parts.length - 1] === 'object' ? parts.pop() : null;
   // ':' and '@' may stand in a fragment as they are (RFC 3986), so model names such as qwen3:8b stay readable
@@ -761,11 +761,11 @@ function schedule(delay) { clearTimeout(TIMER); TIMER = setTimeout(async () => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(0); });   // polling pauses while the tab is hidden
 setInterval(renderChrome, 1000);   // the "last data" age counts on between refreshes
 
-// ---- routing (ADR-0160) ----
+// ---- routing (ADR-0163) ----
 const VIEWS = ['overview', 'nodes', 'node', 'updates', 'roles', 'role', 'try', 'clients', 'client', 'models', 'model', 'cloud',
                'traffic', 'decisions', 'settings', 'system', 'problems', 'problem'];
 const NAV_OF = { node: 'nodes', updates: 'nodes', role: 'roles', try: 'roles', client: 'clients', model: 'models', problems: 'overview', problem: 'overview' };
-const LEGACY = { uebersicht: 'overview', agenten: 'nodes', rollen: 'roles', katalog: 'models', einstellungen: 'settings' };   // tabs before ADR-0160
+const LEGACY = { uebersicht: 'overview', agenten: 'nodes', rollen: 'roles', katalog: 'models', einstellungen: 'settings' };   // tabs before ADR-0163
 let ROUTE = { view: 'overview', arg: '', query: new URLSearchParams() };
 function parseHash(hash) {
   const raw = String(hash || '').replace(/^#/, '');
@@ -1639,7 +1639,7 @@ const VIEW_FN = {
   decisions: viewDecisions, settings: viewSettings, system: viewSystem, problems: viewProblems, problem: viewProblems,
 };
 
-// ---- changes (ADR-0162): roles are edited in CFG itself; settings and catalog changes are collected until saved ----
+// ---- changes (ADR-0165): roles are edited in CFG itself; settings and catalog changes are collected until saved ----
 let SET_CHANGES = {}, MODEL_CHANGES = {}, MODEL_DELETES = [];
 let SAVING = false;
 const FORMS = {   // values of the forms that are not configuration, kept across a re-render
@@ -1684,7 +1684,7 @@ function renderSaveBar() {
 }
 window.addEventListener('beforeunload', ev => { if (pendingCount()) ev.preventDefault(); });   // the browser asks before leaving
 
-// ---- outcomes and confirmation (ADR-0162): a notice wherever the operator is; a dialog in the page, never window.confirm ----
+// ---- outcomes and confirmation (ADR-0165): a notice wherever the operator is; a dialog in the page, never window.confirm ----
 function notify(text, kind) {
   const box = $('#notices');
   const n = h('div', { class: ['notice', kind], role: kind === 'bad' ? 'alert' : 'status' }, h('span', null, text),
@@ -1865,7 +1865,7 @@ function listToggle(path, item, on) {
   if (item === '*' && on) { cur.clear(); cur.add('*'); } else if (on) cur.delete('*');
   setChange(path, [...cur]);
 }
-function setDecQuery() {   // the filter lives in the address, so a link opens the list filtered (ADR-0160)
+function setDecQuery() {   // the filter lives in the address, so a link opens the list filtered (ADR-0163)
   const r = href('decisions', { q: DEC.q, events: DEC.events ? 1 : null });
   history.replaceState(null, '', r);
   try { localStorage.setItem('skirnir.route', r); } catch { /* boundary: storage may be blocked */ }

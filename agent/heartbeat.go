@@ -95,6 +95,11 @@ func (h *Heartbeat) payload(ctx context.Context) (map[string]any, error) {
 	if r, ok := h.sup.ollamaRunners(); ok {
 		p["ollama_runners"] = r
 	}
+	// 0.39.0 (ADR-0162): the allowlisted Ollama settings (OLLAMA_NUM_PARALLEL, ...) its Ollama child started with, so the
+	// router can tell why a model needs more memory than expected. Absent while the agent cannot tell.
+	if e, ok := h.sup.ollamaEnv(h.ollamaUp.Child()); ok {
+		p["ollama_env"] = e
+	}
 	if h.game != nil { // 0.17.0: game and RAM - router marks node busy or avoids cold loads
 		p["game"] = h.game.Fact()
 	}
