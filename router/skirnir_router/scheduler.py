@@ -2,11 +2,13 @@
 
 Whether a node can serve a tier is judged in one place, assess(): candidates_for keeps the nodes it finds nothing against,
 blockers() explains the others to the client. The selection is pure; the one state change it used to make on the way (an
-expired open breaker moving to half_open) is the caller's step, probe_breakers(), run right before choose() (ADR-0108)."""
+expired open breaker moving to half_open) is the caller's step, probe_breakers(), run right before choose() (ADR-0108).
+With context fit (ADR-0160) a tier whose context cannot hold the request (req.context_need, context_check.short) is
+skipped before any node is judged, and the explanation names it as context_too_large."""
 
 import time
 
-from . import admission, cloud, perf, wakers
+from . import admission, cloud, context_check, perf, wakers
 from . import request as request_mod
 from . import state
 from .nodes import empty_room_gib
@@ -54,7 +56,7 @@ def probe_breakers(tiers, now, exclude=(), req=None):
     passing the state gate (offline, draining, busy). Views (HA, /metrics, availability, observation) do not call it.
     Before router 0.37.1 candidates_for(mutate=True) made this transition while judging (ADR-0108)."""
     for t in tiers:
-        if req is not None and req.tier_blocked(t):
+        if req is not None and (req.tier_blocked(t) or context_check.short(t, req.context_need)):
             continue
         if t.get("cloud"):
             target = cloud.target_for(t)
@@ -176,6 +178,11 @@ def choose(role, tiers, client_ctx, now, exclude=(), req=None):
             if why:
                 req.skipped.append({"tier": i, "model": t["model"], "ctx": t["num_ctx"], "reason": why})
                 continue
+            short = context_check.short(t, req.context_need)
+            if short is not None:   # ADR-0160: the prompt plus the answer's reserve does not fit - never truncate silently
+                req.skipped.append({"tier": i, "model": t["model"], "ctx": short["num_ctx"], "reason": CONTEXT_TOO_LARGE,
+                                    "prompt_tokens": short["prompt_tokens"], "reserve_tokens": short["reserve_tokens"]})
+                continue
         ctx, cands = candidates_for(t, client_ctx, now, exclude)
         per_tier.append((i, t, ctx, cands))
     if req is not None and req.canary:
@@ -281,6 +288,7 @@ MODEL_MISSING = "model_missing"       # no node has the model
 ATTEMPT_FAILED = "attempt_failed"     # Node was candidate, attempt failed (tried)
 MEMORY_PRESSURE = "memory_pressure"   # Agent >= 0.17.0: RAM tight, router does not load cold there
 SERVER_BUSY = "server_busy"           # 0.16.4: switching to the standby would break off answers of the OpenAI server
+CONTEXT_TOO_LARGE = context_check.TOO_LARGE   # 0.50.0 (ADR-0160): the tier's context cannot hold prompt + answer reserve
 NO_NODE = "no_node"
 
 # When a client should retry (Retry-After). No entry: waiting does not help.
@@ -380,10 +388,17 @@ def _fit(n, model, ctx, budget):
     return VRAM_FULL, info
 
 
-def blockers(tiers, client_ctx, now, exclude=()):
-    """Per local tier x node with the model: why it is not serving. Pure view (no breaker changes)."""
+def blockers(tiers, client_ctx, now, exclude=(), need=None):
+    """Per local tier x node with the model: why it is not serving. Pure view (no breaker changes). With `need`
+    (req.context_need, ADR-0160) a tier too small for the request - local or cloud - is one entry with code
+    context_too_large and node None: no node can change that, so its nodes are not judged."""
     out = []
     for i, t in enumerate(tiers):
+        short = context_check.short(t, need)
+        if short is not None:
+            out.append({"tier": i, "model": t["model"], "num_ctx": short["num_ctx"], "node": None, "code": CONTEXT_TOO_LARGE,
+                        "prompt_tokens": short["prompt_tokens"], "reserve_tokens": short["reserve_tokens"]})
+            continue
         if t.get("cloud"):
             continue
         ctx = min(client_ctx, t["num_ctx"]) if client_ctx else t["num_ctx"]
@@ -399,12 +414,16 @@ def blockers(tiers, client_ctx, now, exclude=()):
     return out
 
 
-def unavailable(tiers, client_ctx, now, exclude=()):
+def unavailable(tiers, client_ctx, now, exclude=(), need=None):
     """Overall verdict for a request without a node: {code, retry_after_s, blockers, detail}. gpu_busy takes precedence because it
-    is the only one that resolves on its own and can be cleared by the human at the machine."""
-    bl = blockers(tiers, client_ctx, now, exclude)
-    codes = [b["code"] for b in bl]
-    if not bl:
+    is the only one that resolves on its own and can be cleared by the human at the machine. A tier too small for the
+    request (ADR-0160) is named in the blockers; the code comes from the tiers that could hold it, so the client learns why
+    those do not serve, and is context_too_large only when no other blocker is left."""
+    bl = blockers(tiers, client_ctx, now, exclude, need)
+    codes = [b["code"] for b in bl if b["code"] != CONTEXT_TOO_LARGE]
+    if not codes and bl:
+        code = CONTEXT_TOO_LARGE
+    elif not codes:
         code = MODEL_MISSING if not any(n.offers(t["model"]) for t in tiers for n in state.NODES.values()) else NO_NODE
     elif GPU_BUSY in codes:
         code = GPU_BUSY
@@ -413,7 +432,19 @@ def unavailable(tiers, client_ctx, now, exclude=()):
     else:
         code = next(c for c in (ATTEMPT_FAILED, NODE_DRAINING, NODE_FAILING, MEMORY_PRESSURE, VRAM_FULL, MODEL_TOO_LARGE, NODE_OFFLINE)
                     if c in codes)
-    return {"code": code, "retry_after_s": RETRY_AFTER_S.get(code), "blockers": bl, "detail": _detail(code, bl)}
+    detail = _detail(code, bl)
+    shorts = [b for b in bl if b["code"] == CONTEXT_TOO_LARGE]
+    if shorts and code != CONTEXT_TOO_LARGE:
+        detail += f"; {_too_small(shorts)}"
+    return {"code": code, "retry_after_s": RETRY_AFTER_S.get(code), "blockers": bl, "detail": detail}
+
+
+def _too_small(shorts):
+    """Plain text for the tiers skipped as too small (ADR-0160), numbers as in the blockers."""
+    b = shorts[0]
+    tiers = ", ".join(f"{x['model']}@{x['num_ctx']}" for x in shorts)
+    return (f"prompt of about {b['prompt_tokens']} tokens plus {b['reserve_tokens']} reserved for the answer does not fit "
+            f"the context of {tiers}")
 
 
 def _detail(code, bl):
@@ -436,6 +467,8 @@ def _detail(code, bl):
     if code == SERVER_BUSY and b is not None:
         return (f"{b['node']} answers {b['inflight']} request(s) on its OpenAI-compatible server; switching to the standby "
                 f"would break them off (waited {b['waited_s']} s)")
+    if code == CONTEXT_TOO_LARGE and b is not None:
+        return _too_small([x for x in bl if x["code"] == CONTEXT_TOO_LARGE]) + "; no tier with enough context can serve now"
     if code == MODEL_MISSING:
         return "no node has this model"
     if b is not None:

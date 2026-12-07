@@ -118,6 +118,38 @@ roles:
   Passt-Prüfung: `VRAM-Bedarf = Gewichte + Kontext-Kosten × num_ctx/1000 + 0,8 GiB`. Gewichte und Kontext-Kosten je Modell
   stehen im Katalog (`models:`), gemessen per UI-Knopf **Messen** (lädt bei 8k und 32k, liest `/api/ps`) oder geschätzt.
   Anhaltspunkte: [operations.de.md](operations.de.md#messwerte-als-anhaltspunkt).
+- **Kontext-Passung** (Router 0.50.0, [ADR-0160](adr/0160-tier-selection-skips-tiers-too-small-for-the-prompt.md),
+  standardmäßig aus). Ollama lehnt einen Prompt, der länger als `num_ctx` ist, nicht ab: Es lässt die ältesten Nachrichten
+  weg und antwortet wie gewohnt. Mit Kontext-Passung schätzt der Router die Tokens des Prompts, bevor er eine Stufe wählt
+  (Ziffern je ein Token, übriger Text UTF-8-Bytes / 3,5; Bilder zählen nicht), und überspringt jede Stufe, deren Kontext
+  Prompt und Antwortreserve nicht fasst. Die Reserve ist das `num_predict` der Anfrage (`max_tokens` von OpenAI und
+  Anthropic kommt als solches an), höchstens `max_output_reserve_tokens`, sonst `output_reserve_tokens`. Der Kontext einer
+  lokalen Stufe ist ihr `num_ctx`, verkleinert durch ein `num_ctx`, das die Anfrage selbst schickt; eine Cloud-Stufe behält
+  ihr `num_ctx`, eine Cloud-Stufe mit genug Kontext bleibt also wählbar. Das Entscheidungsprotokoll führt eine
+  übersprungene Stufe unter `skipped` mit dem Grund `context_too_large`. Fasst keine Stufe, die die Anfrage nutzen darf,
+  den Prompt, kommt **400** `context_too_large` mit den Zahlen; fasst ihn eine, die gerade nicht bedienen kann, wartet die
+  Anfrage wie üblich auf sie oder bekommt deren 503 (etwa `gpu_busy`), dessen Hindernisse und Text auch die
+  übersprungenen Stufen nennen. Verwaltete Sitzungen (der Kontextmanager passt sie ein), Embeddings und konkrete Modelle
+  werden nicht geprüft.
+
+  ```yaml
+  modes:
+    context_fit:
+      enabled: false                    # global; auch in der Web-UI
+      output_reserve_tokens: 2048       # Reserve, wenn die Anfrage kein num_predict nennt
+      max_output_reserve_tokens: 8192   # ein größeres num_predict zählt nur so viel
+  roles:
+    code:
+      context_fit: true                 # je Rolle; leer = der globale Wert
+  ```
+
+  Ein Client, der seinen ganzen Verlauf mit eigenem kleinem `num_ctx` schickt und sich darauf verlässt, dass Ollama kürzt,
+  bekommt für einen langen Verlauf 400, sobald seine Rolle die Kontext-Passung an hat. Die Schätzung ist nicht genau
+  (gemessen: die echte Zahl bis ein Viertel darüber, Text mit viel Leerraum deutlich darunter), nahe der Grenze kann eine
+  Stufe also zu Unrecht übersprungen oder genommen werden; Rollentext aus `system_append` zählt nicht mit; die
+  Kontextprüfung nach der Antwort meldet eine bestätigte Kürzung weiterhin (`context_truncated`). Metrik
+  `skirnir_context_fit_total{role, outcome}`: `skipped` (bedient, nachdem eine Stufe übersprungen wurde), `refused` (400),
+  `unavailable` (503 mit übersprungenen Stufen).
 - **Benchmark.** Der UI-Knopf **Benchmark** misst Erzeugungs- und Prompt-Tempo eines geladenen Modells (ein Aufwärmlauf, zwei
   Läufe, 200 Tokens, Temperatur 0) mit `router.benchmark.prompt` (Router 0.37.0,
   [ADR-0106](adr/0106-language-dependent-defaults-live-in-the-configuration.md)). Vorgabe ist der deutsche Prompt aller

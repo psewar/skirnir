@@ -143,6 +143,9 @@ class Routing:
         self.memory = None
         self.memory_scope = None
         self.decision = None       # Decision Engine: result (as_dict), if the auto role was requested
+        # ADR-0160: what a tier's context must hold for this request (context_check.fit_need), None = no tier can be too
+        # small (context fit off for the role, managed session, or the prompt fits every tier)
+        self.context_need = None
 
     def tier_blocked(self, tier):
         """Reason why this tier is not suitable for the request - or None."""

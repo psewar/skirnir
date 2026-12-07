@@ -2,37 +2,121 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "95582e9fdae7df956bcfd11626bdfa69fb866505",
- "change_digest": "21dad65b8c9f0d4be3e36b80e819def4eb6cb0138f82ec0190a1a57bca29c383",
+ "base_sha": "a6bc1eafd0f413637b90b58cb27916e0b4409d62",
+ "change_digest": "d9d645c8166987b6de496a99b4fa297ba5e3b3630cacb2d1cdb5bc4f2cee764c",
  "reviewed_paths": [
-  "router/compose.yaml",
+  ".github/workflows/ci.yml",
+  "CHANGELOG.md",
+  "README.de.md",
+  "README.md",
+  "design/continuous-security-review.md",
+  "design/routing-algorithm.md",
+  "docs/adr/0160-tier-selection-skips-tiers-too-small-for-the-prompt.md",
+  "docs/adr/README.md",
+  "docs/clients.de.md",
+  "docs/clients.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
   "docs/security/reviews/current.json",
-  "test/check_pinned_references.py",
-  ".github/dependabot.yml"
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.md",
+  "docs/troubleshooting.de.md",
+  "docs/troubleshooting.md",
+  "router/config.example.yaml",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/auth.py",
+  "router/skirnir_router/cloud.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/context_check.py",
+  "router/skirnir_router/fallback_observation.py",
+  "router/skirnir_router/managed.py",
+  "router/skirnir_router/memory.py",
+  "router/skirnir_router/metrics.py",
+  "router/skirnir_router/outcome.py",
+  "router/skirnir_router/proxy.py",
+  "router/skirnir_router/request.py",
+  "router/skirnir_router/scheduler.py",
+  "router/skirnir_router/settings.py",
+  "test/run_tests.py",
+  "test/selftest_context_tiers.py",
+  "test/test-config.yaml"
  ],
  "risk_ids": [
-  "TM-16"
+  "TM-04",
+  "TM-05",
+  "TM-08",
+  "TM-15"
  ],
  "boundaries": [
+  "B1",
+  "B6",
   "B9"
  ],
- "summary": "Dependabot update of the pinned digest of postgres:19-trixie in router/compose.yaml; the tag stays the same and the reference stays pinned by digest (ADR-0055). It is the optional PostgreSQL service of the router's compose file (profile sessions, off by default; a single host can use SQLite instead, ADR-0114). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e equals the one Docker Hub reports for the official image postgres:19-trixie (tag active, pushed 2026-11-26), so the pin names the official rebuild of the same tag. Nothing else changes in the file: no new port, volume, environment variable, user or capability.",
- "findings": [],
+ "summary": "Router 0.50.0 (ADR-0160, proposed): optional context fit before the tier selection, off by default (modes.context_fit.enabled false, roles.<r>.context_fit empty). When on, proxy._prepare estimates the final prompt once with context_check's estimator (after memory recall, canary and cloud ordering) plus an answer reserve, scheduler.choose skips tiers whose context cannot hold it, and a request no usable tier can hold is refused with 400 context_too_large (journal event, metric skirnir_context_fit_total) instead of being truncated by Ollama. Traced: proxy._route_inner/_prepare (the fit runs after request parsing, body limits, auth.client_allows, managed.begin, memory.prepare and its second limit check, _with_canary, _cloud_ordered and _unsatisfiable, so unauthenticated or unauthorized clients never reach it), the error forms ollama_error/openai_error/anthropic_error_body (the new refusal reuses the existing 'why' path of the 503), scheduler.choose/probe_breakers/blockers/unavailable, _Acquire waiting and wake, fallback_observation.alternative, config/settings validation and the control-port override path (admin._roles_from passes roles.<r>.context_fit to config.write_overrides, which validates it as a boolean like the YAML; invalid values are refused). B1: the 400 refusal names the role's tier models and contexts (finding TM-04, baseline). B6/TM-05: req.tier_blocked (class floor, opt-out, budgets, capabilities, min_context) runs before the fit and a blocked tier does not count; a cloud tier with enough context stays eligible, so with fit on a long request may go to an allowed cloud tier where it previously went to a small local tier that truncated it; the relay's privacy rules, credential scan and classifier on the final payload are unchanged. TM-08: the estimate is linear in the body, which the existing body limits bound, and runs only for roles with fit on and only when the cheap upper bound plus reserve exceeds the smallest tier; waiting and waking consider fewer tiers, never more. TM-15: journal event and refusal carry role, request id and token counts only, no prompt content; metric labels are the configured role and a fixed outcome. No new endpoint, credential, egress, dependency, workflow permission or review-tooling change; ci.yml only gains the new self-test line.",
+ "findings": [
+  {
+   "id": "TM-04",
+   "disposition": "baseline",
+   "evidence": "The 400 context_too_large refusal lists one blocker per tier with the tier's concrete model name and context, also for a client limited to roles. The same names already reach such a client today: scheduler.blockers in every 503 gpu_busy/vram_full refusal and handle_availability (/v1/skirnir/availability/{model}: served_by and blockers). The refusal only follows a passed auth.client_allows check for the requested role.",
+   "resolution": "Not introduced as a new exposure class: a name grants nothing, because a concrete model still needs the client's models grant (auth.client_allows, ADR-0140). Hiding tier model names from role-only clients in all refusals and the availability view would be a separate change across the existing 503 path."
+  }
+ ],
  "tests": [
   {
-   "command": "Docker Hub registry lookup of library/postgres:19-trixie",
+   "command": "python test/selftest_context_tiers.py",
    "result": "passed",
-   "evidence": "hub.docker.com tag API: digest sha256:4ea94de574c1... equals the pinned digest; tag_status active."
+   "evidence": "all PASS: fitting tier chosen, too-small (also warm) tier skipped, boundary, 400 refusal through _route_inner in Ollama/OpenAI/Anthropic forms with journal event and metric, 503 gpu_busy with context blockers, probe_breakers/wait/wake leave skipped tiers alone, images not counted, reserve rules, cloud tier eligible/not capped/too small skipped/blocked not counted, managed/embeddings/concrete untouched, default off, per-role override, invalid values refused."
   },
   {
-   "command": "CI 'Router container image' and 'Session store PostgreSQL integration' on the Dependabot commit",
+   "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "passed; note that neither starts this compose service: the container job starts only the router, and the PostgreSQL job uses its own service image."
+   "evidence": "341 checks, 0 failures on Windows, including the new lang-role checks: a 30k prompt served by tier 0 with the 16k tier skipped as context_too_large, a 70k prompt refused with 400 context_too_large and one blocker per tier, one journal event, the refused metric line."
+  },
+  {
+   "command": "ruff check .",
+   "result": "passed",
+   "evidence": "All checks passed!"
+  },
+  {
+   "command": "python router/router.py --check router/config.example.yaml --pure (and test/test-config.yaml)",
+   "result": "passed",
+   "evidence": "both configurations valid."
+  },
+  {
+   "command": "python test/check_adr_index.py",
+   "result": "passed",
+   "evidence": "ADR index ok: 160 ADRs"
   },
   {
    "command": "python test/check_pinned_references.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "0 finding(s)"
+  },
+  {
+   "command": "python test/selftest_control_flow.py && python test/check_control_flow.py",
+   "result": "passed",
+   "evidence": "6 tests OK; control flow ok: 0 findings."
+  },
+  {
+   "command": "every 'python test/...' step of the workflows under .github/workflows (local runner script)",
+   "result": "passed",
+   "evidence": "117 passed on Windows; the only failure is tools/security/lock_requirements.py outdated (see next entry)."
+  },
+  {
+   "command": "python tools/security/lock_requirements.py outdated",
+   "result": "not_run",
+   "evidence": "Linux only (weekly security run); this change touches no requirements or locks."
+  },
+  {
+   "command": "go test ./... (agent)",
+   "result": "not_run",
+   "evidence": "agent unchanged."
+  },
+  {
+   "command": "bash test/smoke_container.sh / bash test/unit_hardening_check.sh",
+   "result": "not_run",
+   "evidence": "no Dockerfile, compose, unit or new program file; CI's container job runs the router self-tests in the image."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -46,6 +130,9 @@
   }
  ],
  "limitations": [
-  "The image was not started locally; CI's container job builds and starts the router image."
+  "The estimate is a heuristic (real count up to 1.26 x the estimate on measured agent texts, whitespace-heavy text overestimated); near the boundary a tier can be skipped that would have fitted or used although it truncates a little. Images and per-model system_append text are not counted.",
+  "Tested with synthetic fakes only (test nodes, synthetic cloud target); no real node or provider.",
+  "Pre-existing, unchanged: a non-numeric options.num_ctx raises in proxy._client_num_ctx (500 through the generic handler); the new call site in _prepare reaches it a few lines earlier with the same outcome.",
+  "Local checks ran on Windows; CI runs them on Linux."
  ]
 }

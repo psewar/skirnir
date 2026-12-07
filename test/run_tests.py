@@ -439,6 +439,24 @@ def main():
         ri = (json.loads(raw) if st == 200 else {}).get("routing") or {}
         check("session_id: follow-up request stays on warm node via affinity", st == 200 and ri.get("reason") == "affinity"
               and ri.get("node") == "big" and ri.get("session_id") == "sess-1" and ri.get("request_id", "").startswith("skirnir-"), str(ri))
+        # Context fit (router 0.50.0, ADR-0160): role lang (65k qwen, 16k granite) skips the 16k tier for a 30k-token prompt
+        # and refuses a 70k-token one with 400 context_too_large instead of letting the node truncate it.
+        long_msg = [{"role": "user", "content": "abcdefg" * 15000}]   # ~30k tokens by the router's estimate
+        REQ_T = time.time(); st, raw = http(R + "/api/chat", {"model": "lang:latest", "messages": long_msg, "stream": False,
+                                                              "routing": {"request_id": "req-fit"}})
+        ri = (json.loads(raw) if st == 200 else {}).get("routing") or {}
+        check("context fit: 30k prompt on tier0 qwen@65536, the 16k granite tier skipped as context_too_large",
+              st == 200 and ri.get("tier") == 0 and [s.get("reason") for s in ri.get("skipped", [])] == ["context_too_large"],
+              f"{st} {ri}")
+        REQ_T = time.time(); st, raw = http(R + "/api/chat", {"model": "lang:latest", "stream": False,
+                                                              "messages": [{"role": "user", "content": "abcdefg" * 35000}]})
+        j = json.loads(raw) if raw else {}
+        refused = [d for d in state()["decisions"] if d.get("event") == "context_too_large" and d.get("t", 0) >= REQ_T]
+        check("context fit: 70k prompt -> 400 context_too_large with one blocker per tier, journal event",
+              st == 400 and j.get("code") == "context_too_large" and len(j.get("blockers") or []) == 2
+              and "prompt is too long" in (j.get("error") or "") and len(refused) == 1, f"{st} {str(j)[:300]} {refused}")
+        check("context fit: metric skirnir_context_fit_total counts the refusal",
+              'skirnir_context_fit_total{outcome="refused",role="lang"} 1' in http(C + "/metrics")[1].decode())
         st, raw = chat("standard:latest", ctx=16384, stream=False)
         check("without routing block: Body as before (no routing), Header still", st == 200 and "routing" not in json.loads(raw)
               and LAST_HEADERS.get("X-Skirnir-Node") == "big" and LAST_HEADERS.get("X-Skirnir-Model") == "qwen3.6:35b-a3b", f"{st} {list(json.loads(raw))}")
@@ -1481,9 +1499,9 @@ def main():
         check("perf.json persistiert", os.path.exists(os.path.join(HERE, "perf.json")))
         st, raw = http(C + "/admin/ha")
         ha = json.loads(raw)
-        # roles_total 9 = 8 from config (incl. canary, cloud, cloud2) + small from UI
+        # roles_total 10 = 9 from config (incl. canary, cloud, cloud2, lang) + small from UI
         check("/admin/ha: nodes/models/roles aggregated", st == 200 and ha["nodes_total"] == 2 and ha["nodes_online"] == 1
-              and "granite4.2:8b" in ha["models"] and ha["roles_total"] == 9, json.dumps({k: ha[k] for k in ("nodes_online", "models_available", "roles_ready", "problem", "problems")}))
+              and "granite4.2:8b" in ha["models"] and ha["roles_total"] == 10, json.dumps({k: ha[k] for k in ("nodes_online", "models_available", "roles_ready", "problem", "problems")}))
         check("/admin/ha: large without node -> problem=true with reason", ha["problem"] is True and any("gross" in p for p in ha["problems"]) and ha["roles"]["gross"]["ready"] is False, str(ha["problems"]))
         check("/admin/ha: small ready on small", ha["roles"]["klein"]["ready"] is True and ha["roles"]["klein"]["node"] == "small", str(ha["roles"]["klein"]))
         check("/admin/ha: requests of last 5 min counted", ha["requests_5min"] >= 5 and ha["last_route"].startswith("klein ->"), f"{ha['requests_5min']} {ha['last_route']}")

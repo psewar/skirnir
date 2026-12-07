@@ -70,6 +70,12 @@ def count_event(entry):
     _counter("skirnir_events_total", labels)
 
 
+def count_context_fit(role, outcome):
+    """Context fit (ADR-0160), once per request: skipped (served, at least one tier skipped as too small), refused (400, no
+    tier it may use holds it), unavailable (503 while tiers were too small and the others could not serve)."""
+    _counter("skirnir_context_fit_total", {"role": role, "outcome": outcome})
+
+
 def observe_rerank(outcome, duration_s):
     """At the end of every request to POST /rerank (rerank.py). outcome: ok, a reason from rerank.REASONS or the class of
     the rejection (disabled, forbidden, invalid, too_large)."""
