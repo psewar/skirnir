@@ -125,7 +125,11 @@ structured, `suffix` → insert. Capabilities come from Ollama's `/api/show`, co
 The response always carries the headers `X-Skirnir-Request-Id`, `-Node`, `-Model`, `-Tier`, `-Warm`; a request with memory
 recall also carries `X-Skirnir-Memory-State` (`available`, `bank_missing`, `query_filtered` or `unavailable[:<kind>]`, see
 [design/hindsight-memory.md](../design/hindsight-memory.md)); a request whose answer may be retained carries
-`X-Skirnir-Memory-Operation` with the operation id to delete it later (ADR-0076). The `routing` block in the
+`X-Skirnir-Memory-Operation` with the operation id to delete it later (ADR-0076). An answer from a local model that
+had at least 0.05 GiB in system RAM when the node answered carries `X-Skirnir-Offload: <GiB>` (router 0.50.0,
+[ADR-0160](adr/0160-the-router-reports-each-loaded-models-share-in-system-ram.md)): those layers ran on the CPU, so the
+answer was slower than usual and a measurement taken from it is not representative. Absent means not seen in RAM; the
+first answer of a cold load and a stream already opened for keep-alive pings can lack it. The `routing` block in the
 body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`) is
 only included if the client itself sent a `routing` block – legacy clients see an unchanged body. For `/v1` it is in the
 `chat.completion` or in the last SSE chunk.

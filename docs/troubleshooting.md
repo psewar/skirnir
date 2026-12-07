@@ -54,7 +54,7 @@ In observe mode unknown callers are served and logged as `auth_missing`; switch 
 | Update refused, "invalid manifest signature" | The node does not trust the signing key; add it with `Set-UpdateKey.cmd` or `update.public_keys` ([operations.md](operations.md#key-rotation)). Kind `downgrade`: the release is older than the running agent. |
 | Node shows no models / role not servable | Ollama not reachable on `127.0.0.1:11434` or the role's models not pulled on that node. |
 | Node stays `busy` | A game or foreign GPU load; `skirnir-agent game` shows game detection, `skirnir-agent gpu` the sensors, `/admin/state` `game_heavy` and its reason. |
-| Model slow | Part of it is in system RAM: problem `ram_spill`, Home Assistant `binary_sensor.skirnir_node_<node>_ram_spill` ([operations.md](operations.md#home-assistant-entities)). |
+| Model slow | Part of it is in system RAM: problem `ram_spill`, Home Assistant `binary_sensor.skirnir_node_<node>_ram_spill` ([operations.md](operations.md#home-assistant-entities)), the answer's header `X-Skirnir-Offload`, and per model `loaded_memory` in `/admin/state`. The node's `ollama_env` and `posture` (`ollama_parallel_large_context`) there show whether `OLLAMA_NUM_PARALLEL` multiplies a large context. |
 | Ollama rollout stops after the canary | Problems `ollama_rollout_held` and `ollama_update_spill`: since the update a model has more in system RAM than under the previous version; check the node's environment (e.g. `OLLAMA_NUM_PARALLEL`, context size), or update the others by hand ([operations.md](operations.md#ollama-updates)). |
 
 Agent commands for diagnosis: `skirnir-agent check-config` (configuration), `status` (service and `/health`), `gpu`

@@ -12,6 +12,10 @@ view of the file system (process_view.py, ADR-0083) and reports TLS files it cou
 unit and cannot see that view, so it leaves this check out.
 
 Findings are facts, not errors: the router still starts. A finding the operator accepts stays visible on every start.
+
+`node_findings` (ADR-0161) adds what only the running router knows: the Ollama settings an agent reports for its Ollama
+child, against the role tiers on that node. They are no security risk but a configuration fact the operator reads in the
+same place (risk "performance"); the router logs them when a node's report changes them and shows them in the node view.
 """
 import hashlib
 import ipaddress
@@ -168,6 +172,46 @@ def findings(cfg, environ=None, view=None):
             out.append(Finding("outbox_payload_retention_off", INFO, "TM-12",
                                "finished memory jobs keep their content in the outbox indefinitely.",
                                "set hindsight.outbox_retention_days to drop it after that many days (the job id stays)"))
+    return out
+
+
+LARGE_CONTEXT_TOKENS = 32768   # a role tier with at least this num_ctx has a large KV cache (ADR-0161)
+
+
+def ollama_num_parallel(env):
+    """OLLAMA_NUM_PARALLEL of an agent's reported Ollama settings as a whole number, or None when it is not set or not a
+    number (then Ollama decides, and nothing is claimed). Read as Ollama reads its variables: surrounding spaces and quotes
+    do not count, so a value set with its quotes ("2") is 2."""
+    raw = str((env or {}).get("OLLAMA_NUM_PARALLEL", "")).strip().strip("\"'")
+    return int(raw) if raw.isascii() and raw.isdecimal() and len(raw) <= 6 else None
+
+
+def node_findings(cfg, nodes):
+    """ADR-0161: findings from the agents' reports of their Ollama settings. `nodes`: {name: {"ollama_env": {...} or None,
+    "models": names of the models the node has}}. An Ollama that runs several requests in parallel (OLLAMA_NUM_PARALLEL
+    above 1) may give every slot the role tier's whole context and so need its KV cache that many times: Ollama 0.40.21
+    did, and a 27B model at 196k tokens went partly into system RAM. One finding per node with such a tier (local, its
+    model on the node, num_ctx of at least LARGE_CONTEXT_TOKENS)."""
+    out = []
+    for name, seen in sorted(nodes.items()):
+        parallel = ollama_num_parallel(seen.get("ollama_env"))
+        if parallel is None or parallel <= 1:
+            continue
+        models = set(seen.get("models") or ())
+        tiers = sorted({(t["num_ctx"], role["name"], t["model"]) for role in (getattr(cfg, "roles", None) or {}).values()
+                        for t in role["tiers"]
+                        if not t.get("cloud") and t["model"] in models and t["num_ctx"] >= LARGE_CONTEXT_TOKENS}, reverse=True)
+        if not tiers:
+            continue
+        ctx, role, model = tiers[0]
+        others = f" and {len(tiers) - 1} more tier(s)" if len(tiers) > 1 else ""
+        out.append(Finding("ollama_parallel_large_context", INFO, "performance",
+                           f"node {name} starts Ollama with OLLAMA_NUM_PARALLEL={parallel}, and role {role} runs {model} "
+                           f"there at {ctx} tokens{others}: an Ollama that gives every parallel slot the whole context needs "
+                           f"its KV cache {parallel} times and can push the model partly into system RAM (slow answers that "
+                           "look normal).",
+                           "set OLLAMA_NUM_PARALLEL=1 in the env of the agent's Ollama child (children[].env), or lower the "
+                           "tier's num_ctx; /admin/state shows each loaded model's ram_gib (loaded_memory)"))
     return out
 
 

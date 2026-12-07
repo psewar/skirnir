@@ -132,12 +132,25 @@ after `keep_alive: 0` that comes seconds later than the empty `/api/ps`. The blo
 (Ollama not its child or not running, Linux). The router (0.44.0) drops a block outside the schema as implausible and
 uses the block only while the heartbeat is fresh.
 
+Since agent 0.39.0 (ADR-0161) the heartbeat carries `ollama_env` when Ollama is the agent's child: the values of
+`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_FLASH_ATTENTION` and `OLLAMA_CONTEXT_LENGTH` from the environment
+the child that serves the node started with (the account's environment with the child's `env` over it), each at most 64
+characters. Only these four names exist in the agent's type; no other variable leaves the node. A name that is not set is
+absent, `{}` means none of them is set, and the block is absent where the agent cannot tell (Ollama not its child or not
+started yet). The router (0.50.0) keeps only these names with printable values, names anything else `ollama_env` in
+`implausible_fields`, shows the block per node and reports the posture finding `ollama_parallel_large_context` when
+`OLLAMA_NUM_PARALLEL` is above 1 on a node that holds the model of a local role tier with a `num_ctx` of 32768 or more.
+
 ### Upstream state
 
 With OLLAMA the agent reports what its upstream holds: `up`, the entries of `/api/tags` and `/api/ps` unchanged, and for an
 OpenAI-compatible upstream whether it is held, starting, blocked or replaced by the standby Ollama. It sends the frame at
 the start of each session, on every change, after approval and at least every 30 s. While a report is younger than 45 s
-the router does not poll the node itself. `up: false` takes the node out of routing at once.
+the router does not poll the node itself. `up: false` takes the node out of routing at once. Since router 0.50.0
+(ADR-0160) the router uses `size` and `size_vram` of a `/api/ps` entry only as numbers from 0 to 4 TiB, `size_vram`
+only up to 256 MiB above `size`, `context_length` only as a whole number up to 16 Mi tokens and `digest` only as a
+string, the same rules as for the heartbeat (ADR-0137); a value outside is unknown, the rest of the report applies, and
+the node view lists it as `ps.<field>` in `implausible_fields`.
 
 ### Power
 

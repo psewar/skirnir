@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +52,9 @@ type childState struct {
 	kill        func()
 	held        bool      // Hold(): paused, no restart until Release() (Ollama update, ollamaupdate.go)
 	tree        *procTree // Job object of the running child (0.13.0: VRAM per child)
+	// ollamaEnv (0.39.0, ADR-0161): the allowlisted Ollama settings of an Ollama child's last start; nil before its first
+	// start and for every other child. Kept while the child is held or restarting: its next start uses the same settings.
+	ollamaEnv *OllamaEnv
 }
 
 var restartBackoff = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second, 60 * time.Second}
@@ -165,6 +170,14 @@ func (s *Supervisor) runOnce(ctx context.Context, sp ChildSpec, st *childState, 
 	st.Running, st.Healthy, st.PID, st.Since, st.NextStart = true, sp.HealthTCPPort == 0, cmd.Process.Pid, time.Now(), time.Time{}
 	st.kill = func() { stopChild(cmd, tree) }
 	st.tree = tree
+	if isOllamaExe(sp.Cmd) { // ADR-0161: what this start passed to Ollama, from the environment the process really got
+		env := cmd.Env
+		if env == nil { // os/exec: a nil Env inherits the agent's own environment
+			env = os.Environ()
+		}
+		e := ollamaEnvOf(env, runtime.GOOS == "windows")
+		st.ollamaEnv = &e
+	}
 	s.mu.Unlock()
 	s.log.Infof("supervisor: %s started (PID %d) as %s: %s %v", sp.Name, cmd.Process.Pid, l.runAs, sp.Cmd, sp.Args)
 

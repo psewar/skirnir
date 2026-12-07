@@ -128,7 +128,13 @@ Auch ohne Block liest der Router den Request: `tools` → tools, Bilder → visi
 Die Antwort trägt immer die Header `X-Skirnir-Request-Id`, `-Node`, `-Model`, `-Tier`, `-Warm`; eine Anfrage mit
 Gedächtnis-Recall zusätzlich `X-Skirnir-Memory-State` (`available`, `bank_missing`, `query_filtered` oder `unavailable[:<art>]`,
 siehe [design/hindsight-memory.md](../design/hindsight-memory.md)); eine Anfrage, deren Antwort gespeichert werden kann,
-trägt `X-Skirnir-Memory-Operation` mit der Operations-ID, um sie später zu löschen (ADR-0076). Der Block `routing` im Body (Knoten, Modell, Stufe,
+trägt `X-Skirnir-Memory-Operation` mit der Operations-ID, um sie später zu löschen (ADR-0076). Eine Antwort eines
+lokalen Modells, das beim Antworten des Knotens mindestens 0,05 GiB im Arbeitsspeicher hatte, trägt
+`X-Skirnir-Offload: <GiB>` (Router 0.50.0,
+[ADR-0160](adr/0160-the-router-reports-each-loaded-models-share-in-system-ram.md)): Diese Schichten liefen auf der CPU,
+die Antwort war also langsamer als sonst, und eine Messung daraus ist nicht repräsentativ. Fehlt der Header, lag nichts
+sichtbar im RAM; die erste Antwort eines Kaltstarts und ein Stream, der schon für Keep-alive-Pings offen ist, können ihn
+nicht tragen. Der Block `routing` im Body (Knoten, Modell, Stufe,
 `reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`) kommt nur, wenn der
 Client selbst einen `routing`-Block geschickt hat – Altclients sehen einen unveränderten Body. Bei `/v1` steht er im
 `chat.completion` bzw. im letzten SSE-Chunk.

@@ -56,3 +56,8 @@ Properties:
   nor clear a spill observed while standby Ollama was serving (ADR-0158).
 - The gate holds only the automatic rollout; an order from the UI or the API is not gated. The router never rolls back.
 - `spill_gate_gib: 0` turns the gate off; then the rollout behaves as before router 0.49.0.
+- The GiB come from `/api/ps` entries that passed `poll.plausible_ps` (router 0.50.0,
+  [ADR-0160](../docs/adr/0160-the-router-reports-each-loaded-models-share-in-system-ram.md)); an implausible `size` or
+  `size_vram` makes a model's share unknown, which counts as no spill. The likely cause of a regression, the child's
+  `OLLAMA_NUM_PARALLEL` and related settings, is in the node view since agent 0.39.0
+  ([ADR-0161](../docs/adr/0161-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).

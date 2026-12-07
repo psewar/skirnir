@@ -182,6 +182,15 @@ func (u *OllamaUpdater) UnmanagedReason() string {
 // Standby: the managed child is the standby Ollama of tunnel.upstream_fallback.
 func (u *OllamaUpdater) Standby() bool { return u != nil && u.role == ollamaRoleStandby }
 
+// Child: the name of the Ollama child that serves this node (picked once in newOllamaUpdater, also while updates are
+// switched off); "" when Ollama is not a child of this agent. The heartbeat reports its settings (ADR-0161).
+func (u *OllamaUpdater) Child() string {
+	if u == nil {
+		return ""
+	}
+	return u.child
+}
+
 func isOllamaExe(cmd string) bool {
 	b := cmd
 	if i := strings.LastIndexAny(cmd, `\/`); i >= 0 { // both separators, independent of the caller's platform

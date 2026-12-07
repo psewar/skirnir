@@ -5,7 +5,7 @@ import time
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import agentupdate, auth, nodes, ollamaupdate, openai_node, perf, quiet, state
+from . import agentupdate, auth, nodes, ollamaupdate, openai_node, perf, posture, quiet, state
 from .common import GIB, log, read_json
 
 NODE_FAULTS = (ClientError, asyncio.TimeoutError, OSError, ValueError)   # Netz, Tunnel, Ollamas JSON (ValueError)
@@ -60,14 +60,61 @@ async def poll_node(node):
         state.spawn(fetch_version(node))
 
 
+MIB = 1 << 20
+MAX_CONTEXT_TOKENS = 1 << 24   # 16 Mi tokens: more context than any model loads; a larger number is not a measurement
+
+
+def plausible_ps(ps_entry):
+    """The numbers of an /api/ps entry as the router may use them (ADR-0137, ADR-0160): size and size_vram in bytes, each a
+    finite number from 0 to 4 TiB like a VRAM amount in a heartbeat, and size_vram not above size by more than the
+    rounding slack (a larger size_vram makes Ollama's own models look bigger and gives the node room in its budget);
+    context_length a whole number from 1 to MAX_CONTEXT_TOKENS (0 counts as not reported, as before); digest a string
+    (it becomes a dictionary key). A value outside is None (unknown, as for an entry without it); `dropped` names the
+    fields that were sent but not kept."""
+    raw = {k: ps_entry.get(k) for k in ("size", "size_vram", "context_length", "digest")}
+    if raw["context_length"] == 0 and type(raw["context_length"]) is not bool:
+        raw["context_length"] = None
+    out = {"size": _ps_bytes(raw["size"]), "size_vram": _ps_bytes(raw["size_vram"]), "context_length": _ps_context(raw["context_length"]),
+           "digest": raw["digest"] if isinstance(raw["digest"], str) else None}
+    if out["size"] is not None and out["size_vram"] is not None and out["size_vram"] > out["size"] + VRAM_SLACK_MIB * MIB:
+        out["size_vram"] = None
+    out["dropped"] = [k for k in raw if raw[k] is not None and out[k] is None]
+    return out
+
+
+def _ps_bytes(value):
+    """A byte count from /api/ps within the heartbeat's VRAM range (MAX_VRAM_MIB), else None."""
+    return value if type(value) in (int, float) and _mib(value / MIB) is not None else None
+
+
+def _ps_context(value):
+    """A context length from /api/ps (tokens, whole number), else None. A float with an integral value counts: JSON does
+    not tell 8192 from 8192.0."""
+    if type(value) is float and value.is_integer():
+        value = int(value)
+    return value if type(value) is int and 0 < value <= MAX_CONTEXT_TOKENS else None
+
+
+def _ram_bytes(p):
+    """size - size_vram of a plausible_ps result: the part in system RAM; None unless both are known."""
+    return max(0, p["size"] - p["size_vram"]) if p["size"] is not None and p["size_vram"] is not None else None
+
+
 def ram_spill_gib(ps_entry):
     """GiB of a loaded model that Ollama placed in system RAM instead of VRAM (/api/ps: size - size_vram). Those layers run
     on the CPU and make every request many times slower (2026-10-22: 3.2 GiB in RAM, 8.8 instead of ~100 tok/s). 0 when
-    the entry carries no sizes."""
-    size, vram = ps_entry.get("size"), ps_entry.get("size_vram")
-    if not (isinstance(size, (int, float)) and isinstance(vram, (int, float))):
-        return 0.0
-    return max(0.0, (size - vram) / GIB)
+    the entry carries no plausible sizes (plausible_ps)."""
+    ram = _ram_bytes(plausible_ps(ps_entry))
+    return 0.0 if ram is None else ram / GIB
+
+
+def ps_memory(p):
+    """Where a loaded model's memory is, for the node view (ADR-0160): size_gib, vram_gib and ram_gib (size - size_vram,
+    the part in system RAM) in GiB from a plausible_ps result; each None when unknown."""
+    ram = _ram_bytes(p)
+    return {"size_gib": None if p["size"] is None else round(p["size"] / GIB, 2),
+            "vram_gib": None if p["size_vram"] is None else round(p["size_vram"] / GIB, 2),
+            "ram_gib": None if ram is None else round(ram / GIB, 2)}
 
 
 def note_models_changed(node, new, source):
@@ -98,9 +145,14 @@ def apply_ollama_state(node, tag_models, ps_models, now, source="poll"):
     node.digest_of = {m["name"]: m.get("digest") for m in tag_models}
     # Router 0.36.0 (ADR-0102): a node without a GPU computes in main memory, so what a model occupies there is its whole
     # size, and "in system RAM instead of VRAM" (ram_spill) is how it always runs, not a slowdown to report.
+    # Router 0.50.0 (ADR-0160): only plausible values count (plausible_ps, the heartbeat's rules of ADR-0137); a dropped
+    # one is unknown, as for an entry without it.
+    ps = {m["name"]: plausible_ps(m) for m in ps_models}
     held = "size_vram" if node.gpu_present else "size"
-    node.loaded = {m["name"]: m.get(held, 0) / GIB for m in ps_models}
-    spill = ({m["name"]: g for m in ps_models if (g := ram_spill_gib(m)) >= nodes.RAM_SPILL_MIN_GIB}
+    node.loaded = {name: (p[held] or 0) / GIB for name, p in ps.items()}
+    node.ps_memory = {name: ps_memory(p) for name, p in ps.items()}
+    note_implausible_ps(node, {name: p["dropped"] for name, p in ps.items() if p["dropped"]}, now)
+    spill = ({name: g for name, p in ps.items() if (g := (_ram_bytes(p) or 0) / GIB) >= nodes.RAM_SPILL_MIN_GIB}
              if node.gpu_present else {})
     if spill.keys() != node.ram_spill.keys():
         state.MQTT_DIRTY.append(True)   # HA should see a model moving into or out of system RAM right away
@@ -108,12 +160,12 @@ def apply_ollama_state(node, tag_models, ps_models, now, source="poll"):
     ollamaupdate.note_spill(node, now)   # per Ollama version: a new spill after a version change holds the rollout (ADR-0159)
     node.loaded_digest = {}
     node.loaded_ctx = {}
-    for m in ps_models:
-        d = m.get("digest") or node.digest_of.get(m["name"])
-        if d:
-            node.loaded_digest[d] = m.get(held, 0) / GIB
-            if m.get("context_length"):
-                node.loaded_ctx[d] = int(m["context_length"])
+    for name, p in ps.items():
+        d = p["digest"] or node.digest_of.get(name)
+        if d and isinstance(d, str):   # a digest from /api/tags is not checked there
+            node.loaded_digest[d] = (p[held] or 0) / GIB
+            if p["context_length"]:
+                node.loaded_ctx[d] = p["context_length"]
     if node.state == "offline":
         log.info("node %s -> free (online)", node.name)
         # 0.8.8: don't carry over the reason for busy before a failure - /admin/state otherwise showed "free, reason game"
@@ -756,6 +808,56 @@ def plausible_gpu_facts(b):
     return facts, dropped
 
 
+def note_implausible_ps(node, dropped, now):
+    """ADR-0160: /api/ps numbers the router did not use (plausible_ps), {model: [field, ...]}, as a fact on the node:
+    node.implausible_ps lists "ps.<field>" (the node view adds them to implausible_fields); one log line names the models
+    at most every IMPLAUSIBLE_LOG_EVERY_S."""
+    node.implausible_ps = sorted({f"ps.{k}" for keys in dropped.values() for k in keys})
+    if dropped and now - node.implausible_ps_logged >= IMPLAUSIBLE_LOG_EVERY_S:
+        node.implausible_ps_logged = now
+        log.warning("node %s: /api/ps values out of range ignored: %s", node.name,
+                    "; ".join(f"{m} {','.join(k)}" for m, k in sorted(dropped.items())))
+
+
+# ADR-0161: the Ollama settings an agent (>= 0.39.0) reports from the environment it starts its Ollama child with. A
+# fixed list, never the whole environment; the heartbeat schema lists the same names (additionalProperties false).
+OLLAMA_ENV_NAMES = ("OLLAMA_NUM_PARALLEL", "OLLAMA_KV_CACHE_TYPE", "OLLAMA_FLASH_ATTENTION", "OLLAMA_CONTEXT_LENGTH")
+OLLAMA_ENV_MAX_LEN = 64             # the agent cuts a longer value to this many characters (heartbeat schema maxLength)
+
+
+def note_ollama_env(node, b):
+    """Agent >= 0.39.0 (ADR-0161): the runtime settings of the node's Ollama child as a fact, {name: value} with names
+    from OLLAMA_ENV_NAMES; a name that is not set is absent ({} = none set, Ollama's defaults). Absent block = the agent
+    cannot tell (older agent, Ollama not its child or not started yet): node.ollama_env None. A name outside the list or
+    a value that is not a short printable string is dropped and named like an implausible GPU number (ADR-0137).
+    Returns the dropped field names."""
+    env = b.get("ollama_env")
+    if env is None:
+        node.ollama_env = None
+        return []
+    if not isinstance(env, dict):
+        node.ollama_env = None
+        return ["ollama_env"]
+    kept = {k: v for k, v in env.items()
+            if k in OLLAMA_ENV_NAMES and isinstance(v, str) and len(v) <= OLLAMA_ENV_MAX_LEN and v.isprintable()}
+    node.ollama_env = dict(sorted(kept.items()))
+    return [] if len(kept) == len(env) else ["ollama_env"]
+
+
+def note_env_posture(node):
+    """ADR-0161: the posture findings of the node's reported Ollama settings against the configured role tiers
+    (posture.node_findings), as a fact on the node for its view. A finding that is new or changed is logged once, like
+    the posture lines at the start; the configuration can change in between, so the check runs with every heartbeat."""
+    found = posture.node_findings(state.CFG, {node.name: {"ollama_env": node.ollama_env, "models": node.models}})
+    before = {f.line() for f in node.env_findings}
+    for f in found:
+        if f.line() not in before:
+            log.warning("posture %s", f.line())
+    if before and not found:
+        log.info("posture: node %s: no finding on its Ollama settings any more", node.name)
+    node.env_findings = found
+
+
 MAX_RUNNERS = 256                   # the agent lists at most this many processes of a job (heartbeat schema)
 
 
@@ -834,6 +936,8 @@ def apply_heartbeat(node, b, now):
             log.warning("node %s: invalid TLS fingerprint: %r", node.name, fp)
     facts, dropped = plausible_gpu_facts(b)   # ADR-0137: only numbers within range and consistent with the total
     dropped += note_ollama_runners(node, b)   # Agent >= 0.37.0 (ADR-0148): Ollama's runner processes and their memory
+    dropped += note_ollama_env(node, b)       # Agent >= 0.39.0 (ADR-0161): runtime settings of its Ollama child
+    note_env_posture(node)
     node.implausible_fields = dropped
     if dropped and now - node.implausible_logged >= IMPLAUSIBLE_LOG_EVERY_S:
         node.implausible_logged = now

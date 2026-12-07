@@ -181,6 +181,14 @@ class Node(Breaker):
         self.loaded_digest = {}          # digest -> size_vram GiB
         self.loaded_ctx = {}             # digest -> context_length, with which the model is loaded
         self.ram_spill = {}              # loaded name -> GiB Ollama placed in system RAM (size - size_vram): runs partly on the CPU
+        # Router 0.50.0 (ADR-0160): loaded name -> {"size_gib", "vram_gib", "ram_gib"} from /api/ps, each None when unknown
+        self.ps_memory = {}
+        self.implausible_ps = []         # /api/ps fields the router dropped as out of range ("ps.size_vram", ADR-0160)
+        self.implausible_ps_logged = 0.0
+        # Agent >= 0.39.0 (ADR-0161): {name: value} of the allowlisted Ollama settings its Ollama child starts with; None =
+        # the agent cannot tell. env_findings: posture.node_findings for this node (logged when they change)
+        self.ollama_env = None
+        self.env_findings = []
         self.last_gen = None             # last warm request with enough output tokens: {"model", "tps", "ts"} (HA sensor)
         self.last_prompt = None          # last warm request with a long enough prompt: {"model", "tps", "ts"} (HA sensor)
         self.misses = 0
@@ -370,6 +378,18 @@ class Node(Breaker):
         da, db = self.digest_of.get(a), self.digest_of.get(b)
         return a == b or (da is not None and da == db)
 
+    def offload_gib(self, model):
+        """GiB of the loaded `model` (or a loaded alias with its digest) that Ollama holds in system RAM instead of VRAM,
+        from the router's latest /api/ps view (ADR-0160): the X-Skirnir-Offload header of an answer. None when the view
+        does not have it loaded, does not know both sizes, or the node has no GPU (there the whole model is in main memory
+        by design, ADR-0102)."""
+        if not self.gpu_present:
+            return None
+        for name, mem in self.ps_memory.items():
+            if self.same_blob(model, name):
+                return mem["ram_gib"]
+        return None
+
     def foreign_vram_gib(self):
         """VRAM not occupied by Ollama, the agent's own children, or known desktop baseline."""
         if self.vram_used_gib is None:
@@ -508,6 +528,7 @@ class Node(Breaker):
         self.state, self.hot_since, self.calm_since = "offline", None, None
         self.prewarm_after_game = False   # online plans its own prewarming
         self.loaded, self.loaded_digest, self.loaded_ctx, self.loading, self.ram_spill = {}, {}, {}, {}, {}
+        self.ps_memory = {}
         self.vram_last_gib, self.vram_hold_gib, self.vram_hold_until = 0.0, 0.0, 0.0   # offline: tail is irrelevant
         state.MQTT_DIRTY.append(True)
 
@@ -639,6 +660,13 @@ class Node(Breaker):
             "standby_models": sorted(self.standby_models - set(self.models)) if self.can_switch_to_standby else [],
             "models": sorted(self.models), "loaded": {k: round(v, 2) for k, v in self.loaded.items()},
             "ram_spill_gib": {k: round(v, 2) for k, v in self.ram_spill.items()},   # loaded models partly in system RAM
+            # 0.50.0 (ADR-0160): per loaded model size_gib, vram_gib and ram_gib (size - size_vram), None when unknown
+            "loaded_memory": {k: dict(v) for k, v in sorted(self.ps_memory.items())},
+            # 0.50.0 (ADR-0161): the allowlisted settings of the node's Ollama child (None = the agent cannot tell) and
+            # the posture findings on them
+            "ollama_env": dict(self.ollama_env) if self.ollama_env is not None else None,
+            "posture": [{"code": f.code, "severity": f.severity, "risk": f.risk, "text": f.text, "next_step": f.next_step}
+                        for f in self.env_findings],
             "upstream": ({"api": "openai", "releasable": self.upstream_releasable, "state": self.upstream_state or "answering",
                           "last_order": self.upstream_order, "fallback": self.upstream_fallback,
                           "serving": self.upstream_serving or None, "blocked": self.upstream_blocked}
@@ -646,7 +674,7 @@ class Node(Breaker):
             "last_gen": self.last_gen, "last_prompt": self.last_prompt,
             "inflight": self.inflight, "gpu_known": bool(self.gpu_known(now)),
             "gpu_present": self.gpu_present,   # 0.36.0 (ADR-0102): False = the node computes in main memory
-            "gpu_util": self.gpu_util, "implausible_fields": list(self.implausible_fields), "report_mismatch": {k: dict(v) for k, v in self.report_mismatch.items()}, "vram_free_gib": self.vram_free_gib,
+            "gpu_util": self.gpu_util, "implausible_fields": list(self.implausible_fields) + list(self.implausible_ps), "report_mismatch": {k: dict(v) for k, v in self.report_mismatch.items()}, "vram_free_gib": self.vram_free_gib,
             "vram_used_gib": self.vram_used_gib, "vram_total_gib": self.vram_total_gib, "foreign_vram_gib": round(self.foreign_vram_gib(), 2), "children_vram_gib": round(self.children_vram_gib, 2),
             "heartbeat_age_s": round(now - self.hb_ts, 1) if self.hb_ts else None,
             "wol": self.wol, "waker": self.waker, "tunnel": self.tunnel is not None, "tls": self.tls, "fingerprint": self.fp[:16] if self.fp else None, "baseline_gib": round(self.baseline_gib(), 2), "weight": self.weight, "tls_fingerprint": self.tls_fp[:16] if self.tls_fp else None, "last_wake_age_s": round(now - self.last_wake, 1) if self.last_wake else None,
