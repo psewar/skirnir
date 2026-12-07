@@ -10,10 +10,10 @@ python3 /opt/skirnir-router/router.py --check /etc/skirnir-router/config.yaml --
 python3 /opt/skirnir-router/router.py --posture /etc/skirnir-router/config.yaml
 ```
 
-Jede Antwort trägt `X-Skirnir-Request-Id`; dieselbe ID steht im Entscheidungsprotokoll (`/admin/state`, Web-UI *Übersicht*)
+Jede Antwort trägt `X-Skirnir-Request-Id`; dieselbe ID steht im Entscheidungsprotokoll (`/admin/state`, Web-UI *Entscheidungen*, nach der ID filtern)
 und bei Abweisungen im Audit-Log (`client_auth.audit_log`, z. B. `/var/log/skirnir-router/audit.jsonl`).
 
-Was der Router selbst für falsch hält, steht in der Web-UI *Übersicht* unter *Probleme*, in `GET /admin/problems` und als
+Was der Router selbst für falsch hält, steht auf der Startseite der Web-UI unter *Braucht Aufmerksamkeit*, in `GET /admin/problems` und als
 `skirnir_problem` in `/metrics`, mit einem festen Code je Fall ([operations.de.md](operations.de.md#probleme)).
 
 ## Steuer-Port (11435)
@@ -47,7 +47,7 @@ sein Token hat.
 
 | Symptom | Ursache und Abhilfe |
 |---|---|
-| Agent bleibt *wartend* | Noch nicht freigegeben. Den Fingerprint mit `skirnir-agent identity` auf dem Knoten vergleichen (Administrator/root), dann im Tab *Agenten* freigeben. |
+| Agent bleibt *wartend* | Noch nicht freigegeben. Den Fingerprint mit `skirnir-agent identity` auf dem Knoten vergleichen (Administrator/root), dann in der Web-UI unter *Knoten* freigeben. |
 | Agent erscheint gar nicht | Der Tunnel scheitert: `skirnir-agent status`, das Agent-Log (Windows `C:\ProgramData\skirnir-agent\logs\agent.log`, Linux `journalctl -u skirnir-agent`), die Router-Adresse in der Konfiguration und die Firewall für 11435 prüfen. |
 | TLS- oder Zertifikatsfehler auf einem Agenten | Der Knoten vertraut dem Zertifikat des Routers nicht. Ein öffentliches Zertifikat nutzen oder `router.ca_file` auf die private CA setzen ([install-agent.de.md](install-agent.de.md#dem-router-zertifikat-vertrauen)); `skirnir-agent check-config` lehnt eine unbrauchbare CA-Datei ab. |
 | TLS-Fehler in Home Assistant oder anderen Clients | Dieselbe Ursache: Der Client muss dem Zertifikat auf 11434 vertrauen (öffentliches Zertifikat oder die private CA im Zertifikatsspeicher des Clients). |

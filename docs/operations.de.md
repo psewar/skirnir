@@ -4,27 +4,58 @@
 
 ## Web-UI
 
-![Übersicht der Web-UI mit Live-Grafiken und Knotentabelle](../design/ui-uebersicht.png)
+![Startseite der Web-UI: Aufmerksamkeitsband, fünf Kennzahlen, Knotenkarten](../design/ui-uebersicht.png)
 
-*Übersicht in der lokalen Entwicklungsumgebung (`test/dev_env.py`) mit zwei Fake-Knoten und synthetischem Verkehr. Die UI gibt es auf Englisch und Deutsch (Umschalter in der Kopfzeile).*
+*Startseite in der lokalen Entwicklungsumgebung (`test/dev_env.py`) mit Fake-Knoten und synthetischem Verkehr. Die UI gibt es auf Englisch und Deutsch (Umschalter in der Kopfzeile).*
 
 `https://<name>:11435/`, Anmeldung mit einem Benutzer aus `control_auth.users`. Eine Seite ([router/ui.html](../router/ui.html) mit ihrem Skript [router/ui.js](../router/ui.js) und ihren Styles [router/ui.css](../router/ui.css), kein Inline-Skript und kein Inline-Style),
-ohne externe Bibliotheken, sechs Tabs:
+ohne externe Bibliotheken, Schriften oder CDNs. Wie sie aufgebaut ist und warum: [design/control-ui.md](../design/control-ui.md)
+und ADR-0160 bis ADR-0162.
 
-- **Übersicht:** die aktiven **Probleme** (Schwere, Code und Text in der Sprache der UI, [unten](#probleme));
-  Knoten mit Zustand, Breaker, GPU, VRAM, Last und geladenen Modellen; Cloud-Anbieter mit Budgetbalken;
-  Betriebskacheln; letzte Entscheidungen; **Live-Grafiken** (Canvas aus `/metrics`):
-  Anfragen/min, Tokens/s, GPU und VRAM je Knoten, Tage-Verlauf, Latenz-Histogramm, Anteile nach Knoten/Rolle/Client, effektiv
-  genutzte Modelle.
-- **Agenten:** registrierte Agenten mit Fakten, Freigabe, Policy je Knoten (WOL, Gewicht, Busy-Schwellen, GPU-Schutz, MQTT,
-  Auto-Update), hinterlegte Agent-Version und Update-Stand; Punkt am Tab, solange ein Agent auf Freigabe wartet.
-- **Rollen:** Stufen-Editor mit Priorität, Canary, Shadow; **Ausprobieren** (Rolle oder Modell, num_ctx, execution, Datenklasse,
-  Priorität, think) mit Knoten, Stufe, Grund, übersprungenen Stufen, Dauer aufgeteilt in Warteschlange / Modell / Router; **Lasttest**
-  (n Anfragen mit Parallelität c, dazu Sonden mit `interactive`).
-- **Clients:** Karten je Client, Secret erzeugen und rotieren, Quell-IPs, Rollen, Limits.
-- **Modellkatalog:** Gewichte, Kontext-Kosten, VRAM-Bedarf, Tempo, Fähigkeiten, Messen und Benchmark; Cloud-Modelle mit Preisen.
-- **Einstellungen:** alles, was der Router zur Laufzeit liest (Allowlist in [settings.py](../router/skirnir_router/settings.py)),
-  mit config.yaml-Wert, Markierung geänderter Werte und Rücksetzen.
+Die **Startseite** beantwortet „Ist alles in Ordnung, und wenn nicht, wo greife ich ein?“: zuerst, was Aufmerksamkeit
+braucht (aktive **Probleme**, kritische zuerst, in der Sprache der UI, [unten](#probleme), jedes verlinkt auf den Knoten,
+Client, die Rolle, das Modell oder die Einstellung, um die es geht; Agenten, die auf Freigabe warten), sonst eine Zeile,
+dass alles in Ordnung ist; dann fünf Kennzahlen (laufende und wartende Anfragen mit Anfragen/min und Tokens/s,
+Fehleranteil der letzten 30 s und von heute, Cloud-Ausgaben im Monat gegen das Budget, offene und fehlgeschlagene
+Agent- und Ollama-Updates, die Gedächtnis-Outbox), die Knotenkarten und die letzten Ereignisse.
+
+Zehn Bereiche in der Kopfleiste, mit einem Zähler, wo etwas Aufmerksamkeit braucht:
+
+- **Knoten** (`#nodes`, `#node/<name>`, `#updates`): Laufzeitzustand, GPU, VRAM aufgeteilt in Modelle, fremde Nutzung
+  und frei, geladene Modelle; registrierte Agenten mit Fakten, Freigabe, Policy je Knoten (WOL, Gewicht,
+  Busy-Schwellen, GPU-Schutz, MQTT, Auto-Update), Widerrufen und Löschen; *Updates*: hinterlegte Agent-Version,
+  Ollama-Versionsprüfung und Rollout je Knoten.
+- **Rollen** (`#roles`, `#role/<name>`, `#try`): Stufen-Editor mit Priorität, Canary, Shadow; **Ausprobieren** (Rolle oder
+  Modell, num_ctx, execution, Datenklasse, Priorität, think) mit Knoten, Stufe, Grund, übersprungenen Stufen, Dauer
+  aufgeteilt in Warteschlange / Modell / Router; **Lasttest** (n Anfragen mit Parallelität c, dazu Sonden mit
+  `interactive`).
+- **Clients** (`#clients`, `#client/<name>`): Karten je Client, Secret erzeugen und rotieren, Quell-IPs, Rollen, Limits,
+  Statistik.
+- **Modelle** (`#models`, `#model/<name>`): Katalog mit Gewichten, Kontext-Kosten, VRAM-Bedarf, Tempo, Fähigkeiten,
+  Messen und Benchmark; Cloud-Modelle mit Preisen.
+- **Cloud** (`#cloud`): Anbieter, Ausgaben gegen Budget, Breaker, Obergrenzen der Datenklassen.
+- **Verkehr** (`#traffic`): **Live-Grafiken** (Canvas aus `/metrics` und `/admin/usage`): Anfragen/min, Tokens/s, GPU und
+  VRAM je Knoten, Tage-Verlauf, Latenz-Histogramm, Anteile nach Knoten/Rolle/Client, effektiv genutzte Modelle.
+- **Entscheidungen** (`#decisions?q=...&events=1`): das Entscheidungs- und Ereignisprotokoll mit einem Filter, der in der
+  Adresse bleibt.
+- **Einstellungen** (`#settings`, `#settings/<gruppe>`): alles, was der Router zur Laufzeit liest (Allowlist in
+  [settings.py](../router/skirnir_router/settings.py)), mit config.yaml-Wert, Markierung geänderter Werte und Rücksetzen.
+- **System** (`#system`): Kontext-Gateway und Gedächtnis, Betrieb (Nutzung heute, Scheduler, Zulassung, Breaker), Build
+  und Lieferkette, TLS und Client-Authentifizierung.
+
+Jedes Objekt hat eine eigene Adresse im URL-Fragment, so öffnet ein Link in einem Chat oder Ticket genau diesen Knoten,
+Client, diese Rolle, dieses Modell oder Problem (`#problem/<code>`). Die Adressen sind relativ und funktionieren auch
+hinter einem Proxy-Präfix oder Basispfad. Lesezeichen der früheren Tabs (`#uebersicht`, `#agenten`, `#rollen`,
+`#katalog`, `#einstellungen`) öffnen weiterhin den passenden Bereich.
+
+Änderungen an Rollen, Client-Einstellungen, dem Modellkatalog und den Einstellungen sammelt **eine Leiste** am unteren
+Rand (*Speichern & live schalten* oder *Verwerfen*, mit einer Zahl je Bereich); ein Wert, der auf den laufenden Stand
+zurückgesetzt wird, zählt nicht mehr, und wer die Seite mit ungespeicherten Änderungen verlässt, wird vorher gefragt.
+Einen Client anlegen oder löschen, ein Secret erneuern und Knoten-Aktionen wirken sofort. Was löscht, widerruft oder
+ungültig macht, fragt vorher im eigenen Dialog der Seite und nennt die Folge. Farbschema Auto/Hell/Dunkel in der
+Kopfzeile; die Seite funktioniert in Telefonbreite und mit der Tastatur (Sprunglink, sichtbarer Fokus); sie aktualisiert
+sich alle 3 s, ohne Fokus oder Eingaben zu verlieren, und pausiert, solange der Tab verborgen ist. Der Browser behält vier
+Vorlieben in `localStorage` (Sprache, letzter Bereich, Farbschema, Länge des Entscheidungsprotokolls), keine Daten.
 
 Lokal ansehen ohne echte Knoten: `python test/dev_env.py` startet Fake-Knoten, Fake-Cloud, Fake-Agent und den Router ohne TLS
 und Login auf `http://127.0.0.1:21435/`.
@@ -212,7 +243,7 @@ Hand mit dessen Tag starten.
 
 Router 0.3.0, Agent 0.12.0. Läuft Ollama als Kind des Agent-Dienstes, greift der Updater der Tray-App nicht mehr (er läuft
 unter dem Desktop-Benutzer, der Installer ist ein Pro-Benutzer-Installer). Der Router prüft alle paar Stunden das neueste
-Ollama-Release und zeigt es je Knoten im Tab *Agenten*; die Policy *Ollama-Auto-Update* je Knoten lässt die Rollout-Schleife
+Ollama-Release und zeigt es je Knoten unter *Knoten* › *Updates*; die Policy *Ollama-Auto-Update* je Knoten lässt die Rollout-Schleife
 Knoten im Nachtfenster nachziehen (`modes.ollama_update`, Standard 02:00 bis 05:00 Ortszeit des Routers), Kanarienvogel zuerst,
 nur wenn der Knoten frei ist. Der Agent lädt das Release-Archiv (`ollama.exe` plus `lib/ollama`, kein Installer) von seiner
 eigenen festen Quelle und prüft es gegen die `sha256sum.txt` des Releases, während Ollama weiter Anfragen bedient. Erst dann
@@ -235,7 +266,7 @@ nächsten Start des Standby noch einmal; antwortet es dort nicht mit der neuen V
 Update gilt als fehlgeschlagen. Ein Knoten, dessen Ollama der Agent nicht aktualisiert, meldet den Grund
 (`ollama_unmanaged_reason`): `not_a_child` (Ollama ist eine Tray-App oder ein eigener Dienst), `no_ollama` (ein
 OpenAI-kompatibler Server ohne Standby), `update_disabled` (`ollama_update.enabled: false`), `unsupported_platform` (kein
-Archiv, das der Agent installieren kann, vorerst Linux). Der Tab *Agenten* und das HA-Knotenattribut
+Archiv, das der Agent installieren kann, vorerst Linux). Die Knotenansicht der Web-UI und das HA-Knotenattribut
 `ollama_unmanaged_reason` zeigen diesen Code, und ein Auftrag wird damit abgelehnt, auch mit *force*. Agenten vor 0.38.0
 melden keinen Grund; für sie vermutet der Router weiterhin `tray` aus `ollama_managed: false` (Altlast).
 

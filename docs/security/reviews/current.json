@@ -2,37 +2,67 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "95582e9fdae7df956bcfd11626bdfa69fb866505",
- "change_digest": "21dad65b8c9f0d4be3e36b80e819def4eb6cb0138f82ec0190a1a57bca29c383",
+ "base_sha": "a6bc1eafd0f413637b90b58cb27916e0b4409d62",
+ "change_digest": "7ef0ba8bde52b1a76df975cfc61e9bdcbfab31479f2dac724760a9d766981d9f",
  "reviewed_paths": [
-  "router/compose.yaml",
-  "docs/security/reviews/current.json",
-  "test/check_pinned_references.py",
-  ".github/dependabot.yml"
+  "CHANGELOG.md",
+  "README.de.md",
+  "README.md",
+  "design/control-ui.md",
+  "design/ui-uebersicht.png",
+  "docs/adr/0160-the-control-ui-is-a-start-page-with-deep-links.md",
+  "docs/adr/0161-the-control-ui-builds-its-markup-from-dom-nodes.md",
+  "docs/adr/0162-the-control-ui-saves-configuration-changes-from-one-bar.md",
+  "docs/adr/README.md",
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md",
+  "docs/troubleshooting.de.md",
+  "docs/troubleshooting.md",
+  "router/skirnir_router/common.py",
+  "router/ui.css",
+  "router/ui.html",
+  "router/ui.js",
+  "test/selftest_browser.py",
+  "docs/security/reviews/current.json"
  ],
  "risk_ids": [
-  "TM-16"
+  "TM-03"
  ],
  "boundaries": [
-  "B9"
+  "B2"
  ],
- "summary": "Dependabot update of the pinned digest of postgres:19-trixie in router/compose.yaml; the tag stays the same and the reference stays pinned by digest (ADR-0055). It is the optional PostgreSQL service of the router's compose file (profile sessions, off by default; a single host can use SQLite instead, ADR-0114). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e equals the one Docker Hub reports for the official image postgres:19-trixie (tag active, pushed 2026-11-26), so the pin names the official rebuild of the same tag. Nothing else changes in the file: no new port, volume, environment variable, user or capability.",
+ "summary": "Rebuild of the control UI (router 0.50.0; ADR-0160, ADR-0161, ADR-0162, proposed): router/ui.js rewritten, router/ui.html and router/ui.css changed, version bump, docs, ADRs, threat model and risk register text, test/selftest_browser.py rewritten. No server-side code path changes: admin.py, app.py, browser_headers.py, auth, CSRF and the admin API are untouched; the only Python change is VERSION. Inspected surface (B2, TM-03): (1) XSS: every element is created by h() with document.createElement; child strings become text nodes via createTextNode; there is no innerHTML/outerHTML/insertAdjacentHTML/document.write/DOMParser in ui.js. Attribute names come only from object literals in the code, never from data; h() refuses on*, style, href, src, srcdoc, action, formaction and xlink:href before the generic setAttribute, links are set only from href() (relative '#view/arg' fragments, parts encodeURIComponent-ed), morph() copies attributes only from a node h() built, and translateDom() sets only title/placeholder/aria-label of the static frame. Data in attribute values (title, value, aria-label, id, data-args) cannot run as script under setAttribute. (2) Actions: the ADR-0128 dispatcher is unchanged (one capturing listener per event type, Object.hasOwn(ACTIONS, name)); action names are code literals, arguments are JSON in data-args and only used as data. (3) Requests: one fetch(BASE + path) site; BASE is derived from location.pathname, so requests stay on the page's origin and prefix; every non-GET /admin/ request carries X-Skirnir-UI: 1 as before; interpolated paths (client tokens, node actions) use encodeURIComponent, so a name cannot redirect a request to another admin route. (4) Routing: the fragment is parsed with a pattern check before decodeURIComponent, unknown views fall back to the start page, route arguments are compared or looked up with Object.hasOwn and only rendered as text; a crafted link can choose which object is shown, nothing else. (5) Storage: localStorage holds language, last route, theme and decision count; each is validated on read (language and theme against fixed lists, route through parseHash, count through Number); no token or configuration is stored. A new client secret stays in page memory as before and is copied only on a user click through navigator.clipboard. (6) Confirmations use the page's own <dialog>; no window.confirm/alert/prompt; nothing opens a window or leaves the page. (7) CSP unchanged (script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'); no inline script or style, no external origin in ui.html/ui.js/ui.css. Public data: the screenshot and docs use only the synthetic dev router (fake nodes big/small/spare, loopback, test model names).",
  "findings": [],
  "tests": [
   {
-   "command": "Docker Hub registry lookup of library/postgres:19-trixie",
+   "command": "python test/selftest_browser.py",
    "result": "passed",
-   "evidence": "hub.docker.com tag API: digest sha256:4ea94de574c1... equals the pinned digest; tag_status active."
+   "evidence": "16 tests: headers/CSP/CORS as before, plus DOM-node rules (no parser sinks, refused attributes, links only from href(), computed setAttribute only in h()/morph()/translateDom()), actions, routes, requests below the page, save bar and dialog, translations complete."
   },
   {
-   "command": "CI 'Router container image' and 'Session store PostgreSQL integration' on the Dependabot commit",
+   "command": "mutation run of selftest_browser.py against modified copies of ui.js",
    "result": "passed",
-   "evidence": "passed; note that neither starts this compose service: the container job starts only the router, and the PostgreSQL job uses its own service image."
+   "evidence": "11 injected violations (innerHTML, href key, setAttribute onerror, unknown action, unknown route, confirm(), untranslated text, undefined utility class, second fetch, request to /api/chat, second save button) each made the matching test fail."
   },
   {
-   "command": "python test/check_pinned_references.py",
+   "command": "manual check in a browser against the synthetic local dev router",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "every view and action at desktop and 375 px width; markup typed into a client note rendered as text; X-Skirnir-UI header present on POST and DELETE; no console errors."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "338 passed, 0 failures."
+  },
+  {
+   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
+   "result": "passed",
+   "evidence": "107 of 107 commands passed (every selftest_*.py and check_*.py named in the workflows; check_public_changes.py run separately below)."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -46,6 +76,8 @@
   }
  ],
  "limitations": [
-  "The image was not started locally; CI's container job builds and starts the router image."
+  "The browser checks were manual; CI checks the DOM rules statically from the source, not in a browser.",
+  "Copy to clipboard needs a real user gesture and was not exercised end to end in the pane.",
+  "Existing residual TM-03 risks (same-origin compromise, stolen admin credentials) are unchanged and out of scope."
  ]
 }

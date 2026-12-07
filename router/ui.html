@@ -3,166 +3,56 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Skirnir</title>
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="stylesheet" href="ui.css">
 </head>
 <body>
-<header>
-  <img src="skirnir.png" alt="Skirnir">
-  <h1>Skirnir</h1>
-  <span class="muted" id="hdr">…</span>
-  <span class="muted ml-auto">HA spricht <code>https://router.example.net:11434</code> · Rollen erscheinen dort als <code>&lt;rolle&gt;:latest</code></span>
-  <span class="lang" id="lang" title="Sprache / Language"><button class="small" data-lang="de" data-click="setLang" data-arg="de">DE</button>|<button class="small" data-lang="en" data-click="setLang" data-arg="en">EN</button></span>
+<!-- Control UI (design/control-ui.md, ADR-0160..0162). Static frame only; ui.js builds every view from DOM nodes (ADR-0161). -->
+<button class="skip" data-click="skipToMain">Zum Inhalt springen</button>
+<header class="top">
+  <a class="brand" href="#overview"><img src="skirnir.png" alt="" width="32" height="32"><span>Skirnir</span></a>
+  <span class="live" id="live"><span class="dot"></span><span id="live-text">Lädt …</span></span>
+  <span class="meta" id="meta"></span>
+  <span class="tools">
+    <button class="small" id="theme" data-click="cycleTheme" title="Farbschema: Auto / Hell / Dunkel">Auto</button>
+    <span class="lang" id="lang" title="Sprache / Language"><button class="small" data-lang="de" data-click="setLang" data-arg="de">DE</button><button class="small" data-lang="en" data-click="setLang" data-arg="en">EN</button></span>
+  </span>
 </header>
-<nav class="tabs" id="tabs">
-  <button data-tab="uebersicht" data-click="showTab" data-arg="uebersicht">Übersicht</button>
-  <button data-tab="agenten" data-click="showTab" data-arg="agenten">Agenten<span class="dot" hidden>●</span></button>
-  <button data-tab="rollen" data-click="showTab" data-arg="rollen">Rollen<span class="dot" hidden>●</span></button>
-  <button data-tab="clients" data-click="showTab" data-arg="clients">Clients<span class="dot" hidden>●</span></button>
-  <button data-tab="katalog" data-click="showTab" data-arg="katalog">Modellkatalog<span class="dot" hidden>●</span></button>
-  <button data-tab="einstellungen" data-click="showTab" data-arg="einstellungen">Einstellungen<span class="dot" hidden>●</span></button>
+<nav class="nav" id="nav" aria-label="Bereiche">
+  <a href="#overview" data-nav="overview">Übersicht<span class="nb" data-badge="overview" hidden></span></a>
+  <a href="#nodes" data-nav="nodes">Knoten<span class="nb" data-badge="nodes" hidden></span></a>
+  <a href="#roles" data-nav="roles">Rollen<span class="nb" data-badge="roles" hidden></span></a>
+  <a href="#clients" data-nav="clients">Clients<span class="nb" data-badge="clients" hidden></span></a>
+  <a href="#models" data-nav="models">Modelle<span class="nb" data-badge="models" hidden></span></a>
+  <a href="#cloud" data-nav="cloud">Cloud<span class="nb" data-badge="cloud" hidden></span></a>
+  <a href="#traffic" data-nav="traffic">Verkehr</a>
+  <a href="#decisions" data-nav="decisions">Entscheidungen</a>
+  <a href="#settings" data-nav="settings">Einstellungen<span class="nb" data-badge="settings" hidden></span></a>
+  <a href="#system" data-nav="system">System<span class="nb" data-badge="system" hidden></span></a>
 </nav>
-<main id="main" data-active="uebersicht">
-  <section class="wide" data-tab="uebersicht">
-    <h2>Probleme <span class="muted fw-normal">– dieselben wie das HA-Attribut problems und skirnir_problem in /metrics</span></h2>
-    <ul class="problems" id="problems"><li class="muted">–</li></ul>
-  </section>
-  <section class="wide" data-tab="uebersicht">
-    <h2>Context Gateway / Memory</h2>
-    <div class="tiles" id="context-services"><span class="muted">Status wird geladen / loading status</span></div>
-    <h2>Live <span class="muted fw-normal">– aus <code>/metrics</code> alle 3 s; Verläufe der letzten 10 Minuten entstehen im Browser, „gesamt“ = seit Beginn der Aufzeichnung (metrics.json, überlebt Neustarts), Tage aus usage.json</span></h2>
-    <div class="tiles" id="live">
-      <div class="tile"><h4>Anfragen / min</h4><div class="big" id="lv-rpm">–</div><canvas class="spark" id="sp-rpm"></canvas></div>
-      <div class="tile"><h4>Antwort-Tokens / s</h4><div class="big" id="lv-tps">–</div><canvas class="spark" id="sp-tps"></canvas></div>
-      <div class="tile"><h4>GPU-Auslastung %</h4><div class="legend" id="lv-gpu">–</div><canvas class="spark" id="sp-gpu"></canvas></div>
-      <div class="tile"><h4>VRAM frei GiB</h4><div class="legend" id="lv-vram">–</div><canvas class="spark" id="sp-vram"></canvas></div>
-      <div class="tile"><h4>Laufend · wartend</h4><div class="big" id="lv-inflight">–</div><canvas class="spark" id="sp-inflight"></canvas></div>
-    </div>
-    <div class="charts">
-      <div class="tile"><h4>Anfragen je Tag <span class="muted">– 30 Tage, Fehler rot, Linie = Tokens (k)</span></h4><canvas class="chart" id="ch-days"></canvas></div>
-      <div class="tile"><h4>Antwortzeiten gesamt <span class="muted">– Sekunden je Anfrage</span></h4><canvas class="chart" id="ch-dur"></canvas></div>
-      <div class="tile"><h4>Anfragen gesamt nach Knoten</h4><canvas class="chart" id="ch-node"></canvas></div>
-      <div class="tile"><h4>… nach Rolle</h4><canvas class="chart" id="ch-role"></canvas></div>
-      <div class="tile"><h4>… nach Client</h4><canvas class="chart" id="ch-client"></canvas></div>
-      <div class="tile"><h4>Tempo je Modell <span class="muted">– EWMA tok/s, Modell @ Knoten</span></h4><canvas class="chart" id="ch-tps"></canvas></div>
-      <div class="tile span-all"><h4>Effektiv genutzte Modelle <span class="muted">– Anfragen/min je konkretem Modell, letzte 10 Minuten, gestapelt; Legende = Anteil im 30-s-Fenster</span></h4><div class="legend" id="lv-models">–</div><canvas class="chart" id="ch-models"></canvas></div>
-      <div class="tile"><h4>Anfragen gesamt nach Modell</h4><canvas class="chart" id="ch-model-share"></canvas></div>
-      <div class="tile"><h4>Antwort-Tokens gesamt nach Modell</h4><canvas class="chart" id="ch-model-tokens"></canvas></div>
-    </div>
-  </section>
-
-  <section class="wide" data-tab="uebersicht">
-    <h2>Knoten</h2>
-    <table id="nodes"><thead><tr><th>Knoten</th><th>Zustand</th><th>GPU</th><th>VRAM frei / fremd</th><th title="laufende Anfragen / Admission-Grenze · wartende">Last</th><th>Geladen</th><th>Modelle (grün = geladen)</th></tr></thead><tbody></tbody></table>
-    <h2 class="mt-14">Cloud-Anbieter <span class="muted fw-normal">– Modelle im Katalog (<span class="cloudc">☁</span>), Stufe nur in Rollen, die es erlauben; Datenklasse, Credential-Scan und Budget begrenzen (README „Cloud")</span></h2>
-    <table id="cloud"><thead><tr><th>Anbieter</th><th>Status</th><th>Modelle</th><th>Ausgaben Monat / Budget</th><th>Breaker</th><th>Region · Datenklasse max.</th></tr></thead><tbody></tbody></table>
-  </section>
-
-  <section class="wide" data-tab="agenten">
-    <h2>Registrierte Agenten <span class="muted fw-normal">– jeder Agent meldet sich mit seinem Schlüssel; neue warten hier auf Freigabe. Fakten (GPU, VRAM, MAC) kommen vom Agenten, Policy (WOL, Gewicht, MQTT, gleichzeitige Anfragen) setzt du hier</span></h2>
-    <div class="muted m-4-0-6" id="agentUpdate"></div>
-    <div class="muted m-4-0-6" id="ollamaUpdate"></div>
-    <table id="registry"><thead><tr><th>Knoten</th><th>Status</th><th>Rechner</th><th>GPU / VRAM</th><th>MAC (WOL)</th><th title="Desktop-Grundverbrauch ohne Ollama: gelernter Median; Policy-Wert überschreibt">Baseline</th><th>Policy</th><th></th></tr></thead><tbody></tbody></table>
-  </section>
-
-  <section data-tab="rollen">
-    <h2>Rollen <span class="muted fw-normal">– Rangliste für Kaltstarts und Qualitätsobergrenze; ein geladenes Modell der Liste gewinnt (<em>warm zuerst</em>), Rang-1 wird nach einer Spielphase wieder vorgeladen; <em>busy_ok</em> darf auf einem Spiel-Rechner laufen; <span class="cloudc">☁</span> = Cloud-Stufe</span></h2>
-    <div id="roles"></div>
-    <div class="row">
-      <input type="text" id="newRole" placeholder="neue Rolle, z. B. vision" class="w-200">
-      <button data-click="addRole">+ Rolle</button>
-      <label class="ml-auto"><input type="checkbox" id="exposeConcrete"> konkrete Modellnamen auch in HA anbieten</label>
-    </div>
-    <div class="row">
-      <button class="primary" data-click="save">Speichern &amp; live schalten</button>
-      <span id="msg"></span>
-    </div>
-  </section>
-
-  <section data-tab="rollen">
-    <h2>Ausprobieren</h2>
-    <div class="row">
-      <select id="tryModel" class="w-220"></select>
-      <input type="number" id="tryCtx" placeholder="num_ctx (optional)" class="w-140">
-      <select id="tryExec" class="w-150" title="routing.execution: auto = Rollenreihenfolge, local = nie Cloud, cloud = Cloud-Stufen zuerst"><option value="">execution: auto</option><option value="local">execution: local</option><option value="cloud">execution: cloud</option></select>
-      <select id="tryClass" class="w-170" title="routing.data_class: Deklaration; Cloud nur bis zur konfigurierten Grenze"></select>
-      <select id="tryPrio" class="w-150" title="routing.priority"><option value="">Priorität: Rolle</option><option value="interactive">interactive</option><option value="normal">normal</option><option value="batch">batch</option></select>
-      <label class="muted" title="thinking-Modelle (glm, qwen3.6, gpt-oss, granite) erzeugen sonst hunderte unsichtbare Denk-Token vor der Antwort"><input type="checkbox" id="tryThink"> Nachdenken (think)</label>
-      <button class="primary" data-click="tryIt">Senden</button>
-    </div>
-    <textarea id="tryPrompt" rows="3" class="w-full">Antworte in einem Satz: Was ist ein Router?</textarea>
-    <pre id="tryOut" class="muted">Ergebnis erscheint hier: gewählter Knoten, Stufe, Modell, Kontext, Dauer, übersprungene Stufen mit Grund, Antwort.</pre>
-    <h2 class="mt-14">Lasttest <span class="muted fw-normal">– Modell und Prompt von oben, n Anfragen mit Parallelität c durch den Router; Sonden mit Priorität <em>interactive</em> alle 2 s zeigen, ob Sprachbefehle den Stau überholen</span></h2>
-    <div class="row">
-      <label class="muted">n <input type="number" id="ltN" value="60" min="1" max="300" class="w-70"></label>
-      <label class="muted">parallel <input type="number" id="ltC" value="6" min="1" max="16" class="w-60"></label>
-      <label class="muted" title="alle 2 s eine Anfrage mit routing.priority interactive - ihre Wartezeit im Vergleich zeigt die Prioritätswirkung"><input type="checkbox" id="ltProbe" checked> Priorität prüfen</label>
-      <button class="primary" id="ltBtn" data-click="loadTest">Lasttest starten</button>
-      <span class="muted" id="ltMsg"></span>
-    </div>
-    <pre id="ltOut" class="muted">Durchsatz, Latenz (Median / p95 / max), Wartezeit normal vs. interactive, Modellzeit, Verteilung auf Knoten.</pre>
-  </section>
-
-  <section class="wide" data-tab="clients">
-    <h2>Clients <span class="muted fw-normal">– wer den API-Port 11434 rufen darf. Identität über Secret (Bearer) und/oder Quell-IP; Rollen, Datenklasse und Cloud-Freigabe je Client. Ein neues Secret zeigt der Router genau einmal im Klartext, gespeichert wird nur der Hash</span></h2>
-    <div class="newclient">
-      <input type="text" id="ncName" placeholder="neuer Client, z. B. pi-voice (a-z, 0-9, -, _)">
-      <input type="text" id="ncIp" placeholder="Quell-IP(s), optional, Komma-getrennt">
-      <input type="text" id="ncNote" placeholder="Notiz, optional">
-      <button class="primary" data-click="addClient">+ Client anlegen &amp; Secret erzeugen</button>
-    </div>
-    <div class="settings" id="clients"></div>
-    <div class="row mt-10">
-      <button class="primary" data-click="save">Speichern &amp; live schalten</button>
-      <span id="cmsg" class="muted"></span>
-    </div>
-  </section>
-
-  <section class="wide" data-tab="katalog">
-    <h2>Modellkatalog <span class="muted fw-normal">– lokale Modelle messen und benchmarken, Cloud-Modelle mit Preisen pflegen</span></h2>
-    <p class="muted m-0-0-8">
-      <b>VRAM-Bedarf = Gewichte + Kontext-Kosten × Kontextgröße + <span id="ovh">0.8</span> GiB Reserve</b>. Gemessen wird bei 8k und 32k Kontext auf einem freien Knoten.
-      Cloud-Modelle (<span class="cloudc">☁</span>) brauchen kein VRAM; ihre Preise (je 1 Mio. Tokens) speisen Budget und Usage.
-    </p>
-    <div class="newmodel" id="newModel" title="Cloud-Modell in den Katalog aufnehmen: Name im Router (z. B. openai:gpt-5.4), Anbieter, Name beim Anbieter (leer = Teil nach dem Doppelpunkt), Preise je 1 Mio. Tokens, Kontext">
-      <input type="text" id="nmName" placeholder="☁ neues Cloud-Modell, z. B. openai:gpt-5.4">
-      <select id="nmProv"></select>
-      <input type="text" id="nmPM" placeholder="Name beim Anbieter (optional)">
-      <input type="number" id="nmIn" placeholder="in /1M" step="0.01" min="0">
-      <input type="number" id="nmOut" placeholder="out /1M" step="0.01" min="0">
-      <input type="number" id="nmCtx" placeholder="Kontext" step="1000" min="1000">
-      <span><label class="muted" title="think: false -> reasoning_effort minimal"><input type="checkbox" id="nmReason" checked> reasoning</label> <button class="small" data-click="addCloudModel">+ aufnehmen</button></span>
-    </div>
-    <div class="row"><button class="primary" data-click="save">Speichern &amp; live schalten</button><span id="kmsg" class="muted"></span></div>
-    <table id="models"><thead><tr><th>Modell</th><th title="Speicher des Modells ohne Kontext">Gewichte</th><th title="Zuwachs pro 1000 Token Kontext (KV-Cache)">Kontext-Kosten</th><th title="Gewichte + Kontext + Reserve; bei Cloud: Preis in / out">VRAM @8k / @32k / @64k</th><th>Quelle</th><th title="Benchmark: gen tok/s · prompt tok/s · TTFT | passiv: EWMA der letzten Anfragen · Fehlerrate">Tempo (warm)</th><th>Capabilities</th><th>Knoten</th><th></th></tr></thead><tbody></tbody></table>
-  </section>
-
-  <section class="wide" data-tab="einstellungen">
-    <h2>Einstellungen <span class="muted fw-normal">– alles, was der Router zur Laufzeit liest; <span class="acc">blau</span> = in der UI geändert (roles.yaml), ↺ = zurück auf config.yaml. Ports, TLS, Logins, MQTT, Identitäten (Tokens/IP) und Anbieter-Endpunkte bleiben Deploy-Sache</span></h2>
-    <div class="settings" id="settings"></div>
-    <div class="row mt-10">
-      <button class="primary" data-click="save">Speichern &amp; live schalten</button>
-      <span id="smsg" class="muted"></span>
-    </div>
-  </section>
-
-  <section class="wide" data-tab="uebersicht">
-    <h2>Betrieb <span class="muted fw-normal">– Nutzung heute, Warteschlange, Scheduler, Build</span></h2>
-    <div class="tiles" id="ops"></div>
-  </section>
-
-  <section class="wide" data-tab="uebersicht">
-    <h2>Letzte Entscheidungen <span class="muted fw-normal">– <span class="cloudc">☁</span> Cloud · 🐤 Canary · 👥 Client · Grund: warm-first / rank / affinity / canary / cloud</span></h2>
-    <div class="dec-ctl">
-      <label>Umfang <select id="decN" data-change="setDecN"><option>50</option><option>200</option><option>500</option><option>1000</option><option>2000</option></select></label>
-      <label><input type="checkbox" id="decEventsOnly" data-change="renderDecisions"> nur Ereignisse (ohne Routen)</label>
-      <label>Filter <input type="text" id="decFilter" placeholder="z. B. gpu_guard, busy, gpu-desktop" data-input="renderDecisions"></label>
-      <span class="muted" id="decCount"></span>
-    </div>
-    <div class="decisions" id="decisions"></div>
-  </section>
+<main id="main" tabindex="-1">
+  <div id="view"><p class="muted">Lädt …</p></div>
 </main>
+<footer class="savebar" id="savebar" hidden>
+  <span class="pending" id="pending"></span>
+  <span class="actions">
+    <button data-click="discard">Verwerfen</button>
+    <button class="primary" data-click="save">Speichern &amp; live schalten</button>
+  </span>
+</footer>
+<div class="notices" id="notices" aria-live="polite"></div>
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <form method="dialog">
+    <h2 id="dlg-title"></h2>
+    <p id="dlg-text"></p>
+    <div class="row end">
+      <button value="cancel" autofocus>Abbrechen</button>
+      <button value="ok" id="dlg-ok" class="danger">OK</button>
+    </div>
+  </form>
+</dialog>
 <script src="ui.js"></script>
 </body>
 </html>

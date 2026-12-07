@@ -10,10 +10,10 @@ python3 /opt/skirnir-router/router.py --check /etc/skirnir-router/config.yaml --
 python3 /opt/skirnir-router/router.py --posture /etc/skirnir-router/config.yaml
 ```
 
-Every response carries `X-Skirnir-Request-Id`; the same id is in the decision log (`/admin/state`, web UI *Overview*) and,
+Every response carries `X-Skirnir-Request-Id`; the same id is in the decision log (`/admin/state`, web UI *Decisions*, filter by the id) and,
 for refusals, in the audit log (`client_auth.audit_log`, e.g. `/var/log/skirnir-router/audit.jsonl`).
 
-What the router itself considers wrong is listed in the web UI *Overview* under *Problems*, in `GET /admin/problems` and as
+What the router itself considers wrong is listed on the start page of the web UI under *Needs attention*, in `GET /admin/problems` and as
 `skirnir_problem` in `/metrics`, with a fixed code per case ([operations.md](operations.md#problems)).
 
 ## Control port (11435)
@@ -46,7 +46,7 @@ In observe mode unknown callers are served and logged as `auth_missing`; switch 
 
 | Symptom | Cause and fix |
 |---|---|
-| Agent stays *pending* | Not approved yet. Compare the fingerprint with `skirnir-agent identity` on the node (administrator/root), then approve in the *Agents* tab. |
+| Agent stays *pending* | Not approved yet. Compare the fingerprint with `skirnir-agent identity` on the node (administrator/root), then approve under *Nodes* in the web UI. |
 | Agent does not appear at all | Tunnel fails: check `skirnir-agent status`, the agent log (Windows `C:\ProgramData\skirnir-agent\logs\agent.log`, Linux `journalctl -u skirnir-agent`), the router address in the configuration and the firewall for 11435. |
 | TLS or certificate errors on an agent | The node does not trust the router's certificate. Use a public certificate, or set `router.ca_file` to the private CA ([install-agent.md](install-agent.md#trusting-the-routers-certificate)); `skirnir-agent check-config` refuses an unusable CA file. |
 | TLS errors in Home Assistant or other clients | Same cause: the client must trust the certificate on 11434 (public certificate, or the private CA in the client's trust store). |

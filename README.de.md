@@ -50,8 +50,9 @@ und [Anleitung für PR-Review/CI](design/continuous-security-review.md). Jeder P
   in die Cloud.
 - **Client-Identitäten** auf dem Inferenz-Port (Bearer, Basic, Quell-IP), Rollen- und Modellsperren, Rate Limit, Audit-Log.
 - **Beobachtbar:** Prometheus-Endpunkt mit Problemen als alarmierbaren Metriken, Nutzung je Tag und Client,
-  Entscheidungsprotokoll, Home-Assistant-Gerät per MQTT-Discovery, Web-UI mit Live-Grafiken, Katalog, Rollen-Editor,
-  Probierfeld und Lasttest.
+  Entscheidungsprotokoll, Home-Assistant-Gerät per MQTT-Discovery, Web-UI mit einer Startseite dessen, was
+  Aufmerksamkeit braucht, einem Link für jeden Knoten, Client, jede Rolle und jedes Problem, Live-Grafiken, Katalog,
+  Rollen-Editor, Probierfeld und Lasttest.
 - **Betriebsfest:** Config-Schema mit Vorschlägen bei Tippfehlern, Idempotency-Key, Canary- und Shadow-Stufen je Rolle,
   Deploy-Manifest mit SHA-256, Ollama-Versionen und Modell-Digests je Knoten.
 - **TLS auf jeder Strecke**, sobald konfiguriert (siehe [Sicherheit](#sicherheit-das-wichtigste)), ein Prozess, ein Event-Loop,
@@ -92,7 +93,7 @@ python test/run_tests.py     # einmal: erzeugt das selbstsignierte test/test-cer
 python test/dev_env.py       # Fake-Knoten, Fake-Cloud, Fake-Agent und Router; http://127.0.0.1:21435/ öffnen
 ```
 
-Diese Umgebung läuft ohne TLS und ohne Login; der Fake-Agent `big` wartet im Tab *Agenten* auf Freigabe.
+Diese Umgebung läuft ohne TLS und ohne Login; der Fake-Agent `big` wartet unter *Knoten* auf Freigabe.
 
 **2. Router installieren** unter Debian oder Ubuntu (Python 3.11 oder neuer), aus einem Klon oder Release:
 
@@ -125,7 +126,7 @@ laden: `ollama pull qwen3:8b`. Den Agenten aus dem [Release](https://github.com/
 Der Knoten muss dem Zertifikat des Routers vertrauen (ein öffentliches oder eine private CA in `router.ca_file`).
 Einzelheiten: [docs/install-agent.de.md](docs/install-agent.de.md).
 
-**4. Knoten freigeben.** Er erscheint in der Web-UI im Tab *Agenten* als wartend. Auf dem Knoten `skirnir-agent identity`
+**4. Knoten freigeben.** Er erscheint in der Web-UI unter *Knoten* als wartend. Auf dem Knoten `skirnir-agent identity`
 ausführen (als Administrator bzw. root) und nur freigeben, wenn der Fingerprint mit dem in der UI übereinstimmt.
 
 **5. Erste Anfrage** mit dem Client-Token aus Schritt 2, OpenAI-kompatibel:
