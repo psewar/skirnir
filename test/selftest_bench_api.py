@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "router"))
-from skirnir_router import admin, app, auth, config, perf, state  # noqa: E402
+from skirnir_router import admin, app, auth, config, nodes, perf, state  # noqa: E402
 from skirnir_router.outcome import failed  # noqa: E402
 
 EXAMPLE = os.path.join(HERE, "..", "router", "config.example.yaml")
@@ -77,6 +77,83 @@ class MeasureContextsTests(unittest.TestCase):
         self.assertIn("reports no GPU values", answer["error"])
         status, answer, spawned = self.measure({"model": MODEL}, node(gpu=False))   # without contexts: the /api/ps path
         self.assertEqual((status, answer["real"], answer["contexts"], spawned), (200, False, [8192, 32768], [()]))
+
+
+class OpenAINodeTests(unittest.TestCase):
+    """ADR-0170: measuring and benchmarking speak Ollama's API. A model that only an OpenAI-compatible server serves is
+    refused with 409 and `reason: openai_upstream` before anything starts; a node that has the model through Ollama is
+    chosen in its place, also over a larger card behind an OpenAI-compatible server."""
+    SERVER, STANDBY = "example-server-model", "example-standby:4b"
+
+    def setUp(self):
+        self.previous, self.nodes = state.CFG, dict(state.NODES)
+        self.measuring, self.benching = dict(state.MEASURING), dict(state.BENCHING)
+        state.MEASURING.clear()
+        state.BENCHING.clear()
+        state.NODES.clear()
+        state.CFG = SimpleNamespace(roles={"example": {"tiers": [{"model": MODEL, "num_ctx": 8192}]}})
+        self.server = self.add(nodes.Node("example-server", {"upstream_api": "openai", "vram_total_gib": 48}),
+                               {self.SERVER: f"openai:{self.SERVER}", MODEL: f"openai:{MODEL}"})
+        self.ollama = self.add(nodes.Node("example-ollama", {"vram_total_gib": 16}), {MODEL: "sha256:example"})
+
+    def tearDown(self):
+        state.CFG = self.previous
+        for live, saved in ((state.NODES, self.nodes), (state.MEASURING, self.measuring), (state.BENCHING, self.benching)):
+            live.clear()
+            live.update(saved)
+
+    @staticmethod
+    def add(n, digests):
+        n.state, n.models, n.digest_of = "free", set(digests), dict(digests)
+        state.NODES[n.name] = n
+        return n
+
+    def call(self, handler, body):
+        """(status, answer, spawned node names) of a handler with this body; nothing runs."""
+        spawned = []
+
+        def spawn(coroutine):
+            spawned.append(coroutine.cr_frame.f_locals["node"].name)
+            coroutine.close()
+
+        with patch.object(perf, "read_json", AsyncMock(return_value=body)), patch.object(state, "spawn", spawn):
+            response = asyncio.run(handler(SimpleNamespace()))
+        import json
+        return response.status, json.loads(response.body), spawned
+
+    def test_a_model_only_an_openai_compatible_server_has_is_refused_with_the_reason(self):
+        for handler, what in ((perf.handle_measure, "measurement"), (perf.handle_bench, "benchmark")):
+            with self.subTest(what=what):
+                status, answer, spawned = self.call(handler, {"model": self.SERVER})
+                self.assertEqual((status, answer["reason"], answer["nodes"], spawned),
+                                 (409, perf.OPENAI_UPSTREAM, ["example-server"], []))
+                self.assertIn(f"the {what} needs Ollama's API", answer["error"])
+                self.assertEqual((state.MEASURING, state.BENCHING), ({}, {}))
+
+    def test_the_held_servers_model_is_refused_while_the_standby_ollamas_own_are_measured(self):
+        self.server.upstream_serving = nodes.openai_node_serving_ollama
+        self.add(self.server, {self.SERVER: f"openai:{self.SERVER}", self.STANDBY: "sha256:standby"})
+        self.assertTrue(self.server.serves_openai(self.SERVER) and not self.server.serves_openai(self.STANDBY))
+        status, answer, spawned = self.call(perf.handle_measure, {"model": self.SERVER})
+        self.assertEqual((status, answer["reason"], spawned), (409, perf.OPENAI_UPSTREAM, []))
+        status, answer, spawned = self.call(perf.handle_measure, {"model": self.STANDBY})
+        self.assertEqual((status, answer["node"], spawned), (200, "example-server", ["example-server"]))
+
+    def test_a_node_with_the_model_through_ollama_is_chosen_over_a_larger_openai_server(self):
+        for handler in (perf.handle_measure, perf.handle_bench):
+            with self.subTest(handler=handler.__name__):
+                status, answer, spawned = self.call(handler, {"model": MODEL})
+                self.assertEqual((status, answer["node"], spawned), (200, "example-ollama", ["example-ollama"]))
+                status, answer, spawned = self.call(handler, {"model": MODEL, "node": "example-server"})
+                self.assertEqual((status, answer["reason"], answer["nodes"], spawned),
+                                 (409, perf.OPENAI_UPSTREAM, ["example-server"], []))
+
+    def test_a_busy_ollama_node_is_still_the_old_answer_not_the_openai_refusal(self):
+        self.ollama.inflight = 1
+        status, answer, spawned = self.call(perf.handle_measure, {"model": MODEL})
+        self.assertEqual((status, spawned), (409, []))
+        self.assertNotIn("reason", answer)
+        self.assertIn("no free node without running requests", answer["error"])
 
 
 class RolesTests(unittest.TestCase):
