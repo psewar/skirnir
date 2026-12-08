@@ -171,7 +171,7 @@ first answer of a cold load and a stream already opened for keep-alive pings can
 carries `X-Skirnir-Think`, the value the serving model got ([reasoning levels](#reasoning-levels), router 0.53.0). With the
 [answer retry](configuration.md#roles-and-tiers) on for the role (router 0.55.0,
 [ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md)), an answer the router judged failed carries
-`X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), and the answer of a retry on a later tier
+`X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`, since router 0.56.0 `format_invalid`), and the answer of a retry on a later tier
 carries `X-Skirnir-Retry: <code>` with the code of the answer it replaced; `-Model` and `-Tier` are then the retry's.
 The `routing` block in the
 body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`, `think`,
