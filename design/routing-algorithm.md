@@ -398,6 +398,9 @@ Heute misst der Router selbst (`POST /admin/measure`, seit 0.3.5 mit den GPU-Wer
 `size_vram`): je Kontext alles entladen, laden, den echten Zuwachs lesen, bei 8k, 32k, jedem Kontext einer Rolle und seit
 0.43.1 den angefragten `contexts` ([ADR-0146](../docs/adr/0146-a-measurement-takes-the-contexts-the-caller-names.md)),
 damit ein Kandidat ohne vorübergehende Rolle dort gemessen wird, wo er liefe. Ergebnis im Katalog: `vram_real_gib` je Kontext.
+Gemessen und gebencht wird nur, wo ein Knoten das Modell mit Ollama bedient (`perf._free_node_for` überspringt
+`serves_openai`). Ein Modell, das nur ein OpenAI-kompatibler Server hat, lehnen beide Endpunkte vorab mit 409 und
+`reason: openai_upstream` ab (0.55.1, [ADR-0170](../docs/adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md)).
 Vorbedingung auf allen Knoten identisch: OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_FLASH_ATTENTION=1
 (seit Agent 0.39.0 in `/admin/state` → `ollama_env` sichtbar, ADR-0162).
 Wenn `size_vram` kleiner als `size` ist, läuft Partial-Offload -> Tier passt NICHT, auch

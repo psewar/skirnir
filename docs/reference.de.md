@@ -41,6 +41,13 @@ Katalog (`vram_real_gib`), bei 8k, 32k, jedem Kontext, mit dem eine Rolle es lä
 vorübergehende Rolle. Die Antwort nennt die Kontexte. Ein Knoten ohne GPU-Werte wird nur über `/api/ps` bei 8k und 32k
 gemessen; mit `contexts` wird er abgelehnt (409).
 
+Messung und Benchmark sprechen die API von Ollama. Sie laufen darum nur dort, wo ein Knoten das Modell mit Ollama
+bedient ([ADR-0170](adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md), Router 0.55.1).
+Ein Modell, das nur ein OpenAI-kompatibler Server hat, wird mit **409** und `reason: "openai_upstream"` abgelehnt, die
+Namen stehen in `nodes`. Das geschieht, bevor etwas entladen wird. Es gilt auch für die Modelle des angehaltenen Servers,
+solange das Standby-Ollama bedient. Hat auch ein Ollama-Knoten das Modell, läuft die Messung dort, auch wenn ein
+Server-Knoten die grössere Karte hat.
+
 **Rollen** (`GET /admin/roles`, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)): `{version, roles}`, wobei `roles` die Form von `roles` in
 `GET /admin/config` hat, beschränkt auf `exposed_as` und je Stufe in Reihenfolge `model`, `num_ctx` und bei einer
 Cloud-Stufe `cloud`. Keine Prompts oder anderen Einstellungen; ein Werkzeug, das die Rollen aus `/admin/config` liest,

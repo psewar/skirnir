@@ -41,6 +41,12 @@ integers from 2048 to 1048576). So a candidate is measured where a role would ru
 answer names the contexts. A node without GPU values is measured by `/api/ps` at 8k and 32k only; with `contexts` it is
 refused (409).
 
+Measurement and benchmark speak Ollama's API, so they run only where a node serves the model with Ollama
+([ADR-0170](adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md), router 0.55.1). A model
+that only an OpenAI-compatible server has is refused with **409** and `reason: "openai_upstream"` plus the names in
+`nodes`, before anything is unloaded. This includes the held server's models while the standby Ollama serves. Where an
+Ollama node also has the model, the run goes there, also when a server node has the larger card.
+
 **Roles** (`GET /admin/roles`, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)): `{version, roles}`, where `roles` has the shape of `roles` in
 `GET /admin/config` reduced to `exposed_as` and, per tier in order, `model`, `num_ctx` and `cloud` for a cloud tier. No
 prompts or other settings; a tool that reads the roles from `/admin/config` switches by changing the URL.
