@@ -2,61 +2,44 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "28cb0ccbf089accf4550e38351c3b42325a8d239",
- "change_digest": "33999715af46f0658a7a21ad8c2151628dc5048a17bba649acb0ebe90ee10fb1",
+ "base_sha": "143d43b5135aa0ee33ca39a63cdf8ae0e1d8ce2a",
+ "change_digest": "c2d03f9af31e758cf0d4acc5ab3f7102ff9f4b8f14b8176113435afec72f5ff9",
  "reviewed_paths": [
-  "CHANGELOG.md",
-  "design/control-ui.md",
-  "docs/adr/0178-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md",
+  "docs/adr/0179-the-windows-agent-binary-is-authenticode-signed-as-a-release-step.md",
   "docs/adr/README.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/operations.de.md",
+  "docs/security/reviews/current.json",
+  ".github/workflows/release-provenance.yml",
+  "tools/security/rebuild_agent.sh",
+  "tools/security/sbom.py",
+  "agent/sign.ps1",
+  "agent/README.md",
+  "deploy/deploy.py",
   "docs/operations.md",
-  "router/skirnir_router/common.py",
-  "router/ui.css",
-  "router/ui.js",
-  "test/selftest_browser.py",
-  "docs/security/reviews/current.json"
+  "docs/adr/0020-signed-agent-updates-through-the-router.md",
+  "docs/adr/0075-release-provenance-by-reproducible-rebuild.md",
+  "docs/adr/0141-an-agent-shipped-again-is-rebuilt-from-the-release-that-first-published-it.md",
+  "docs/security/threat-model.md"
  ],
  "risk_ids": [
-  "TM-03"
+  "TM-13",
+  "TM-16"
  ],
  "boundaries": [
-  "B2"
+  "B8",
+  "B9"
  ],
- "summary": "Control UI only (router 0.63.1, ADR-0178 proposed; reviewed again after merging origin/main with router 0.63.0, whose files are unchanged here except the conflict resolution in CHANGELOG.md, docs/adr/README.md and VERSION, and the renumbering from ADR-0177 to ADR-0178): the Clients section shows a read-only table instead of one card per client, and #client/<name> gets its own view with the secret box, the renew and delete buttons and the client's setting editors. Changed: router/ui.js (clients block, VIEW_FN, translations), router/ui.css (table and phone layout, .nowrap), test/selftest_browser.py, VERSION, CHANGELOG, ADR-0177 and its index, design and operator docs in English and German. No server-side path changes: admin.py, app.py, browser_headers.py, auth, CSRF and the admin API are untouched; the only Python change is VERSION. Inspected surface (B2, TM-03): (1) XSS: the new code builds every element with h(); client names, notes, identity text, roles, data class, temporary grant reason and model names, router help texts and statistics become text nodes or attribute values (title, data-label, data-sec); data-label holds only the column names from code and the translation table; CSS content:attr(data-label) renders text and cannot run script. No parser sink, no new attribute name from data, no new link form: client links use link(['client', name]) and the decisions link href() with URLSearchParams, both encoded. A note with markup typed into the form rendered as text in the browser. (2) Actions: the same named actions as before (addClient, rotateToken, delClient, copyToken, setChange via settingRow, field); the dispatcher and Object.hasOwn(ACTIONS, name) are unchanged; renew and delete still ask in the page's dialog. (3) Requests: no new request; the client view uses the same endpoints and X-Skirnir-UI header as the cards did. (4) Routing: the client name from the fragment is only looked up with Object.hasOwn(CFG.clients, name) and shown as text; an unknown name shows a not-found line. (5) The refresh matches rows by a Map of data-sec keys, no selector is built from a name. (6) CSP unchanged; no inline script or style, no external origin. Public data: tests and docs use synthetic names only; the browser check ran against the synthetic local dev router (loopback, test clients).",
+ "summary": "Documentation only (re-reviewed after merging main, where ADR-0177 and ADR-0178 landed; the ADR text is unchanged and only renumbered to 0179, and the release path it describes is unchanged on main): a proposed ADR-0179 (status proposed, decision left to the maintainer) on Authenticode-signing the Windows agent release asset, plus its row in the ADR index. No code, workflow, configuration, dependency, threat-model text or review tooling changes, so no trust boundary changes with this PR. The ADR proposes a future change to the release path (B8, B9; TM-13, TM-16) and is flagged for explicit maintainer review. Traced against the release path as it is: release-provenance.yml and rebuild_agent.sh compare SHA-256 over all bytes and attest the rebuilt files, sbom.py hashes the whole file, agent/sign.ps1 and deploy.py --agent sign and check copies outside the release, and the Ed25519 manifest (ADR-0020/0054/0068) remains the update trust anchor. Checked that the proposal does not weaken provenance: outside exactly the three regions the Authenticode image hash excludes (CheckSum, Certificate Table directory entry, attribute certificate table with alignment), the comparison stays byte for byte; the excluded table is constrained (one WIN_CERTIFICATE, one signer, no nested signature, no trailing data except zero padding) against the CVE-2013-3900 padding gap; signing happens before the Ed25519 manifest so agents only see signed bytes; a missing or unexpected signature fails without attestation; an unsigned release needs an explicit recorded reason. Stated what a stolen Authenticode key allows (signing arbitrary programs that Smart App Control runs on any Windows machine) and does not allow (agent updates, passing the rebuild), and the revocation consequences. The added lines name only public vendor and standards URLs and the repository's own release numbers; no hostnames, machine names or personal details.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_browser.py",
+   "command": "python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "17 tests, among them the new test_clients_are_compared_in_a_table_and_edited_in_their_view and the unchanged DOM-node, action, route, request, dialog and translation rules."
-  },
-  {
-   "command": "mutation run of selftest_browser.py against modified copies of ui.js and ui.css",
-   "result": "passed",
-   "evidence": "8 injected changes (client route back to the list, a setting editor in the list, a missing cell, a cell without data-label, no editors in the client view, header row kept at phone width, label not shown, .nowrap undefined) each made the self-test fail."
-  },
-  {
-   "command": "manual check in a browser against the synthetic local dev router",
-   "result": "passed",
-   "evidence": "table and client view in light and dark, German and English, desktop and 375 px (no horizontal overflow); edit a setting (dot in the list, count in the save bar), save, create a client with a markup note (stayed text, view opened with the new secret), renew and delete with confirmation, unknown client, internal client; no console errors."
-  },
-  {
-   "command": "python test/run_tests.py",
-   "result": "passed",
-   "evidence": "346 PASS, 0 FAIL after merging origin/main."
-  },
-  {
-   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
-   "result": "passed",
-   "evidence": "117 of 117 self-tests and checks named in .github/workflows/*.yml passed locally on Windows after merging origin/main (check_public_changes.py run separately)."
+   "evidence": "ADR index ok: 179 ADRs, after python test/check_adr_index.py --write on the merged tree."
   },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "0 findings on the merged tree; run again after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -65,8 +48,9 @@
   }
  ],
  "limitations": [
-  "The browser checks were manual; CI checks the client table rules statically from the source, not in a browser.",
-  "Copy to clipboard needs a real user gesture and was not exercised end to end in the pane.",
-  "Existing residual TM-03 risks (same-origin compromise, stolen admin credentials) are unchanged and out of scope."
+  "The ADR describes a proposed future implementation (the region comparison, the Windows signature check, attesting the signed file); none of it is implemented or tested in this PR, and it has not been run against a real signed release.",
+  "Vendor facts (eligibility, prices, terms of Azure Artifact Signing, SignPath Foundation, Certum) were read from public pages on 2026-12-08 and can change; the ADR lists what could not be verified.",
+  "No workflow, signing tool or certificate was exercised; no account was created and nothing was bought.",
+  "Pre-existing: docs/operations.md and ADR-0020 say the release binary is Authenticode-signed while release notes since v0.32.0 say it is not; this PR records the inconsistency in the ADR and leaves the documents unchanged until the maintainer decides."
  ]
 }
