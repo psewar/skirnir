@@ -707,7 +707,8 @@ async def rollout_once(now=None):
     entry, _node = quality_gate.canary_entry(canary)
     if entry is not None and quality_gate.hold(entry, cfg, version):
         return   # ADR-0170: the canary answers worse under this version; no other node gets it until an override
-    if await quality_gate.step(cfg, canary, version, current_version, _local(cfg, now), now):
+    if await quality_gate.step(cfg, canary, version, current_version, _local(cfg, now), now,
+                               updating=lambda node: update_running(node, now)):
         return   # a probe pass ran on the canary this round
     for fp, e in list(state.REG.nodes.items()):
         if e.get("state") != "approved" or not (e.get("policy") or {}).get("ollama_auto_update"):

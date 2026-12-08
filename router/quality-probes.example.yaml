@@ -10,7 +10,8 @@
 # Each probe names its model, says whether it thinks (think), and may set options (num_ctx, num_predict, temperature).
 # fill puts deterministic neutral filler before the last message; min_prompt_tokens makes a probe whose prompt Ollama cut
 # to its context invalid instead of failed. Write probes that pass today: a probe that fails before and after says nothing.
-# Nothing is executed; only probe names and outcome codes are kept, never prompts or answers.
+# Nothing is executed; only probe names and outcome codes are kept, never prompts or answers. Values must be plain JSON:
+# quote dates and times ("2026-01-31"), which YAML would otherwise read as dates.
 
 probes:
   - name: weather-tool

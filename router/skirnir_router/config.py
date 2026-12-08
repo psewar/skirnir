@@ -63,6 +63,7 @@ def load_yaml(path, default=None):
 _TIER = {"model": None, "num_ctx": None, "busy_ok": None}
 # Text a role appends to the system message of its chat request when exactly that model serves it (ADR-0094).
 SYSTEM_APPEND_MAX_CHARS = 8000
+QUALITY_WINDOW_MARGIN_MIN = 10   # ADR-0170: the night window holds the canary's baseline (2 passes) plus this margin
 # The warm benchmark's prompt (router.benchmark.prompt, perf.bench_model). The default is the prompt every earlier
 # measurement used, so they stay comparable; generation speed depends on the language of prompt and answer (tokenizers
 # split languages into differently many tokens), so compare tok/s only between runs with the same prompt.
@@ -680,6 +681,22 @@ class Config:
         self.ollama_update["quality"] = probes
         return None
 
+    def _quality_window_fits(self):
+        """ADR-0170: the canary's A/A baseline (two passes) must fit into the night window, else the canary would never
+        be updated and nothing would say why. None when it fits (or there is no gate or no window), else a Problem."""
+        ou = self.ollama_update
+        start, end = ou["window_start"], ou["window_end"]
+        if ou.get("quality") is None or not start or not end:
+            return None
+        a, b = int(start[:2]) * 60 + int(start[3:5]), int(end[:2]) * 60 + int(end[3:5])
+        span = (b - a) % 1440 or 1440
+        need = 2 * ou["quality_pass_budget_min"] + QUALITY_WINDOW_MARGIN_MIN
+        if span < need:
+            return invalid(f"modes.ollama_update.quality_pass_budget_min: the window {start}-{end} has {span} min, the "
+                           f"canary's baseline needs twice the pass budget plus {QUALITY_WINDOW_MARGIN_MIN} min "
+                           f"({need:g} min); lower the budget or widen the window")
+        return None
+
     def _parse_modes(self, m):
         be = m.get("busy_enter") or {}
         self.busy_util = float(be.get("gpu_util_pct", _d("modes.busy_enter.gpu_util_pct")))
@@ -797,6 +814,8 @@ class Config:
             v = self.ollama_update[k]
             if v and not re.match(r"^\d{2}:\d{2}$", v):
                 return invalid(f"modes.ollama_update.{k}: HH:MM expected, not {v!r}")
+        if failed(fits := self._quality_window_fits()):
+            return fits
         # Router 0.16.0: OpenAI-compatible servers (Strata) only in a window or on request (poll.upstream_window_check)
         uw = m.get("upstream_window") or {}
         self.upstream_window = {"enabled": bool(uw.get("enabled", _d("modes.upstream_window.enabled"))),

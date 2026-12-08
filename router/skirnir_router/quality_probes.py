@@ -11,6 +11,7 @@ deterministic neutral filler before the last message, so a long-context probe ne
 import copy
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -23,6 +24,7 @@ MAX_FILE_BYTES = 1 << 20
 MAX_PROBES = 200
 MAX_FILL_CHARS = 200_000
 MAX_JUDGE_CHARS = 1 << 16   # an answer is judged on its first 64 Ki characters (limits the work on a long answer)
+MAX_JSON_DEPTH = 32         # nesting of a probe's values (tools, options, format, expectations)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROBE_KEYS = {"name", "model", "think", "options", "format", "tools", "messages", "fill", "min_prompt_tokens", "expect"}
 EXPECT_KEYS = {"tool_call", "no_tool_call", "answer_regex", "answer_equals", "answer_contains", "json_equals"}
@@ -53,6 +55,22 @@ WORDS = {
            "shines", "rests", "beside", "under", "behind", "quiet", "old", "bright", "wide", "narrow", "soft", "and", "yet",
            "there", "today", "rarely", "always"),
 }
+
+
+def _json_only(v, depth=0):
+    """Plain JSON (a mapping with text keys, a list, a text, a finite number, true/false, null): YAML also gives dates
+    and other types that a request body cannot carry and an answer can never equal."""
+    if depth > MAX_JSON_DEPTH:
+        return False
+    if v is None or isinstance(v, (str, bool, int)):
+        return True
+    if isinstance(v, float):
+        return math.isfinite(v)
+    if isinstance(v, list):
+        return all(_json_only(x, depth + 1) for x in v)
+    if isinstance(v, dict):
+        return all(isinstance(k, str) and _json_only(x, depth + 1) for k, x in v.items())
+    return False
 
 
 def _int(x, low, high):
@@ -108,6 +126,9 @@ def _check_probe(p, index):
         return _problem(index, None, "name: 1 to 64 of A-Z a-z 0-9 . _ - expected")
     if set(p) - PROBE_KEYS:
         return _problem(index, name, f"unknown keys {sorted(set(p) - PROBE_KEYS)}")
+    if not _json_only(p):
+        return _problem(index, name, f"only JSON values up to {MAX_JSON_DEPTH} levels deep expected "
+                                     "(quote dates, times and other special YAML values)")
     if not isinstance(p.get("model"), str) or not p["model"] or len(p["model"]) > 200:
         return _problem(index, name, "model: a concrete model name expected")
     if not isinstance(p.get("think"), bool):
@@ -214,7 +235,7 @@ def _arguments(call):
     if isinstance(args, str):
         try:
             args = json.loads(args)
-        except ValueError:  # exception-ok: the model's argument text is untrusted JSON
+        except (ValueError, RecursionError):  # exception-ok: the model's argument text is untrusted JSON
             return None
     return args if isinstance(args, dict) else None
 
@@ -262,7 +283,8 @@ def judge(p, answer):
     if want and (not _int(got, 0, 10 ** 9) or got < want):
         return TRUNCATED
     msg, exp = answer["message"], p["expect"]
-    calls = [c for c in (msg.get("tool_calls") or []) if isinstance(c, dict)]
+    raw_calls = msg.get("tool_calls")
+    calls = [c for c in raw_calls if isinstance(c, dict)] if isinstance(raw_calls, list) else []
     text = msg.get("content")[:MAX_JUDGE_CHARS] if isinstance(msg.get("content"), str) else ""
     at_limit = answer.get("done_reason") == "length"
     if "tool_call" in exp:

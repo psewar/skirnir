@@ -29,8 +29,10 @@ operator can: a tool call that their assistant makes every day, an answer with a
   opinion of another model's answer.
 * A difference must be larger than the noise of the same model on the same node; a probe that is not stable under the
   old version tells nothing about the new one.
-* A probe that could not be measured (prompt cut to the context, token limit used up by thinking, model missing) is a
-  fault of the probe, not of the version, and must not count as a failure.
+* A probe that could not be measured before the update (prompt cut to the context, token limit used up by thinking,
+  model missing) is a fault of the probe, not of the version, and must not count as a failure. One that was measured
+  and passed before and cannot be measured after is a change of the version.
+* A version the gate did not let go on must not become the reference for the next one.
 * No prompt or answer is kept or logged: the probes are the operator's, and they may contain what their assistant sees.
 * Off by default; an installation without probes behaves exactly as before.
 * The probes must not crowd out the night window or run while the canary is needed.
@@ -46,6 +48,8 @@ operator can: a tool call that their assistant makes every day, an answer with a
   verdict would not be a fact the operator can reproduce.
 * **Compare against a fixed pass rate** (for example "at least 90 % of probes pass"). Rejected: it mixes the quality of
   the probe set with the quality of the version; a probe set that fails a little today would hold every update.
+* **Take the baseline under whatever version the canary runs.** Rejected (found in review): a held version would become
+  the reference for the next release, so a regression that stays in it would pass.
 * **A single baseline run.** Rejected: without a second run under the old version the gate cannot tell a version
   change from the model's ordinary variation and would hold on noise.
 * **Roll back automatically.** Rejected for the same reasons as in ADR-0159: a rollback acts on one observation, flaps
@@ -59,7 +63,7 @@ change, and gives a verdict anyone can reproduce with the same probe.
 
 * **Probe file.** `modes.ollama_update.quality_probes` names a YAML file (relative to `config.yaml`, at most 1 MiB and
   200 probes). Each probe names a concrete model, says whether it thinks (`think` is required), may set `options`,
-  `format` and `tools`, has messages and one expectation: `tool_call` (name, and arguments that must match; texts without
+  `format` and `tools` (plain JSON values only: a YAML date is refused), has messages and one expectation: `tool_call` (name, and arguments that must match; texts without
   case), `no_tool_call`, or the answer by `answer_regex`, `answer_equals`, `answer_contains` or `json_equals`. `fill`
   inserts deterministic neutral filler before the last message, so a long-context probe needs no real text in the file;
   `min_prompt_tokens` turns a probe whose prompt arrived shorter into an invalid one. A bad file refuses the configuration.
@@ -73,17 +77,28 @@ change, and gives a verdict anyone can reproduce with the same probe.
   runs once more.
 * **Outcome codes.** `ok`; failures `no_call`, `text_instead_of_call`, `wrong_tool`, `wrong_argument`, `extra_call`,
   `wrong_answer`, `error`; invalid `truncated` (prompt shorter than `min_prompt_tokens`), `budget` (empty answer at the
-  token limit), `missing_model`. A probe invalid in any of the three runs is not judged.
-* **Verdict.** Per model, over the probes valid in all three runs and not noisy: `lost` (ok before, not after) and
+  token limit), `missing_model`. A probe invalid in a baseline run, or with its model missing after, is not judged. A
+  probe ok in both baseline runs that comes back `truncated` or `budget` after is lost with that kind: with the same
+  probe on the same node only the version changed (a new default context, thinking that uses the limit). Not ok before
+  and invalid after says nothing and is not judged.
+* **Verdict.** Per model, over the probes valid in both baseline runs and not noisy: `lost` (ok before, not after) and
   `gained` (the reverse). The model holds the rollout when `lost >= quality_min_lost` and `lost - gained >=
-  quality_min_lost` (default 4). This is a sign test on the probes that changed: 4:0 has p of about 0.06, 5:0 about 0.03;
+  quality_min_lost` (default 4), with the threshold as it is set now (a change applies to stored counts at once). This
+  is a sign test on the probes that changed: 4:0 has p of about 0.06, 5:0 about 0.03;
   it assumes nothing about the distribution of answers.
 * **Unclear is not clean.** A pass that runs past `quality_pass_budget_min` (default 15 minutes, the baseline twice that),
   a probe file changed since the baseline, or a model none of whose probes could be compared make the result `unclear`.
   It holds like a regression and is tried again after 12 hours, or at once when the operator changes the budget. A
   baseline past its budget is unclear the same way (`baseline_budget`) and keeps the canary on its version. A pass that
   would not fit the rest of the night window does not start. A pass during which the canary stops being free (a game,
-  offline, its agent gone) is interrupted: nothing is recorded, and a later round starts it again. If the gate is switched on only after the canary has the new version, there is no baseline; the result
+  offline, its agent gone) is interrupted: nothing is recorded, and a later round starts it again. The override does not
+  apply to `baseline_budget`; the budget, the window or the probe set does. The configuration refuses a night window
+  shorter than twice the pass budget plus 10 minutes, where the baseline could never run.
+* **A held version is no reference.** While the canary runs a version that is held or unclear and not overridden, no
+  baseline is taken under it. A newer release is compared with the stored baseline of the version before (the canary
+  may be updated with it), so a regression that stays in the newer release still holds. Without such a baseline (the
+  probes changed since) the canary stays on its version with `ollama_update_quality_unclear` (`no_reference`) until
+  the operator overrides the running version, which makes it the reference. If the gate is switched on only after the canary has the new version, there is no baseline; the result
   is `no_baseline` and holds nothing (no evidence, behaviour as before).
 * **Hold.** While a model holds or the result is unclear, the canary is not clean and the rollout of that version orders
   no other node. A newer release is not held by an older one's result.
@@ -95,7 +110,11 @@ change, and gives a verdict anyone can reproduce with the same probe.
   digest, thresholds, the canary's facts) and the node view `quality`; the decision log gets `ollama_quality` events
   (phase, state, counts) and `ollama_quality_override`. Only probe names, outcome codes and counts are stored or logged.
 * **Load on the canary.** A pass counts as a running request (inflight), like a benchmark: no update or measurement
-  starts on the node meanwhile. Requests are still routed to it; the probes judge answers, not speed.
+  starts on the node meanwhile, and no pass starts while an update runs. Requests are still routed to it; the probes
+  judge answers, not speed. Probes load their models with the `keep_alive` of a request on the free node, and after
+  the passes the canary's rank-1 models are prewarmed again (with `prewarm_on_free`), as after a benchmark.
+* **Registry.** A result record that does not have the form the gate writes (the registry can be edited by hand)
+  counts as no result: nothing is held on it, the canary is not clean, and the next round runs the pass again.
 * **Configuration.** `quality_probes` (path, empty = off, only in `config.yaml`), `quality_min_lost` (1 to 100, default 4)
   and `quality_pass_budget_min` (1 to 240 minutes, default 15), the two numbers editable in the web UI.
 
@@ -117,6 +136,10 @@ change, and gives a verdict anyone can reproduce with the same probe.
   never compared, which hides its fault. The documentation asks for probes that pass today.
 * Bad, because an unclear result holds the rollout until the retry succeeds or the operator overrides; the gate prefers
   waiting to passing a version it did not see.
+* Bad, because a canary on a held version whose probes changed waits for an override (`no_reference`): there is no
+  reference left that the gate trusts.
+* Bad, because a pass resets the keep-alive of the models it probes to that of a request and may evict rank-1 models
+  until the prewarm after it has loaded them again.
 
 ### Confirmation
 
@@ -127,6 +150,6 @@ code of `judge`, including a wrong expectation that turns red on a right answer 
 context that comes out invalid and not failed; the comparison with the hold rule, A/A noise and invalid runs; the rollout
 through `rollout_once` with a fake Ollama: no canary update without a baseline, a baseline that does not fit the window,
 the settle time, a clean result, a hold that blocks the follower, budget, changed probes and an unseen model as unclear,
-the retry after 12 hours and on a changed budget, a baseline past its budget, passes interrupted by a game or a dropped agent, `no_baseline` also after an unfinished baseline, a busy, OpenAI or non-auto canary; the override with its rejected cases
+the retry after 12 hours and on a changed budget, a baseline past its budget, passes interrupted by a game or a dropped agent, `no_baseline` also after an unfinished baseline, a busy, OpenAI or non-auto canary; a held version that is no baseline for the next release (a regression that stays holds again, a fix passes), `no_reference` and its override, the threshold changed after the comparison, a record broken by hand, no pass during an update, the request keep_alive and the prewarm after the passes; a probe ok twice before and cut or empty at the limit after counts as lost; a window too short for the baseline and a YAML date in a probe are refused; the override with its rejected cases
 (no reason, a blank or multi-line or too long reason, another version, nothing held, gate off); and that no prompt or
 answer reaches the log, the journal or the registry. With the gate's verdict disabled, the test fails.

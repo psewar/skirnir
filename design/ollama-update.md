@@ -80,7 +80,10 @@ Facts per registry entry of the canary, written by the router only:
 rollout_once (in the window, no spill hold)
   ├─ quality_gate.hold(canary, LATEST)        a model holds -> no order this round
   ├─ quality_gate.step(...)                   at most one pass per round; True -> the round ends
+  │    no pass while an Ollama update runs on the canary
   │    canary auto-updated, on an older version, no baseline for (version, digest)
+  │      running version held or unclear (not overridden) -> no baseline under it: the stored baseline of the
+  │         version before is the reference (baseline_ready); without one (probes changed) -> stays, no_reference
   │      -> two passes within 2 x budget, only if the window has that much left -> ollama_quality_baseline
   │         (past the budget: unclear, again after RETRY_S or with another budget; the canary stays)
   │    canary on LATEST, settled (SETTLE_S), no result or an unclear one older than RETRY_S (or another budget)
@@ -93,9 +96,12 @@ run_pass                    /api/chat per probe (not streamed, its own think and
                             done | budget | interrupted (the node stopped being free: nothing is recorded, a later round reruns)
 judge                       ok | no_call text_instead_of_call wrong_tool wrong_argument extra_call wrong_answer error
                             | truncated budget missing_model (invalid: not judged)
-compare                     per model over probes valid in all three runs; noisy = the two baseline runs disagree;
-                            hold = lost >= min_lost and lost - gained >= min_lost
-problems()                  ollama_update_quality per held model, ollama_update_quality_unclear (also baseline_budget)
+compare                     per model over probes valid in both baseline runs; noisy = the two baseline runs disagree;
+                            ok twice before and truncated/budget after = lost; missing after = not judged;
+                            hold = lost >= min_lost and lost - gained >= min_lost (min_lost as set now, on read)
+after the passes            the canary's rank-1 models are prewarmed again (prewarm_on_free), as after a benchmark
+problems()                  ollama_update_quality per held model, ollama_update_quality_unclear (also baseline_budget,
+                            no_reference); a result record not in the gate's form counts as none (the pass reruns)
 POST .../quality/override   version == the canary's, printable reason <= 300 characters, only when held or unclear
 ```
 
@@ -112,6 +118,9 @@ Properties:
   version; the override does not apply there, the budget, the window or the probe set does.
 - A pass whose node stops being free (busy, offline, agent gone, OpenAI server serving) is interrupted: errors and slow
   answers from a node that is busy with something else say nothing about the version, so nothing is recorded.
+- A held or unclear version is no reference: otherwise the next release would be compared with the regressed one and a
+  regression that stays would pass. The baseline is only taken under a version the gate passed or never judged.
+- The night window must hold the baseline: the configuration refuses a window shorter than 2 x budget + 10 minutes.
 - Only probe names, outcome codes and counts are kept and logged; prompts and answers stay in memory for the length of one
   probe. The probe file is the operator's and is read once at configuration load; a bad file refuses the configuration.
 - Like the spill gate, it holds only the automatic rollout; an order from the UI or the API is not gated.

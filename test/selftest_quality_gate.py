@@ -4,14 +4,15 @@
 The spill gate (ADR-0159) holds a rollout when a model needs more system RAM under a new Ollama version; this gate holds
 it when a model answers the operator's probes worse. Checked here:
 1. the probe file: a valid set loads with a digest; unknown keys, bad expectations, a regex that does not compile,
-   duplicate names, missing think, a filler out of bounds, a missing or oversized file are refused; the configuration
-   resolves a relative path against config.yaml, needs a canary, and bounds quality_min_lost and the pass budget,
+   duplicate names, missing think, a filler out of bounds, a value that is not plain JSON (a YAML date), a missing or
+   oversized file are refused; the configuration resolves a relative path against config.yaml, needs a canary, bounds
+   quality_min_lost and the pass budget, and refuses a night window too short for the baseline,
 2. the filler is deterministic and the request body puts it before the last message without changing the probe,
 3. judge: every outcome code, including the invalid ones (prompt cut to the context, empty answer at the token limit)
    and the Prüfstand's red-green checks: a wrong expectation turns red, a long-context probe with a too small context
    comes out invalid and not as a failure,
 4. compare: paired count per model, the hold rule (lost >= min_lost and lost - gained >= min_lost), noisy probes of the
-   A/A baseline and invalid runs left out,
+   A/A baseline and probes invalid in the baseline left out; ok twice before and cut or empty at the limit after is lost,
 5. the rollout: no canary update without a baseline under the running version, a baseline that does not fit the rest of
    the window does not start, the after pass waits for SETTLE_S, a clean result lets the follower go on, a model that
    answers worse holds every other node (problem ollama_update_quality), a pass past its budget, changed probes and a
@@ -19,6 +20,10 @@ it when a model answers the operator's probes worse. Checked here:
    holds nothing, an unclear result is retried after RETRY_S, a busy or OpenAI canary or one without auto-update gets no
    probes,
 6. the override needs the canary's version and a printable reason, refuses what is not held, and is a journal entry,
+   (review fixes) a held version is no baseline for the next release, which is compared with the version before it,
+   or, without such a baseline, waits as no_reference until an override; the threshold applies as it is set now; a
+   record broken by hand is no result; no pass during an update; probes use the request keep_alive and the canary is
+   prewarmed again after the passes,
 7. nothing of a prompt or an answer reaches the log, the journal or the registry.
 Runs without router, network and Ollama (real config from router/config.example.yaml, synthetic names)."""
 import asyncio
@@ -125,6 +130,10 @@ with tempfile.TemporaryDirectory() as td:
     refused("filler too long", probe(fill={"chars": qp.MAX_FILL_CHARS + 1}), "fill:")
     refused("filler in an unknown language", probe(fill={"chars": 10, "lang": "fr"}), "fill:")
     refused("min_prompt_tokens zero", probe(min_prompt_tokens=0), "min_prompt_tokens")
+    refused("a date that YAML reads as a date", "probes:\n- name: d\n  model: m\n  think: false\n"
+            "  messages: [{role: user, content: x}]\n  options: {seed: 2026-12-08}\n  expect: {answer_equals: x}\n",
+            "only JSON values")
+    refused("a value nested deeper than 32 levels", probe(options={"x": json.loads("[" * 40 + "]" * 40)}), "only JSON values")
     r = qp.load(os.path.join(td, "missing.yaml"))
     check("refused: a missing file", failed(r) and "no file" in r.message, getattr(r, "message", ""))
     big = write(td, "big.yaml", "probes: []\n" + "#" * qp.MAX_FILE_BYTES)
@@ -171,6 +180,16 @@ with tempfile.TemporaryDirectory() as td:
         check(f"{key} {value!r}: {'accepted' if ok else 'refused'}", failed(c) != ok, getattr(c, "message", ""))
     c = load_cfg("list.yaml", quality_probes=["probes.yaml"], canary="canary-node")
     check("refused: quality_probes that is not a text", failed(c), getattr(c, "message", ""))
+    night = {"quality_probes": "probes.yaml", "canary": "canary-node", "window_start": "02:00", "window_end": "05:00"}
+    c = load_cfg("window90.yaml", quality_pass_budget_min=90, **night)
+    check("refused: a 180 min window and a 90 min budget (the baseline needs 2 x 90 + 10)",
+          failed(c) and "lower the budget or widen the window" in c.message, getattr(c, "message", ""))
+    c = load_cfg("window85.yaml", quality_pass_budget_min=85, **night)
+    check("a 180 min window holds a baseline of 2 x 85 + 10 min", not failed(c), getattr(c, "message", ""))
+    c = load_cfg("midnight.yaml", quality_pass_budget_min=60, **dict(night, window_start="23:00", window_end="01:00"))
+    check("refused: a window across midnight is measured across it (120 < 130 min)", failed(c), getattr(c, "message", ""))
+    c = load_cfg("nogate.yaml", quality_pass_budget_min=90, window_start="02:00", window_end="02:30")
+    check("without probes the window is not checked against the budget", not failed(c), getattr(c, "message", ""))
 
 # --- 2. Filler and request body
 f1, f2, f3 = qp.filler(5000, seed=3), qp.filler(5000, seed=3), qp.filler(5000, seed=4)
@@ -241,6 +260,12 @@ cases += [
     ("... and what lies beyond is not seen", dict(text_probe("long"), expect={"answer_contains": ["needle"]}),
      ans("x" * qp.MAX_JUDGE_CHARS + "needle"), qp.WRONG_ANSWER),
 ]
+cases += [
+    ("tool_calls that is not a list: no call", tp, {"message": {"content": "", "tool_calls": 5}, "done_reason": "stop"},
+     qp.NO_CALL),
+    ("argument text nested deeper than JSON parses: wrong argument, no exception", tp,
+     ans(calls=[{"function": {"name": "get_weather", "arguments": "[" * 100_000 + "]" * 100_000}}]), qp.WRONG_ARGUMENT),
+]
 for label, p, a, want in cases:
     got = qp.judge(p, a)
     check(f"judge: {label} -> {want}", got == want, got)
@@ -270,7 +295,15 @@ m = quality_gate.compare(pr, (ok_all, {**ok_all, "p0": qp.NO_CALL}), after_with(
 check("A/A: a probe whose two baseline runs disagree is noisy and left out (3 lost, no hold)",
       m[A]["noisy"] == 1 and m[A]["lost"] == 3 and not m[A]["hold"], str(m[A]))
 m = quality_gate.compare(pr, (ok_all, ok_all), after_with(p0=qp.TRUNCATED, p1=qp.BUDGET, p2=qp.MISSING, p3=qp.NO_CALL), 4)
-check("invalid runs are not judged: 1 lost, 3 invalid", m[A]["invalid"] == 3 and m[A]["lost"] == 1 and m[A]["compared"] == 5, str(m[A]))
+check("ok twice before, cut or empty at the token limit after: lost with that kind; a missing model is not judged",
+      m[A]["invalid"] == 1 and m[A]["lost"] == 3 and m[A]["compared"] == 7
+      and m[A]["kinds"] == {"truncated": 1, "budget": 1, "no_call": 1}, str(m[A]))
+cut = {**ok_all, "p0": qp.TRUNCATED}
+m = quality_gate.compare(pr, (cut, cut), after_with(p0=qp.NO_CALL), 4)
+check("invalid in the baseline: not judged", m[A]["invalid"] == 1 and m[A]["lost"] == 0 and m[A]["compared"] == 7, str(m[A]))
+m = quality_gate.compare(pr, (base, base), after_with(p7=qp.BUDGET), 4)
+check("failed before and invalid after says nothing: not judged", m[A]["invalid"] == 1 and m[A]["lost"] == 0
+      and m[A]["compared"] == 7, str(m[A]))
 m = quality_gate.compare(pr, (ok_all, ok_all), {}, 4)
 check("a probe missing from a run counts as invalid", m[A]["invalid"] == 8 and m[A]["compared"] == 0)
 
@@ -322,9 +355,22 @@ def setup(canary_version=OLD):
     return reg.nodes["c" * 64], state.NODES["canary-node"]
 
 
+KEEP = []          # keep_alive of every probe request
+PREWARMS = []      # (node, reason) of every prewarm
+
+
+def fake_prewarm(node, delay, reason, since=None):
+    PREWARMS.append((node.name, reason))
+    return asyncio.sleep(0)
+
+
+poll.prewarm = fake_prewarm
+
+
 async def fake_ollama(node, method, path, body=None, timeout=60, answer=True):
     """The canary's Ollama: right answers, or the kind in BAD for its current version."""
     CALLS.append((node.name, path, body["model"]))
+    KEEP.append(body.get("keep_alive"))
     if HOOK:
         HOOK[0](node, len(CALLS))
     if SLOW[0]:
@@ -621,6 +667,103 @@ state.CFG.ollama_update["quality"] = None
 check("gate off: the canary is updated at once, as in router 0.60", rollout() == ["canary-node"] and CALLS == [], str(ORDERS))
 check("gate off: update status says so", ollamaupdate.status_view()["quality_gate"] == {"enabled": False})
 state.CFG.ollama_update["quality"] = PROBESET
+
+# 5e: review fixes
+NEWER = "0.40.22"
+LOSE4 = {f"a{i}": "silent" for i in range(4)}
+
+
+def held_on_new():
+    """Baseline under OLD, the canary on NEW, four tool probes lost: held."""
+    e, n = setup()
+    ollamaupdate.LATEST["version"] = NEW
+    rollout()
+    rollout()
+    update_canary(e, n)
+    BAD[NEW] = dict(LOSE4)
+    rollout()
+    return e, n
+
+
+e, n = held_on_new()
+check("(precondition) the canary holds on NEW", quality_gate.hold(e, ollamaupdate._cfg(), NEW) == [A])
+ollamaupdate.LATEST["version"] = NEWER
+BAD[NEWER] = dict(LOSE4)
+check("a newer release while the canary runs a held version: no baseline under the held one, the canary is updated",
+      rollout() == ["canary-node"] and CALLS == [] and e["ollama_quality_baseline"]["version"] == OLD, str(ORDERS))
+update_canary(e, n, NEWER)
+rollout()
+r = e["ollama_quality"]
+check("the regression stays in the newer release: compared with the version before the held one, it holds again",
+      r["version"] == NEWER and r["baseline_version"] == OLD and r["models"][A]["hold"], str(r)[:300])
+check("... the follower is not ordered and the problem names the newer release",
+      rollout(time.time() + 48 * 3600) == [] and [(x["code"], x["params"]["version"]) for x in quality_problems()]
+      == [("ollama_update_quality", NEWER)], str(quality_problems()))
+
+e, n = held_on_new()
+ollamaupdate.LATEST["version"] = NEWER
+rollout()
+update_canary(e, n, NEWER)
+rollout()
+check("a newer release that fixes it: compared with the version before the held one, done without a hold",
+      e["ollama_quality"]["state"] == "done" and not quality_gate.hold(e, ollamaupdate._cfg(), NEWER)
+      and rollout(time.time() + 25 * 3600) == ["follower"], str(e["ollama_quality"])[:300])
+
+e, n = held_on_new()
+state.CFG.ollama_update["quality"] = OTHERSET
+ollamaupdate.LATEST["version"] = NEWER
+check("probes changed while the canary runs a held version: no baseline under it, the canary stays",
+      rollout() == [] and CALLS == [] and e["ollama_quality_baseline"]["version"] == OLD, str(ORDERS))
+check("... problem ollama_update_quality_unclear with reason no_reference",
+      [(x["code"], x["params"]["reason"]) for x in quality_problems()] == [("ollama_update_quality_unclear", "no_reference")],
+      str(quality_problems()))
+status, out = override({"version": NEW, "reason": "answers checked by hand"})
+check("the operator overrides the running version: then it is the reference, its baseline runs, the canary is updated",
+      status == 200 and rollout() == [] and len(CALLS) == 2 * len(OTHERSET["probes"])
+      and e["ollama_quality_baseline"]["version"] == NEW and rollout() == ["canary-node"], f"{status} {ORDERS}")
+state.CFG.ollama_update["quality"] = PROBESET
+ollamaupdate.LATEST["version"] = NEW
+
+e, n = held_on_new()
+state.CFG.ollama_update["quality_min_lost"] = 5
+check("the threshold raised after the comparison: 4 lost no longer hold, no problem, the canary is clean",
+      quality_gate.hold(e, ollamaupdate._cfg(), NEW) == [] and quality_problems() == []
+      and ollamaupdate.canary_clean(ollamaupdate._cfg(), NEW, time.time() + 25 * 3600))
+state.CFG.ollama_update["quality_min_lost"] = 4
+
+e, n = setup()
+rollout()
+rollout()
+update_canary(e, n)
+e["ollama_quality"] = {"version": NEW}
+e["ollama_quality_override"] = "not a mapping"
+check("a record broken by hand: no exception, no result, not clean, no override",
+      quality_problems() == [] and quality_gate.hold(e, ollamaupdate._cfg(), NEW) == []
+      and not ollamaupdate.canary_clean(ollamaupdate._cfg(), NEW, time.time() + 25 * 3600)
+      and not quality_gate.overridden(e, NEW))
+check("... the next round runs the pass again and writes a valid record",
+      rollout() == [] and len(CALLS) == len(PROBES) and e["ollama_quality"]["state"] == "done", str(e["ollama_quality"])[:200])
+
+e, n = setup()
+e["ollama_update"] = {"version": NEW, "state": "downloading", "t": time.time()}
+check("no pass while an Ollama update runs on the canary", rollout() == [] and CALLS == [] and "ollama_quality_baseline" not in e)
+del e["ollama_update"]
+
+e, n = setup()
+state.CFG.prewarm_on_free = True
+KEEP.clear()
+PREWARMS.clear()
+rollout()
+check("probes are loaded with the keep_alive of a request on the free node",
+      KEEP and set(KEEP) == {state.CFG.keep_alive.get("free", -1)}, str(set(KEEP)))
+check("after the baseline the canary's rank-1 models are prewarmed again", PREWARMS == [("canary-node", "quality baseline")],
+      str(PREWARMS))
+state.CFG.prewarm_on_free = False
+PREWARMS.clear()
+rollout()
+update_canary(e, n)
+rollout()
+check("without prewarm_on_free nothing is prewarmed", PREWARMS == [], str(PREWARMS))
 
 # --- 7. Nothing of a prompt or an answer is kept
 reg_text = json.dumps([x for x in state.REG.nodes.values()])

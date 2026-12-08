@@ -134,7 +134,7 @@ every channel from the same list: `GET /admin/problems[?lang=de|en]` (control po
 | `ollama_update_spill` | warning | Since its last Ollama version change, a model (`subject`) has at least `modes.ollama_update.spill_gate_gib` more in system RAM than under the previous version; parameter `holds_rollout` is true on the canary, whose evidence holds the rollout ([Ollama updates](#ollama-updates), ADR-0159). |
 | `ollama_rollout_held` | warning | The rollout of the latest Ollama version holds because of `ollama_update_spill` on the canary; parameters `version` and `nodes`. |
 | `ollama_update_quality` | warning | On the canary, a model (`subject`) fails at least `modes.ollama_update.quality_min_lost` probes more under the new Ollama version than under the previous one; the rollout holds. Parameters `model`, `version`, `baseline_version`, `lost`, `gained`, `compared`, `kinds` ([Ollama updates](#ollama-updates)). |
-| `ollama_update_quality_unclear` | warning | The canary's quality check of the new Ollama version is unclear (`reason`: `budget`, `probes_changed`, `nothing_compared`, or `baseline_budget` while the canary waits for its baseline); the rollout holds until it is tried again or overridden. |
+| `ollama_update_quality_unclear` | warning | The canary's quality check of the new Ollama version is unclear (`reason`: `budget`, `probes_changed` or `nothing_compared`, the rollout holds until it is tried again or overridden; `baseline_budget` while the canary waits for its baseline, which a larger budget or a shorter probe set fixes; `no_reference` while the canary runs a held version and the probes changed, which an override of that version fixes). |
 | `ollama_version_check_failing` | warning | The Ollama version check has failed for three days (or never succeeded). |
 | `cloud_budget_warning` | warning | A provider (`subject`) is above `warn_at_percent` of its monthly budget. |
 | `cloud_budget_exhausted` | critical | A provider's monthly budget is used up; it drops out as a tier. |
@@ -291,16 +291,25 @@ tool call with given arguments, no tool call, or an answer matched by a regular 
 JSON value. Before the canary gets a new version, the router runs the whole set on it twice under the running version
 (A/A baseline: a probe whose two runs disagree is noisy and left out); after the update, once the canary is free and
 has run the new version for five minutes, once more. Per model it counts the probes that passed before and fail now
-(`lost`) and the reverse (`gained`); a probe whose prompt Ollama cut to its context (`min_prompt_tokens`), that ended
-empty at the token limit, or whose model is missing is not judged. When `lost` reaches `quality_min_lost` (default 4)
+(`lost`) and the reverse (`gained`); a probe that could not be measured in the baseline (its prompt cut to the context,
+see `min_prompt_tokens`, or empty at the token limit) or whose model is missing is not judged, while one that passed
+both baseline runs and now comes back cut or empty at the limit counts as lost with that kind: only the version
+changed. When `lost` reaches `quality_min_lost` (default 4, applied as it is set now, also to stored counts)
 and exceeds `gained` by at least as much, the canary is not clean, the rollout orders no further node, and problem
 `ollama_update_quality` names node, model, the counts and the failure kinds. A pass must fit
 `quality_pass_budget_min` (default 15 minutes; the baseline needs twice that) and the rest of the night window: one that
 does not fit does not start; one that runs longer, changed probes, or a model none of whose probes could be compared
 make the result unclear (problem `ollama_update_quality_unclear`), which is not clean either and is tried again after 12
 hours or as soon as the budget is changed. A baseline that runs longer keeps the canary on its version the same way
-(reason `baseline_budget`). A pass during which the canary stops being free (a game starts, it goes offline) is
-interrupted: its answers count for nothing, and a later round starts it again. When the gate is switched on after the canary was updated there is no baseline (`no_baseline`), and nothing
+(reason `baseline_budget`); the override does not apply there: raise the budget or shorten the probe set. The
+configuration refuses a night window shorter than twice the budget plus 10 minutes, since the baseline would never
+fit. A pass during which the canary stops being free (a game starts, it goes offline) is interrupted: its answers count
+for nothing, and a later round starts it again. No pass starts while an Ollama update runs on the canary; probes are
+loaded with the `keep_alive` of a request on the free node, and the canary's rank-1 models are prewarmed again after the
+passes. A version the gate held or found unclear is no reference: when a newer release comes while the canary still
+runs it, the canary gets the newer release without a new baseline, and that release is compared with the baseline of
+the version before, so a regression that stays in it still holds. If the probes changed since that baseline, the
+canary stays on its version (reason `no_reference`) until its running version is overridden. When the gate is switched on after the canary was updated there is no baseline (`no_baseline`), and nothing
 holds. To let a held or unclear version go on, send `POST /admin/ollama-update/quality/override` with
 `{"version": "<the canary's version>", "reason": "<why>"}`; the reason is a journal entry. `GET /admin/ollama-update`
 shows the gate under `quality_gate`, the node under `ollama_update.quality`, the decision log as event

@@ -8,9 +8,11 @@ answers worse. With `modes.ollama_update.quality_probes` set, the router runs th
      night window and the time budget. A probe whose two runs disagree (ok in one, not ok in the other) is noisy: it is
      left out of the comparison and counted as `baseline_noise`. The canary is not updated before its baseline exists.
   2. After the update, once the canary is free again and has run the new version for SETTLE_S: the set once under it.
-  3. Paired count per model over the probes valid in all three runs: `lost` (ok before, not ok after) and `gained`. The
-     canary is not clean and the rollout of that version holds when, for some model, lost - gained >= `quality_min_lost`
-     and lost >= `quality_min_lost` (a sign test: 4:0 has p of about 0.06, 5:0 about 0.03). Problem
+  3. Paired count per model over the probes valid in both baseline runs: `lost` (ok before, not ok after) and `gained`. A
+     probe that was ok in both baseline runs and comes back cut (`truncated`) or empty at the token limit (`budget`) is
+     lost too: with the same probe on the same node only the version changed. The canary is not clean and the rollout of
+     that version holds when, for some model, lost - gained >= `quality_min_lost` and lost >= `quality_min_lost` (a sign
+     test: 4:0 has p of about 0.06, 5:0 about 0.03), with the threshold as it is set now. Problem
      `ollama_update_quality` names node, model, the counts and the failure kinds of the lost probes.
   4. A pass that does not fit the budget or the rest of the window does not start; one that runs past the budget makes the
      result `unclear`, which is not clean (problem `ollama_update_quality_unclear`) and is retried after RETRY_S or as soon
@@ -18,7 +20,12 @@ answers worse. With `modes.ollama_update.quality_probes` set, the router runs th
      must not pass what it did not see. A baseline past its budget is unclear the same way and keeps the canary on its
      version. Without a baseline (the gate was switched on after the update) the result is `no_baseline` and holds nothing.
   5. A pass during which the canary stops being free (a game, offline, its agent gone) is interrupted: its answers say
-     nothing about the version, nothing is recorded, and the next round starts it again.
+     nothing about the version, nothing is recorded, and the next round starts it again. No pass starts while an Ollama
+     update runs on the canary. After the passes the canary's rank-1 models are prewarmed again, as after a benchmark.
+  6. A version the gate held or found unclear is no reference: while the canary runs it, no baseline is taken under it,
+     and the next release is compared with the baseline of the last version before it. Without such a baseline (the
+     probes changed) the canary stays on its version (problem `ollama_update_quality_unclear`, reason `no_reference`)
+     until the operator overrides the running version.
 
 Only `POST /admin/ollama-update/quality/override` with a reason lets a held or unclear version go on; the override is a
 journal entry. Results are facts in `/admin/state` (`ollama_update.quality`) and the registry; prompts and answers are
@@ -30,7 +37,7 @@ import time
 
 from aiohttp import web
 
-from . import perf, problems as problems_mod, quality_probes as qp, state
+from . import perf, poll, problems as problems_mod, quality_probes as qp, state
 from .common import log, read_json
 from .outcome import conflict, failed, invalid
 
@@ -101,7 +108,9 @@ async def run_pass(node, probes, deadline):
             if p["model"] not in node.models:
                 out[p["name"]] = qp.MISSING
                 continue
-            answer = await perf._ollama(node, "post", "/api/chat", qp.request_body(p), timeout=min(PROBE_TIMEOUT_S, left))
+            body = qp.request_body(p)
+            body["keep_alive"] = state.CFG.keep_alive.get("free", -1)   # loaded as a request on the free node would be
+            answer = await perf._ollama(node, "post", "/api/chat", body, timeout=min(PROBE_TIMEOUT_S, left))
             out[p["name"]] = qp.ERROR if failed(answer) else qp.judge(p, answer)
         if not _free(node):
             return PASS_INTERRUPTED, None   # it went busy or offline during the last answer
@@ -112,19 +121,30 @@ async def run_pass(node, probes, deadline):
         node.inflight -= 1
 
 
+def holds(m, min_lost):
+    """A model's counts hold the rollout (the sign test with the threshold as it is set now)."""
+    return m["lost"] >= min_lost and m["lost"] - m["gained"] >= min_lost
+
+
 def compare(probes, runs_before, after, min_lost):
-    """Paired comparison per model: {model: {compared, lost, gained, invalid, noisy, kinds, lost_probes, hold}}."""
+    """Paired comparison per model: {model: {compared, lost, gained, invalid, noisy, kinds, lost_probes, hold}}.
+    A probe invalid in a baseline run, or missing after, is not judged. One that was ok in both baseline runs and comes
+    back invalid after (cut prompt, empty at the token limit) is lost: on the same node with the same probe only the
+    version changed. Not ok before and invalid after says nothing and is not judged."""
     a, b = runs_before
     models = {}
     for p in probes:
         m = models.setdefault(p["model"], {"compared": 0, "lost": 0, "gained": 0, "invalid": 0, "noisy": 0, "kinds": {},
                                            "lost_probes": []})
         x, y, z = a.get(p["name"]), b.get(p["name"]), after.get(p["name"])
-        if any(v is None or v in qp.INVALID for v in (x, y, z)):
+        if any(v is None or v in qp.INVALID for v in (x, y)) or z is None or z == qp.MISSING:
             m["invalid"] += 1
             continue
         if (x == qp.OK) != (y == qp.OK):
             m["noisy"] += 1
+            continue
+        if z in qp.INVALID and x != qp.OK:
+            m["invalid"] += 1
             continue
         m["compared"] += 1
         if x == qp.OK and z != qp.OK:
@@ -135,7 +155,7 @@ def compare(probes, runs_before, after, min_lost):
         elif x != qp.OK and z == qp.OK:
             m["gained"] += 1
     for m in models.values():
-        m["hold"] = m["lost"] >= min_lost and m["lost"] - m["gained"] >= min_lost
+        m["hold"] = holds(m, min_lost)
     return models
 
 
@@ -158,10 +178,16 @@ def _has_runs(b):
 
 
 def baseline_ready(e, cfg, version):
-    """The canary has a baseline of the current probe set under `version` (its running version): it may be updated."""
+    """The canary may be updated from `version` (its running version): it has a baseline of the current probe set under
+    that version or, when the gate did not let `version` go on, under the version before it (a held version is no
+    reference, so a regression that stays in the next release is still seen)."""
     probes = settings(cfg)[0]
+    if probes is None:
+        return True
     b = _baseline(e)
-    return probes is None or (b.get("version") == version and b.get("digest") == probes["digest"] and _has_runs(b))
+    if b.get("digest") != probes["digest"] or not _has_runs(b):
+        return False
+    return b.get("version") == version or not passed(e, cfg, version)
 
 
 def _retry_due(rec, now, budget):
@@ -169,14 +195,34 @@ def _retry_due(rec, now, budget):
     return now - (rec.get("t") or 0) >= RETRY_S or rec.get("budget_s") != budget
 
 
+def _count(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _record_ok(r):
+    """A result record as the gate writes it (the registry is a file the operator can edit): anything else counts as no
+    result, so the pass runs again and writes a valid one."""
+    if not isinstance(r, dict) or r.get("state") not in (DONE, UNCLEAR, NO_BASELINE) or not isinstance(r.get("models"), dict):
+        return False
+    return all(isinstance(m, dict) and all(_count(m.get(k)) for k in ("lost", "gained", "compared"))
+               and isinstance(m.get("kinds"), dict) and all(isinstance(k, str) and _count(n) for k, n in m["kinds"].items())
+               for m in r["models"].values())
+
+
 def result_for(e, version):
     r = e.get("ollama_quality")
-    return r if isinstance(r, dict) and r.get("version") == version else None
+    return r if _record_ok(r) and r.get("version") == version else None
 
 
 def overridden(e, version):
-    o = e.get("ollama_quality_override") or {}
-    return o.get("version") == version
+    o = e.get("ollama_quality_override")
+    return isinstance(o, dict) and o.get("version") == version
+
+
+def _held(r, cfg):
+    """Models of a done result whose counts hold under the current threshold."""
+    min_lost = settings(cfg)[1]
+    return sorted(name for name, m in r["models"].items() if holds(m, min_lost)) if r["state"] == DONE else []
 
 
 def clean(e, cfg, version):
@@ -185,8 +231,12 @@ def clean(e, cfg, version):
     if not enabled(cfg) or overridden(e, version):
         return True
     r = result_for(e, version)
-    return r is not None and (r["state"] == NO_BASELINE or (r["state"] == DONE and not any(
-        m["hold"] for m in r["models"].values())))
+    return r is not None and (r["state"] == NO_BASELINE or (r["state"] == DONE and not _held(r, cfg)))
+
+
+def passed(e, cfg, version):
+    """`version` may be the reference for the next one: the gate never judged it, or let it go on."""
+    return result_for(e, version) is None or clean(e, cfg, version)
 
 
 def hold(e, cfg, version):
@@ -194,9 +244,7 @@ def hold(e, cfg, version):
     if not enabled(cfg) or overridden(e, version):
         return []
     r = result_for(e, version)
-    if r is None or r["state"] != DONE:
-        return []
-    return sorted(name for name, m in r["models"].items() if m["hold"])
+    return [] if r is None else _held(r, cfg)
 
 
 def _save(e, key, value, event):
@@ -257,18 +305,29 @@ async def _run_after(e, node, probes, budget, min_lost, base, cur, now):
                     ", ".join(held))
 
 
-async def step(cfg, canary, version, current, local, now=None):
+def _restore(node, why):
+    """After the passes: probes may have evicted the node's rank-1 models; prewarm them again, as after a benchmark."""
+    if state.CFG.prewarm_on_free:
+        state.spawn(poll.prewarm(node, 0, f"quality {why}"))
+
+
+async def step(cfg, canary, version, current, local, now=None, updating=None):
     """One round of the gate for the canary (ollamaupdate.rollout_once): run the baseline before the canary is updated,
-    the comparison after. True when a pass ran (the round ends there). `current(e)` is the entry's running version."""
+    the comparison after. True when a pass ran (the round ends there). `current(e)` is the entry's running version;
+    `updating(node)` says whether an Ollama update runs on the node (no pass then: it would hold up the swap)."""
     probes, min_lost, budget = settings(cfg)
     e, node = canary_entry(canary)
     if probes is None or e is None or e.get("state") != "approved" or not _usable(node):
+        return False
+    if updating is not None and updating(node):
         return False
     now = now or time.time()
     cur = current(e)
     left = window_left_s(cfg, now, local)
     auto = bool((e.get("policy") or {}).get("ollama_auto_update"))
     if auto and cur and version and cur != version and not baseline_ready(e, cfg, cur):
+        if not passed(e, cfg, cur):
+            return False   # a held or unclear version is no reference: the canary stays until an override (problem)
         b = _baseline(e)
         if (b.get("version") == cur and b.get("digest") == probes["digest"] and b.get("state") == UNCLEAR
                 and not _retry_due(b, now, budget)):
@@ -276,6 +335,7 @@ async def step(cfg, canary, version, current, local, now=None):
         if left is not None and left < 2 * budget:
             return False   # the A/A baseline would not fit into the rest of the window: next night
         await _run_baseline(e, node, probes, budget, cur, now)
+        _restore(node, "baseline")
         return True
     if not cur or cur != version:
         return False
@@ -297,6 +357,7 @@ async def step(cfg, canary, version, current, local, now=None):
     if not settled(e, now) or (left is not None and left < budget):
         return False
     await _run_after(e, node, probes, budget, min_lost, base, cur, now)
+    _restore(node, "after")
     return True
 
 
@@ -321,18 +382,22 @@ def problems(cfg, canary, version, current):
         return []
     r = result_for(e, version)
     if r is None:
-        b = _baseline(e)
-        if (b.get("state") == UNCLEAR and b.get("digest") == probes["digest"] and b.get("version") == current(e)
+        b, cur = _baseline(e), current(e)
+        if (b.get("state") == UNCLEAR and b.get("digest") == probes["digest"] and b.get("version") == cur
                 and b.get("version") != version):
             return [problems_mod.make("ollama_update_quality_unclear", node=e["name"], subject=version, version=version,
                                       reason="baseline_" + str(b.get("reason", "?")))]
+        if cur and cur != version and not passed(e, cfg, cur) and not baseline_ready(e, cfg, cur):
+            return [problems_mod.make("ollama_update_quality_unclear", node=e["name"], subject=version, version=version,
+                                      reason="no_reference")]
         return []
     if r["state"] == UNCLEAR:
         return [problems_mod.make("ollama_update_quality_unclear", node=e["name"], subject=version, version=version,
                                   reason=r.get("reason", "?"))]
     out = []
+    held = _held(r, cfg)
     for model, m in sorted(r["models"].items()):
-        if m["hold"]:
+        if model in held:
             kinds = ", ".join(f"{k} {n}" for k, n in sorted(m["kinds"].items()))
             out.append(problems_mod.make("ollama_update_quality", node=e["name"], subject=model, model=model, version=version,
                                          baseline_version=r.get("baseline_version"), lost=m["lost"], gained=m["gained"],
