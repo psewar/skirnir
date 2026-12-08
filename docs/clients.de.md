@@ -122,7 +122,8 @@ Was das Modell bekommt, hängt davon ab, wer es bedient:
 - **OpenAI-kompatibler Knoten (Strata, llama-server, vLLM) und OpenAI-Cloud-Modell:** die Stufe nur, wo der Katalog sagt,
   dass das Modell sie nimmt, als `reasoning_effort` oder als Token-Budget (`think_budget`). Ohne einen solchen Schlüssel
   schickt eine Stufe nichts, und der Server denkt wie bisher mit seiner Standardstufe. `false` bleibt
-  `reasoning_effort: "none"` auf einem Knoten und das `reasoning_off` des Modells in der Cloud.
+  `reasoning_effort: "none"` auf einem Knoten (oder, seit Router 0.54.0, das Feld, das `think_off` im Katalog nennt, etwa
+  `chat_template_kwargs.enable_thinking`) und das `reasoning_off` des Modells in der Cloud.
 - **Anthropic-Cloud-Modell:** keine Stufe; der Router schickt dort keine Denk-Einstellungen.
 
 Eine Stufe, die das Modell nicht nimmt, wird zur nächstgelegenen Stufe, die es nimmt (bei Gleichstand die niedrigere),

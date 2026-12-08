@@ -119,6 +119,7 @@ What the model gets depends on what serves it:
 - **OpenAI-compatible node (Strata, llama-server, vLLM) and OpenAI cloud model:** the level only where the catalog says
   the model takes it, as `reasoning_effort` or as a token budget (`think_budget`). Without such a key a level sends
   nothing and the server thinks at its default effort, as before. `false` stays `reasoning_effort: "none"` on a node
+  (or, since router 0.54.0, the field the catalog's `think_off` names, such as `chat_template_kwargs.enable_thinking`)
   and the model's `reasoning_off` in the cloud.
 - **Anthropic cloud model:** no level; the router sends no thinking settings there.
 

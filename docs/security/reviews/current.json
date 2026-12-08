@@ -2,17 +2,60 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "6ad618ae9a9b29563a690f069b944228c7acea3d",
- "change_digest": "13cfd2949f8e6be6dad24195f4663571662944e318bc30a1c1a728efd5c9d901",
+ "base_sha": "6b2e034f69910c7b791e1933f688d9275da17d27",
+ "change_digest": "ce7855d75a569f5ccc164455f146252df7ea39540bc1f567ee43bcd08fc81af0",
  "reviewed_paths": [
   "CHANGELOG.md",
+  "design/routing-algorithm.md",
+  "docs/adr/0168-an-openai-compatible-node-names-the-field-that-turns-thinking-off.md",
+  "docs/adr/README.md",
+  "docs/clients.de.md",
+  "docs/clients.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
+  "docs/reference.de.md",
+  "docs/reference.md",
+  "router/config.example.yaml",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/reasoning.py",
+  "router/ui.js",
+  "test/selftest_reasoning_levels.py",
   "docs/security/reviews/current.json"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.53.0 / agent 0.39.0 (tag v0.58.0): the three changelog rows written as 'vX (unreleased)' (v0.56.0, v0.57.0, v0.58.0) take the table's link form like every earlier row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only public release URLs of this repository.",
+ "risk_ids": [
+  "TM-06",
+  "TM-08"
+ ],
+ "boundaries": [
+  "B2",
+  "B3",
+  "B6"
+ ],
+ "summary": "Router 0.54.0 (ADR-0168, proposed): new optional catalog key models.<m>.think_off: {field, value}. With it, think: false on an OpenAI-compatible node sends that request field and value instead of reasoning_effort none. No new route, no change to authentication, CSRF, client rights, the entry check of think/reasoning_effort (ADR-0166), privacy floors or provider choice. Inspected: (1) Source of the field (B2): field and value come only from operator configuration (config.yaml or PUT /admin/config). admin._models_from keeps the key as given, and the configuration check (reasoning.check_entry, run by Config reload and by write_overrides before anything is written) judges it. A client cannot name the field or the value; it still chooses only off (think false or reasoning_effort none) or on, as before. (2) What can be sent (B3, router to node through the agent tunnel): field must match [a-z][a-z0-9_]* at most one level deep (a.b). Its top-level name must not be one the OpenAI adapter writes itself (model, messages, stream, stream_options, tools, tool_choice, response_format, temperature, top_p, seed, stop, max_tokens, max_completion_tokens, reasoning_effort, the ADR-0093 sampling names, n, user; the same list and check as think_budget.field, now one shared function _check_field). So the key cannot replace the model, the messages or a limit. value is a boolean, a whole number or a printable text of at most 64 characters; null, objects, lists, fractions, empty and control-character texts are refused. It is added with dict.update after the adapter's own fields, under a name that cannot collide with them. The agent's passthrough checks only the path (/v1/chat/completions) and forwards the body unchanged, as before. (3) Cloud (B6): the key is refused on a cloud model (spec.cloud set), and openai_fields reads it only with local_server (an OpenAI-compatible node), so nothing new reaches a cloud provider even if a cloud entry carried it. reasoning_off (ADR-0098) is unchanged. (4) Resource use (TM-08): the key only affects think: false, i.e. it switches work off; a level, true or no think send nothing from it. TM-08 is not widened, so the threat model and register are unchanged. (5) Report: X-Skirnir-Think stays false; the journal and routing block are unchanged. (6) Control flow: no new try/except or raise; refusals are Problem values (check_control_flow.py at zero). Public data: synthetic model names (example-*), no hosts. Renewed 2026-12-08 after merging main at the v0.58.0 release (PR #235): main only linked the changelog rows v0.56.0-v0.58.0. The conflict sat next to this PR's new v0.59.0 row and was resolved by keeping both; the PR's own changes are otherwise identical to the reviewed state, so no trust boundary changed.",
  "findings": [],
  "tests": [
+  {
+   "command": "python test/selftest_reasoning_levels.py",
+   "result": "passed",
+   "evidence": "new checks: think false to a node with think_off sends chat_template_kwargs.enable_thinking false (nested) or a flat text value and no reasoning_effort; a level still sends its budget under the same parent field; true and no think send nothing; the same model on an Ollama node keeps a native think false; 13 refused entries (key on a cloud model, string, missing value, extra key, reasoning_effort, messages.x, three levels, null, object, fraction, empty, 65 characters, newline); PUT /admin/config keeps the key. The ADR-0166 checks stay green."
+  },
+  {
+   "command": "mutation run of selftest_reasoning_levels.py against modified router code",
+   "result": "passed",
+   "evidence": "17 injected faults, each made the self-test fail; new: think_off ignored, allowed on a cloud model, field unchecked, value unchecked, control text allowed, admin drops the key, nested field flattened."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "346 passed, 0 failures."
+  },
+  {
+   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
+   "result": "passed",
+   "evidence": "115 of 115 commands passed (every selftest_*.py and check_*.py named in the workflows, ruff, router.py --check, check_adr_index.py, check_control_flow.py, lock_requirements.py check)."
+  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
@@ -25,6 +68,8 @@
   }
  ],
  "limitations": [
-  "Scope is three table cells of CHANGELOG.md; nothing else was reviewed for this change."
+  "No live node, Strata or other inference server was called; that chat_template_kwargs.enable_thinking false turns thinking off on a Strata-served model is the test bench's report, not measured here.",
+  "think_off is operator-trusted configuration: the check keeps it off the adapter's own fields and to a plain value, but cannot know whether a server takes the field. A wrong field is sent as given and the server may keep thinking.",
+  "The agent forwards the field unchanged; a server that refuses unknown fields would answer think false with an error, visible to the client, until the operator removes the key."
  ]
 }

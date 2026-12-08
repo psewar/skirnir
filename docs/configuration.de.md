@@ -213,8 +213,8 @@ Katalogschlüssel sagen, was es nimmt; ohne sie ändert sich für eine bestehend
 
 Eine Stufe, die das Modell nicht nimmt, wird zur nächstgelegenen Stufe, die es nimmt (bei Gleichstand die niedrigere),
 oder zu Nachdenken an, wenn es keine nimmt; `X-Skirnir-Think` in der Antwort sagt, welche. `think: false` bleibt, wie es
-war: `reasoning_effort: "none"` auf einem OpenAI-kompatiblen Knoten, das `reasoning_off` des Modells in der Cloud (siehe
-[Cloud](#cloud-als-stufe-in-rollen)).
+war: `reasoning_effort: "none"` auf einem OpenAI-kompatiblen Knoten (oder das Feld, das `think_off` nennt, siehe unten),
+das `reasoning_off` des Modells in der Cloud (siehe [Cloud](#cloud-als-stufe-in-rollen)).
 
 ```yaml
 models:
@@ -239,6 +239,28 @@ Stufe erst eintragen, wenn feststeht, dass der Server sie nimmt: Ein OpenAI-komp
 `reasoning_effort`-Wert meist mit HTTP 400 ab, und der Client bekommt diesen Fehler. Prüfen mit einer Anfrage je Stufe und
 einem Blick auf die Denklänge des Servers (`eval_count` oder die Länge von `thinking`). `PUT /admin/config` und die
 Web-UI behalten beide Schlüssel.
+
+**Aus auf einem OpenAI-kompatiblen Knoten** (Router 0.54.0, [ADR-0168](adr/0168-an-openai-compatible-node-names-the-field-that-turns-thinking-off.md)).
+`think: false` (oder `reasoning_effort: "none"`) kommt bei einem solchen Knoten als `reasoning_effort: "none"` an.
+Manche Chat-Templates schalten das Nachdenken stattdessen über eine Variable, die der Server als `chat_template_kwargs`
+nimmt. Für ein solches Modell das Feld und seinen Wert nennen:
+
+```yaml
+models:
+  example-reasoner:
+    weights_gib: 24
+    think_off: { field: chat_template_kwargs.enable_thinking, value: false }
+```
+
+Mit `think_off` schickt `think: false` `{"chat_template_kwargs": {"enable_thinking": false}}` und kein
+`reasoning_effort`; eine Stufe, `true` oder kein `think` schicken aus diesem Schlüssel nichts. Für `field` gelten
+dieselben Regeln wie für `think_budget.field`. `value` ist `true`, `false`, eine ganze Zahl oder ein druckbarer Text von
+höchstens 64 Zeichen. Der Schlüssel darf ein übergeordnetes Feld mit `think_budget` teilen (etwa beide unter
+`chat_template_kwargs`): Eine Anfrage ist entweder aus oder eine Stufe. Auf einem Ollama-Knoten bewirkt der Schlüssel
+nichts (Ollama nimmt `think: false` selbst); an einem Cloud-Modell wird er abgelehnt, dort gilt `reasoning_off`. Prüfen
+mit einer Anfrage mit `think: false`, vorher und nachher: `eval_count` der Antwort (Ausgabe-Tokens samt Nachdenken) und
+die Zeit bis zum ersten Token sinken. Ein fehlendes `thinking` in der Antwort beweist nichts, denn der Router verwirft
+den Denktext des Servers bei `think: false` ohnehin. `X-Skirnir-Think` sagt in beiden Fällen `false`. `PUT /admin/config` und die Web-UI behalten den Schlüssel.
 
 Die Kontextgröße ist keine Stufe und reist nicht auf diesem Weg: Der Kontext eines OpenAI-kompatiblen Servers steht beim
 Start fest, und das `num_ctx` einer Anfrage erreicht ihn nie ([ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md)).

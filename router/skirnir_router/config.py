@@ -152,6 +152,9 @@ SCHEMA = {
                      # since 0.53.0 (ADR-0166): reasoning levels the model takes, or for the OpenAI API a level as a
                      # token budget in a named request field
                      "think_levels": None, "think_budget": {"field": None, "tokens": None},
+                     # since 0.54.0 (ADR-0168): the request field and value that turn thinking off on an
+                     # OpenAI-compatible node, instead of reasoning_effort "none"
+                     "think_off": {"field": None, "value": None},
                      # since 0.6.5: max concurrent requests per node (qwen3.8: 1, Ollama cannot parallelize qwen35)
                      "max_parallel": None}},
     "nodes": {"*": {"ollama": None, "vram_total_gib": None, "wol": None, "weight": None, "mac": None, "foreign_vram_baseline_gib": None,
