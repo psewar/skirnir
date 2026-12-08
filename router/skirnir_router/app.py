@@ -193,7 +193,6 @@ async def main(cfg_path):
     n_dec = state.decisions_load()
     if n_dec:
         log.info("decision journal: %d entries taken from events.jsonl", n_dec)
-    grants.end_after_restart()   # ADR-0173: a temporary grant is not restored; its end goes into the audit log
     cloud.setup()
     state.SESSION = ClientSession()
     api, ctl = build_apps()
@@ -239,6 +238,12 @@ async def main(cfg_path):
             await web.TCPSite(runner, h, p, ssl_context=sslctx).start()
         runners.append(runner)
         log.info("listening on %s://%s:%d%s", "https" if sslctx else "http", h, p, " (TCP-Keepalive)" if keepalive else "")
+    # ADR-0173: a temporary grant is not restored; its end goes into the audit log. Only once this process owns its
+    # listeners: a second router started on the same state folder stops at the port bind (direct mode has no state-folder
+    # lock) and must not end the running process's grants (router 0.62.0). Between the control listener's start and this
+    # call the event loop turns once (asyncio's create_server yields after it starts serving): too short for a request
+    # to be accepted, authenticated (a thread) and read, so no new grant is recorded before the old record is ended.
+    grants.end_after_restart()
     tasks = [asyncio.create_task(poll.poll_loop()), asyncio.create_task(poll.tick_loop()), asyncio.create_task(agentupdate.rollout_loop()),
              asyncio.create_task(ollamaupdate.rollout_loop())]
     ha_pub = None

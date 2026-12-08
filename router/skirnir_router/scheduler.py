@@ -298,18 +298,19 @@ RETRY_AFTER_S = {GPU_BUSY: 30, NODE_DRAINING: 60, NODE_FAILING: 30, VRAM_FULL: 1
                  MEMORY_PRESSURE: 60, SERVER_BUSY: 30, SERVER_STARTING: 30, NODE_MEASURING: 60}
 
 
-def server_busy(node, tier, waited_s):
+def server_busy(node, tier, waited_s, tier_idx=0):
     """0.16.4: verdict for a request that waited in vain for a gap on the node's OpenAI server (proxy): same shape as
-    unavailable(), so the client gets code, Retry-After and the node as with any other refusal."""
-    b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_BUSY,
+    unavailable(), so the client gets code, Retry-After and the node as with any other refusal. `tier_idx` is the
+    tier's index in the role, as in every other blocker (router 0.62.0; before, always 0)."""
+    b = {"tier": tier_idx, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_BUSY,
          "inflight": node.server_inflight(), "waited_s": round(waited_s)}
     return {"code": SERVER_BUSY, "retry_after_s": RETRY_AFTER_S[SERVER_BUSY], "blockers": [b], "detail": _detail(SERVER_BUSY, [b])}
 
 
-def server_starting(node, tier, waited_s):
+def server_starting(node, tier, waited_s, tier_idx=0):
     """0.59.0 (ADR-0174): verdict for a request whose switch to the standby waited in vain for the node's OpenAI server to
     answer after its start (proxy.switch_wait); same shape as server_busy."""
-    b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_STARTING,
+    b = {"tier": tier_idx, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_STARTING,
          "waited_s": round(waited_s)}
     return {"code": SERVER_STARTING, "retry_after_s": RETRY_AFTER_S[SERVER_STARTING], "blockers": [b],
             "detail": _detail(SERVER_STARTING, [b])}

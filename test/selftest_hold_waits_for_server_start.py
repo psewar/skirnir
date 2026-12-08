@@ -149,12 +149,13 @@ async def main():
     n, agent = fresh_start()
     before = len(state.DECISIONS)
     t0 = time.time()
-    why = await proxy.switch_wait(n, STANDBY_TIER, time.time() + 0.6, "big", "req-1")
+    why = await proxy.switch_wait(n, STANDBY_TIER, time.time() + 0.6, "big", "req-1", 1)
     check("request path: server still starting at the deadline -> verdict server_starting, Retry-After 30",
           why is not None and why["code"] == scheduler.SERVER_STARTING and why["retry_after_s"] == 30
           and time.time() - t0 >= 0.6, str(why))
-    check("verdict: blocker names node and wait, detail says the server is starting",
+    check("verdict: blocker names node, the request's tier and the wait, detail says the server is starting",
           why is not None and why["blockers"][0]["node"] == n.name and why["blockers"][0]["waited_s"] >= 0
+          and why["blockers"][0]["tier"] == 1
           and "starting" in why["detail"] and n.name in why["detail"], str(why and why["detail"]))
     check("journal: wait_server_start with node, model and request id",
           any(e.get("event") == "wait_server_start" and e.get("node") == n.name and e.get("model") == STANDBY
@@ -171,16 +172,21 @@ async def main():
     # 5) Unchanged: running answers on the server still mean server_busy (ADR-0036)
     n.inflight_models[SERVER] += 1
     check("hold_waits_for: answering", openai_node.hold_waits_for(n) == openai_node.ANSWERING)
-    why = await proxy.switch_wait(n, STANDBY_TIER, time.time() + 0.3, "big", "req-4")
+    why = await proxy.switch_wait(n, STANDBY_TIER, time.time() + 0.3, "big", "req-4", 2)
     check("request path: answers running until the deadline -> server_busy as before",
           why is not None and why["code"] == scheduler.SERVER_BUSY, str(why))
+    check("server_busy: the blocker names the request's tier, not tier 0",
+          why is not None and why["blockers"][0]["tier"] == 2, str(why and why["blockers"]))
     n.inflight_models[SERVER] -= 1
 
-    # 6) The other hold paths leave a starting server alone too
+    # 6) The other hold paths. Both checks below also passed before ADR-0174: the busy safety net finds nothing loaded
+    # on a starting server and the window check returns on any upstream_state, so neither reaches order(). What guards
+    # them is order() itself, driven directly with their reasons at the end of this section.
     n, agent = fresh_start()
     n.state = "busy"
     await poll.unload_big_models(n)
-    check("busy safety net: nothing loaded on a starting server -> no hold", agent.sent == [], str(agent.sent))
+    check("busy safety net (unchanged path): nothing loaded on a starting server -> no hold", agent.sent == [],
+          str(agent.sent))
     n.state = "free"
     later = time.localtime(time.time() + 3600)   # a window that starts in an hour: now is outside it
     state.CFG.upstream_window = {"enabled": True, "window_start": f"{later.tm_hour:02d}:00",
@@ -193,7 +199,10 @@ async def main():
     for coro in held:
         await coro
     state.spawn = lambda coro: coro.close()
-    check("night window outside its hours: no hold while starting", agent.sent == [], str(agent.sent))
+    check("night window outside its hours (unchanged path): no hold while starting", agent.sent == [], str(agent.sent))
+    for reason in ("busy", "outside the night window"):
+        check(f"order('hold', {reason!r}) itself refuses a starting server with unknown models",
+              await openai_node.order(n, "hold", reason) is False and agent.sent == [], str(agent.sent))
 
     # 7) Rejected as before: a server the agent cannot stop
     n, agent = fresh_start(releasable=False)

@@ -22,7 +22,7 @@ import time
 from aiohttp import web
 
 from . import auth, quiet, state, values
-from .common import load_json_file, log, read_json, save_json_file, state_dir
+from .common import basic_credentials, load_json_file, log, read_json, save_json_file, state_dir
 from .outcome import conflict, failed, invalid, not_found, unavailable
 
 MAX_GRANT_S = quiet.MAX_QUIET_S   # one window: grant and quiet are bounded alike (12 h)
@@ -140,11 +140,12 @@ def _record(grants):
     return save_json_file(path(), {"version": 1, "grants": grants}, FILE, ensure_ascii=False)
 
 
-def start(name, parsed, now):
+def start(name, parsed, now, by="admin-api"):
     """Set (or replace) the client's grant and quiet its nodes. The record is written first, so every grant that starts
     can be ended in the audit log after a crash; if it cannot be written, nothing changes (Problem 503). A quiet is never
     shortened: a node already quiet for longer (another grant, a measurement) keeps its end and reason. A replaced
-    grant's nodes that are still quiet stay in its list, so its end and DELETE still name them."""
+    grant's nodes that are still quiet stay in its list, so its end and DELETE still name them. `by` is who approved
+    it (approver), for the audit entry."""
     if name in ACTIVE and active(name, now) is None:
         end(name, now, "expired")   # passed, the tick has not seen it yet: its end comes before the new start
     old = active(name, now)
@@ -158,7 +159,7 @@ def start(name, parsed, now):
                            "grant's end out of the audit log, so nothing was granted")
     ACTIVE[name] = grant
     facts = _facts(name, grant)
-    auth.audit("temporary_grant", **facts, extended=old is not None, by="admin-api")
+    auth.audit("temporary_grant", **facts, extended=old is not None, by=by)
     state.remember({"event": "temporary_grant", **facts, "extended": old is not None})
     log.info("client %s: temporary grant %s until %s (%s)%s", name, ", ".join(grant["models"]), facts["until_local"],
              grant["reason"], f", quiet: {', '.join(grant['quiet'])}" if grant["quiet"] else "")
@@ -224,6 +225,15 @@ def end_after_restart():
 
 # ---------------------------------------------------------------------------------------------- HTTP
 
+def approver(request):
+    """Who approved the grant, for its audit entry (ADR-0173: start and end "with who"): the control user whose Basic
+    Auth the middleware checked for this request; `admin-api` without one (unauthenticated loopback in development)
+    or for a name that is no configured control user. Router 0.62.0; before, always `admin-api`."""
+    header = request.headers.get("Authorization", "")
+    user, _ = (basic_credentials(header[6:]) if header.startswith("Basic ") else None) or (None, None)
+    return user if user is not None and user in (getattr(state.CFG, "control_users", None) or {}) else "admin-api"
+
+
 async def handle_start(request):
     """POST /admin/clients/{name}/temporary-grant: the grant and the quiet of the named nodes, all or nothing."""
     name = request.match_info["name"]
@@ -236,7 +246,7 @@ async def handle_start(request):
     parsed = parse(body, now)
     if failed(parsed):
         return quiet.problem_response(parsed)
-    grant = start(name, parsed, now)
+    grant = start(name, parsed, now, approver(request))
     if failed(grant):
         return quiet.problem_response(grant)
     return web.json_response({

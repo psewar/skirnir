@@ -104,7 +104,7 @@ async def _route_inner(request, path, body, shape, err):
             return err(pick.status, pick.message, getattr(pick, "why", None))
         tier_idx, tier, ctx, node = pick
         if not node.is_cloud and node.standby_switch(tier["model"]):
-            why = await switch_wait(node, tier, acquire.deadline_at, role["name"], req.request_id)
+            why = await switch_wait(node, tier, acquire.deadline_at, role["name"], req.request_id, tier_idx)
             if why is not None:
                 if first is not None:
                     return _retry_done(req, role, answer_check.NO_TIER, first.response)
@@ -125,12 +125,13 @@ async def _route_inner(request, path, body, shape, err):
         # None = error before the first byte -> next candidate
 
 
-async def switch_wait(node, tier, deadline, role_name, request_id):
+async def switch_wait(node, tier, deadline, role_name, request_id, tier_idx=0):
     """Before a request switches `node` to its standby Ollama (Node.standby_switch), which holds the OpenAI-compatible
     server: wait at most until `deadline` (the admission deadline) for what keeps the hold back (openai_node.hold_waits_for).
     0.16.4 (ADR-0036): answers running on the server, which the hold would break off; an agent's tool calls leave gaps.
     0.59.0 (ADR-0174): a server still starting, whose models the agent may not know yet; held now, no request could release
-    it again. None = the switch may go ahead, else the 503 verdict (server_starting or server_busy)."""
+    it again. None = the switch may go ahead, else the 503 verdict (server_starting or server_busy), whose blocker names
+    `tier_idx`, the tier's index in the role."""
     waits_for = openai_node.hold_waits_for(node)
     if waits_for is None:
         return None
@@ -143,8 +144,8 @@ async def switch_wait(node, tier, deadline, role_name, request_id):
     if await openai_node.wait_until_holdable(node, deadline):
         return None
     if openai_node.hold_waits_for(node) == openai_node.STARTING:
-        return scheduler.server_starting(node, tier, time.time() - t_wait)
-    return scheduler.server_busy(node, tier, time.time() - t_wait)
+        return scheduler.server_starting(node, tier, time.time() - t_wait, tier_idx)
+    return scheduler.server_busy(node, tier, time.time() - t_wait, tier_idx)
 
 
 def _begin_retry(acquire, req, code, tier_idx, tier, node):
