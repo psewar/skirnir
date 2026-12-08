@@ -169,6 +169,34 @@ def choose(role, tiers, client_ctx, now, exclude=(), req=None):
     """Returns (tier_index, tier, ctx, node) or None. `req` (request.Routing) filters tiers by requirements,
     prefers tiers with desired capabilities and keeps a session on its warm node. Changes no node; a request path runs
     probe_breakers() with the same arguments first (ADR-0108). Writes only the routing record of `req`."""
+    per_tier = _per_tier(tiers, client_ctx, now, exclude, req)
+    pick = _pick(role, per_tier, now, req)
+    if pick is not None and req is not None and req.prefix_key is not None:
+        pick = _prefix_node(pick, per_tier, req)
+    return pick
+
+
+def _prefix_node(pick, per_tier, req):
+    """ADR-0170: the node of a derived (prefix) affinity serves the tier the selection chose, when it holds that tier's
+    model warm, is a candidate for it and has a free slot. The tier stays the one the role's order and its rules (warm
+    first, context fit, requirements, the answer retry's blocked tiers) chose; a busy warm node never makes the request
+    wait - then the selection's own node serves."""
+    i, t, ctx, _node = pick
+    if t.get("cloud"):
+        return pick
+    aff = request_mod.prefix_affinity(req.prefix_key)
+    if aff is None or aff["model"] != t["model"]:
+        return pick
+    cands = next(c for j, _t, _ctx, c in per_tier if j == i)
+    warm = next((c for c in cands if c.name == aff["node"]), None)
+    if warm is None or not warm.is_loaded(t["model"]) or admission.saturated(warm, t["model"]):
+        return pick
+    req.reason = "affinity"
+    return i, t, ctx, warm
+
+
+def _per_tier(tiers, client_ctx, now, exclude, req):
+    """[(tier_index, tier, ctx, candidates)] of the tiers the request may use; records the others in req.skipped."""
     per_tier = []
     if req is not None:
         req.skipped = []
@@ -185,6 +213,12 @@ def choose(role, tiers, client_ctx, now, exclude=(), req=None):
                 continue
         ctx, cands = candidates_for(t, client_ctx, now, exclude)
         per_tier.append((i, t, ctx, cands))
+    return per_tier
+
+
+def _pick(role, per_tier, now, req):
+    """The selection proper over the usable tiers: canary, preferred capabilities, session affinity, interactive
+    fallback, warm first, rank. (tier_index, tier, ctx, node) or None."""
     if req is not None and req.canary:
         # Stage 6: triggered canary tier gets traffic even cold - otherwise a candidate model next to a
         # warm primary model would never see a request. If no node can serve it, proceed normally.

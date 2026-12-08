@@ -289,7 +289,8 @@ def _roles_from(raw):
             return problem
         if r.get("latency_first") is not None:
             roles[name]["latency_first"] = bool(r["latency_first"])
-        for k in ("priority", "canary", "shadow", "options", "system_append", "context_fit", "answer_retry"):   # the UI/API may set them; if missing, config.yaml remains
+        for k in ("priority", "canary", "shadow", "options", "system_append", "context_fit", "answer_retry",
+                  "prefix_affinity"):   # the UI/API may set them; if missing, config.yaml remains
             if r.get(k) is not None:
                 roles[name][k] = r[k]
     return roles
@@ -648,6 +649,7 @@ async def handle_state(request):
                                    if request_mod.effective_caps(m) is not None},
         "limits": state.CFG.limits,
         "sessions": len(state.SESSIONS),
+        "prefix_affinities": request_mod.prefix_count(),   # ADR-0170: a count only, never the keys
         "admission": admission.view(),
         "idempotency": ops.idem_view(),
         "cloud": cloud.view(),

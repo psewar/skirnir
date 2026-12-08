@@ -155,7 +155,7 @@ Der Client beschreibt, der Router entscheidet. Jeder Inferenz-Request darf einen
 | `min_context` | Untergrenze für den Kontext der Stufe. Hat die Rolle die [Kontext-Passung](configuration.de.md#rollen-und-stufen) an, leitet der Router auch selbst eine aus dem Prompt ab und antwortet **400** `context_too_large`, wenn keine Stufe ihn fasst. |
 | `priority` | `interactive` < `normal` < `batch` für die Admission; sonst gilt die Rolle, gekappt durch das Client-Maximum. |
 | `deadline_ms` | Maximale Wartezeit in der Warteschlange, danach 503 mit Klartext. |
-| `session_id` | Affinität: Dieselbe Sitzung bleibt auf ihrem warmen Knoten (`session_affinity_ttl_s`, 30 min). |
+| `session_id` | Affinität: Dieselbe Sitzung bleibt auf ihrem warmen Knoten (`session_affinity_ttl_s`, 30 min). Ohne sie hält eine Rolle mit eingeschalteter [Präfix-Affinität](configuration.de.md#rollen-und-stufen) einen Chat an seinem Anfang auf seinem warmen Knoten (Router 0.60.0); eine `session_id` geht vor. |
 | `data_class`, `execution` | Datenklasse (`personal` < `internal` < `public`) und `auto` / `local` / `cloud` für die [Cloud-Stufen](configuration.de.md#cloud-als-stufe-in-rollen). |
 | `idempotency_key` | oder Header `Idempotency-Key`: Wiederholungen ohne Stream liefern dieselbe Antwort (`X-Skirnir-Idempotent-Replay: 1`). |
 | `request_id` | Wird in Antwort, Header und Protokoll gespiegelt; sonst `X-Request-Id` oder vergeben (`skirnir-…`). |
@@ -179,9 +179,14 @@ nicht tragen. Eine Anfrage mit einem `think`-Wert trägt `X-Skirnir-Think`, den 
 [ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md)), trägt eine Antwort, die der Router als
 gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), und die
 Antwort einer Wiederholung auf einer späteren Stufe trägt `X-Skirnir-Retry: <code>` mit dem Code der ersetzten Antwort;
-`-Model` und `-Tier` sind dann die der Wiederholung. Der Block `routing` im Body (Knoten, Modell, Stufe,
+`-Model` und `-Tier` sind dann die der Wiederholung. Ist für die Rolle die
+[Präfix-Affinität](configuration.de.md#rollen-und-stufen) an (Router 0.60.0,
+[ADR-0170](adr/0170-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md)), trägt ein Chat
+ohne `session_id` von einem identifizierten Client `affinity: "prefix"` im `routing`-Block, und `reason: affinity`, wenn
+der Knoten, der seinen Anfang bedient hat, wieder bedient hat; der Router hält von diesem Anfang nur einen
+geschlüsselten Hash, den keine Antwort, kein Header und kein Log zeigt. Der Block `routing` im Body (Knoten, Modell, Stufe,
 `reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`, `think`, `retry`,
-`answer_check`) kommt nur, wenn der
+`answer_check`, `affinity`) kommt nur, wenn der
 Client selbst einen `routing`-Block geschickt hat – Altclients sehen einen unveränderten Body. Bei `/v1` steht er im
 `chat.completion` bzw. im letzten SSE-Chunk.
 

@@ -8,6 +8,7 @@ OpenAI-compatible (/v1/*). It is NOT forwarded to Ollama.
       prefer:  [thinking]        # Preference: if a tier can serve this, only such tiers are considered
       min_context: 32768         # Lower bound for the tier's context (the context ladder remains the fit mechanism)
       session_id: "..."          # Affinity: same node + same model as last time, as long as it is warm there
+                                 # (without it, a role with prefix_affinity on derives one from the conversation's start)
       request_id: "..."          # mirrored in response (routing block), header X-Skirnir-Request-Id and decision log
 
 The router also derives requirements from the request itself: tools -> tools, images -> vision, think -> thinking,
@@ -19,8 +20,11 @@ Response: Headers X-Skirnir-Request-Id/-Node/-Model/-Tier/-Warm always; the `rou
 sent a `routing` block (legacy clients like the HA-Ollama integration see an unchanged body).
 """
 
+import hmac
+import json
 import secrets
 import time
+from dataclasses import dataclass, field
 
 from . import answer_check, cloud, nodes, reasoning, state
 from .managed import parse as parse_session_request
@@ -150,6 +154,10 @@ class Routing:
         # ids of the tiers left out (the failed one, those before it, those with its model), answer_check: code of the
         # retry's answer if it failed too}
         self.retry = None
+        # ADR-0170: PrefixKey (client, keyed hash of the conversation's start) when the role has prefix affinity on and no
+        # session id was sent (prefix_key), else None. The hash is never logged, journalled or sent; the routing block
+        # says only affinity: "prefix".
+        self.prefix_key = None
 
     def retry_blocks(self, tier):
         """Whether the retry after a failed answer leaves this tier out (ADR-0169). Tiers are compared by identity: the
@@ -197,6 +205,8 @@ class Routing:
             d["memory_operation"] = self.memory_operation
         if self.retry is not None:   # ADR-0169: this attempt replaces a failed answer; the code says why
             d["retry"] = self.retry["code"]
+        if self.prefix_key is not None:   # ADR-0170: the fact that the affinity was derived, never the hash
+            d["affinity"] = "prefix"
         return d
 
 
@@ -330,3 +340,81 @@ def remember_session(session_id, node_name, model):
     if len(state.SESSIONS) > 5000:   # Cleanup: remove expired, oldest first in case of doubt
         for k in sorted(state.SESSIONS, key=lambda k: state.SESSIONS[k]["t"])[:1000]:
             state.SESSIONS.pop(k, None)
+
+
+# --- Prefix affinity (router 0.60.0, ADR-0170): without a session id, the conversation's start picks the warm node -------
+# Only a keyed hash is kept: HMAC-SHA256 with a random key per process over the client's identity and the messages up to
+# and including the first user message. No content is stored, and the hash never reaches a log, header or the journal.
+# Each client has its own table with its own bound, so one client's many conversations never push out another's.
+
+PREFIX_PATHS = ("/api/chat",)   # the OpenAI and Anthropic chat forms arrive as it; /api/generate has no conversation
+PREFIX_MAX = 1000               # entries per client; the least recently used go first
+_PREFIX_KEY = secrets.token_bytes(32)   # per process: a hash means nothing outside it and nothing after a restart
+
+
+@dataclass(frozen=True, slots=True)
+class PrefixKey:
+    """Where a conversation is remembered: its client's table and the keyed hash of its start. The repr leaves the hash
+    out, so a stray log line or debug print cannot show it."""
+    client: str
+    digest: bytes = field(repr=False)
+
+
+def prefix_key(body, path, role, client, req):
+    """The PrefixKey under which this request's conversation is remembered, or None when it takes no part: the role has
+    prefix affinity off (concrete models have no role, so no switch), the client sent routing.session_id (the explicit id
+    wins) or a managed session, the request has no client identity (one anonymous identity cannot be kept apart from
+    another), it is not a chat, or no message has the role user. The prefix is every message up to and including the first
+    user message as the client sent it, before recall changes the body; a changed system prompt is a new conversation."""
+    if not role.get("prefix_affinity") or req.session_id or req.session is not None or not client or path not in PREFIX_PATHS:
+        return None
+    msgs = body.get("messages")
+    if not isinstance(msgs, list):
+        return None
+    first_user = next((i for i, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), None)
+    if first_user is None:
+        return None
+    # ASCII JSON with sorted keys: the same messages give the same bytes; the client's name comes first, in the same array,
+    # so one client's prefix can never produce another client's hash
+    material = json.dumps([str(client), msgs[:first_user + 1]], sort_keys=True, separators=(",", ":"))
+    return PrefixKey(str(client), hmac.digest(_PREFIX_KEY, material.encode("ascii"), "sha256"))
+
+
+def prefix_affinity(key):
+    """{node, model, t} remembered for this key and not older than router.session_affinity_ttl_s, else None."""
+    if key is None:
+        return None
+    table = state.PREFIX_AFFINITY.get(key.client) or {}
+    e = table.get(key.digest)
+    if e is None:
+        return None
+    if time.time() - e["t"] > state.CFG.session_ttl_s:
+        table.pop(key.digest, None)
+        return None
+    return e
+
+
+def remember_prefix(key, node_name, model):
+    """Remember the node and model serving this conversation in its client's table. Each table stays ordered oldest
+    first: an updated entry moves to the end, above PREFIX_MAX the oldest of that client go, and expired entries at the
+    front of every client's table are dropped (the number of tables is bounded by the configured client identities)."""
+    if key is None:
+        return
+    now = time.time()
+    table = state.PREFIX_AFFINITY.setdefault(key.client, {})
+    table.pop(key.digest, None)
+    table[key.digest] = {"node": node_name, "model": model, "t": now}
+    while len(table) > PREFIX_MAX:
+        del table[next(iter(table))]
+    ttl = state.CFG.session_ttl_s
+    for client in list(state.PREFIX_AFFINITY):
+        entries = state.PREFIX_AFFINITY[client]
+        while entries and now - next(iter(entries.values()))["t"] > ttl:
+            del entries[next(iter(entries))]
+        if not entries:
+            del state.PREFIX_AFFINITY[client]
+
+
+def prefix_count():
+    """Number of remembered conversations over all clients (/admin/state, /metrics): a count, never a key."""
+    return sum(len(entries) for entries in state.PREFIX_AFFINITY.values())

@@ -33,6 +33,10 @@ _DEC_APPENDED = 0       # Lines since last compaction
 _DEC_WARNED = 0.0       # Last 'write failed' warning (at most every 10 min)
 CAPS = {}        # model -> capabilities (from /api/show)
 SESSIONS = {}    # routing.session_id -> {node, model, t} (affinity, stage 1)
+# ADR-0170: client -> {keyed hash of client + conversation start -> {node, model, t}}; no content, the hash never logged or
+# reported. Each client's table is ordered oldest first (request.remember_prefix moves an updated entry to the end),
+# bounded per client and expiring like SESSIONS.
+PREFIX_AFFINITY = {}
 CLOUD = {}       # Stage 5: provider -> cloud.CloudTarget
 METRICS = {"counters": {}, "hist": {}}   # Stage 4: Prometheus counters/histograms (metrics.py); gauges are live; persisted in metrics.json
 METRICS_DIRTY = [0.0]                    # Timestamp of first unsaved change (tick_loop saves after METRICS_SAVE_S)

@@ -173,6 +173,37 @@ roles:
   result `retried`, `bad_again` (the retry failed too), `no_tier` or `retry_failed` (first answer returned). A failed
   answer costs up to twice the time and tokens, and on a cloud tier money; a model that legitimately says nothing is
   retried too.
+- **Prefix affinity** (router 0.60.0, [ADR-0170](adr/0170-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md),
+  off by default). A node's prompt cache holds the start of the conversations it served, so the next turn on the same
+  node does not compute the system prompt and history again. A client that sends `routing.session_id` stays on that node
+  ([clients.md](clients.md#the-routing-block)); most agent clients and SDKs send no session id. With prefix affinity on,
+  the router recognises a chat by its start, the messages up to and including the first user message, and keeps it on
+  the node that served it: when the tier the selection chose has the same model, that node is a candidate for it, holds
+  the model warm and has a free slot, it serves. The tier stays the one the role's order and its rules choose, and a
+  request never waits for a busy warm node; then the selection's own node serves. A changed system prompt or first
+  message is a new conversation. An explicit `session_id` wins.
+
+  Only a keyed hash is kept: HMAC-SHA256 under a random key made at start and held only in memory, over the client's
+  identity and those messages. No content is stored, and the hash appears in no log, header, body, journal entry or
+  metric. Entries expire like session affinity (`router.session_affinity_ttl_s`, 30 min); a restart forgets them. Only
+  requests with a client identity take part (one anonymous caller cannot be kept apart from another). Each client has
+  its own table of at most 1,000 entries (least recently used first out), so one client can neither steer nor probe
+  another's entries, nor push them out with many conversations of its own. Not covered: `/api/generate`, embeddings, concrete models, managed sessions; a cloud tier and the answer
+  retry's attempt are not remembered.
+
+  ```yaml
+  modes:
+    prefix_affinity: false              # global; also in the web UI
+  roles:
+    code:
+      prefix_affinity: true             # per role; empty = the global value
+  ```
+
+  The `routing` block and the journal's `route` entry say `affinity: "prefix"` when the router derived the affinity, and
+  `reason: affinity` when the remembered node served. `/admin/state` shows the number of entries (`prefix_affinities`),
+  `/metrics` the gauge `skirnir_prefix_affinities`. With one or two GPU nodes the gain is small: it pays off where several
+  nodes hold the same model warm for agents with long prompts. A client identity shared by several people is one scope;
+  give them their own identities.
 - **Benchmark.** The UI button **Benchmark** measures generation and prompt speed of a loaded model (one warm-up, two runs,
   200 tokens, temperature 0) with `router.benchmark.prompt` (router 0.37.0,
   [ADR-0106](adr/0106-language-dependent-defaults-live-in-the-configuration.md)). The default is the German prompt of all
