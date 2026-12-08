@@ -251,6 +251,34 @@ class UiTests(unittest.TestCase):
         self.assertLess(parse.index(".test(arg)"), parse.index("decodeURIComponent(arg)"), "a malformed escape is checked first")
         self.assertIn("if (!VIEWS.includes(view)) view = 'overview';", parse, "an unknown route shows the start page")
 
+    def test_clients_are_compared_in_a_table_and_edited_in_their_view(self):
+        # ADR-0177: #clients is a table with one row per client and no setting inputs; #client/<name> edits one client.
+        def body(name):
+            m = re.search(r"\nfunction " + name + r"\([^)]*\) \{\n(.*?)\n\}\n", self.js, re.S)
+            self.assertIsNotNone(m, f"instrument: {name}() found")
+            return m.group(1)
+        fns = dict(re.findall(r"(\w+): (view\w+)", re.search(r"const VIEW_FN = \{(.*?)\};", self.js, re.S).group(1)))
+        self.assertEqual((fns.get("clients"), fns.get("client")), ("viewClients", "viewClient"))
+        listing, row, detail = body("viewClients"), body("clientRow"), body("viewClient")
+        for name, text in (("viewClients", listing), ("clientRow", row)):
+            for editor in ("settingRow", "settingInput", "setChange", "change: ["):
+                self.assertNotIn(editor, text, f"{name}: the table only shows, the client view edits ({editor})")
+        self.assertIn("clientItems(name).map(settingRow)", detail, "the client view edits the client's settings")
+        self.assertIn("h('table', { class: 'ctable' }", listing)
+        self.assertIn("h('tr', { sec: 'c:' + name }", row, "one row per client, keyed for the refresh")
+        cols = re.search(r"const CLIENT_COLS = \(\) => \[(.*?)\];", self.js)
+        self.assertIsNotNone(cols, "instrument: CLIENT_COLS found")
+        count = len(STRING.findall(cols.group(1)))
+        self.assertEqual(count, 8, "instrument: eight columns")
+        self.assertEqual(re.findall(r"\btd\(L(\d)\b", row), [str(i) for i in range(1, count + 1)],
+                         "every column has exactly one cell, in order")
+        self.assertIn("const td = (label, ...kids) => h('td', { 'data-label': label }, h('div', null, ...kids));", self.js,
+                      "each cell carries its column name for the phone layout, its content in one block")
+        phone = self.css[self.css.index("@media (max-width: 720px) {"):]
+        phone = phone[:phone.index("\n}\n")]
+        self.assertIn(".ctable thead { display:none; }", phone, "at phone width the header row gives way to labels")
+        self.assertRegex(phone, r"\.ctable td::before \{ content:attr\(data-label\);", "each value shows its column name")
+
     def test_requests_stay_below_the_page(self):
         # ADR-0153/0157: the page may sit under a proxy prefix or base path; every request is relative to it.
         self.assertEqual(self.js.count("fetch("), 1, "one place sends requests")
@@ -312,7 +340,7 @@ class UiTests(unittest.TestCase):
         self.assertGreater(len(used), 40, "instrument: classes found")
         defined = set(re.findall(r"^\.([\w-]+) \{[^}]*!important; \}$", self.css, re.M))
         self.assertGreater(len(defined), 15, "instrument: utility classes parsed")
-        utility = {c for c in used if re.fullmatch(r"(?:w|fs|fw|mt|mb|ml|m)-[\w-]+|span-all|flex-row-4|acc", c)}
+        utility = {c for c in used if re.fullmatch(r"(?:w|fs|fw|mt|mb|ml|m)-[\w-]+|span-all|flex-row-4|acc|nowrap", c)}
         self.assertGreater(len(utility), 3, "instrument: utility classes used")
         self.assertEqual(sorted(utility - defined), [], "a utility class the markup uses is not defined in ui.css")
         pal_js = re.findall(r"'(#[0-9a-fA-F]{6})'", re.search(r"const PAL = \[([^\]]*)\];", self.js).group(1))

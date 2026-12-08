@@ -65,8 +65,8 @@ Abweisungen landen im Audit-Log, nie mit Prompts oder Tokens: `auth_denied` (kei
 unter `observe` als `auth_missing` protokolliert), `bad_token`, `forbidden` (Rolle, konkretes Modell oder Inferenz nicht
 erlaubt, 403), `rate_limited` und `concurrency_limited` (429), `body_too_large` (413). Clients lassen sich auch in der UI anlegen;
 der Router erzeugt das Secret, zeigt den Klartext genau einmal und speichert den Hash in `roles.yaml`. Ein solcher Client
-beginnt mit allen Rollen und erlaubten Cloud-Stufen; einschränken lässt er sich in seiner Karte im Tab Clients, die
-dieselben Felder zeigt wie bei einem Client aus der `config.yaml`. Der Knopf „Ausprobieren“
+beginnt mit allen Rollen und erlaubten Cloud-Stufen; einschränken lässt er sich in seiner Ansicht in der Web-UI
+(`#client/<name>`), die dieselben Felder zeigt wie bei einem Client aus der `config.yaml`. Der Knopf „Ausprobieren“
 nutzt die interne Identität `skirnir-ui`, die nur von localhost gilt.
 
 ### Befristete Freigaben für ein Messfenster
@@ -98,8 +98,9 @@ POST /admin/clients/<name>/temporary-grant
   steht in `quiet_still`), wenn der Client entfernt wird, und mit einem Neustart des Routers: Sie wird nicht wiederhergestellt.
 - Beginn und Ende sind Einträge im Audit-Log und im Entscheidungsjournal: `temporary_grant` und `temporary_grant_end` mit
   `why` (`expired`, `revoked`, `client_removed`, `router_restart`). `/admin/state` zeigt die laufende Freigabe unter
-  `client_auth.clients.<name>.temporary_grant`, die Client-Karte der Web-UI mit ihrem Ende. Die Datei
-  `temporary_grants.json` im Zustandsordner sorgt nur dafür, dass das Ende auch nach einem Absturz geschrieben wird.
+  `client_auth.clients.<name>.temporary_grant`, die Web-UI markiert sie mit ⏳ in der Client-Tabelle und zeigt ihr Ende
+  in der Ansicht des Clients. Die Datei `temporary_grants.json` im Zustandsordner sorgt nur dafür, dass das Ende auch
+  nach einem Absturz geschrieben wird.
 
 ## Rollen und Stufen
 

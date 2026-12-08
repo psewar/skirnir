@@ -4,7 +4,8 @@
 > [ADR-0163](../docs/adr/0163-the-control-ui-is-a-start-page-with-deep-links.md) (start page and deep links),
 > [ADR-0164](../docs/adr/0164-the-control-ui-builds-its-markup-from-dom-nodes.md) (markup from DOM nodes, TM-03),
 > [ADR-0165](../docs/adr/0165-the-control-ui-saves-configuration-changes-from-one-bar.md) (one save bar, confirmation
-> in the page). Earlier and still valid: [ADR-0128](../docs/adr/0128-the-control-ui-runs-no-inline-script.md) and
+> in the page), [ADR-0177](../docs/adr/0177-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md) (client
+> table, client view). Earlier and still valid: [ADR-0128](../docs/adr/0128-the-control-ui-runs-no-inline-script.md) and
 > [ADR-0130](../docs/adr/0130-the-control-ui-uses-no-inline-style.md) (no inline script or style),
 > [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md) and
 > [ADR-0157](../docs/adr/0157-the-router-can-run-under-a-base-path-behind-a-proxy.md) (proxy prefix and base path).
@@ -140,8 +141,17 @@ and build details (→ *System*), anything editable.
 * **Roles** (`#roles`, `#role/<name>` opens the roles editor scrolled to that role and marks it); the hint that clients
   see each role as `<role>:latest` sits in the section's intro. **Try it** (`#try`) keeps role or model, num_ctx,
   execution, data class, priority, think, and the load test below it.
-* **Clients** (`#clients`, `#client/<name>`), **Models** (`#models`, `#model/<name>`): the same lists and editors as
-  before, the addressed entry scrolled into view and marked.
+* **Clients** (`#clients`): the form for a new client and a table with one row per client to compare them (ADR-0177):
+  client (name, source, note, ● for unsaved changes), identity, roles (model grant, temporary grant ⏳), data class,
+  cloud (monthly budget), limits, requests (forbidden, rate-limited), last seen. The table only shows; it shows what
+  the router uses now (set in `config.yaml` or the UI, else the schema default), and an empty value whose meaning
+  differs per setting reads *default* with the router's help text as tooltip. At phone width every row becomes
+  label: value lines (`data-label` on each cell).
+* **A client** (`#client/<name>`): a new secret once, identity, note, requests, last seen, temporary grant, renew the
+  secret, delete (clients created in the UI), decisions for this client (`#decisions?q=<name>`), and its settings as
+  editable rows that feed the save bar. A router-internal client has no settings.
+* **Models** (`#models`, `#model/<name>`): the same list and editors as before, the addressed entry scrolled into
+  view and marked.
 * **Problems** (`#problems`, `#problem/<code>`): every active problem with severity, code, message and links to where one
   acts: the node, the role, the provider, the update view.
 * **Decisions** (`#decisions?q=<text>&events=1`): the log with scope, text filter and events-only; the filter is part of
@@ -197,7 +207,8 @@ and build details (→ *System*), anything editable.
   button labelled with the verb (*Revoke node*, *Delete client*). Escape cancels.
 * **Outcomes** appear as a notice at the bottom of the window (`role="status"`, errors `role="alert"`), wherever the
   operator is; success fades after a few seconds, an error stays until dismissed.
-* A new client secret is shown once, in the client's card, with a copy button, as before.
+* A new client secret is shown once, at the top of the client's view, with a copy button; creating a client opens
+  its view.
 
 ## Layout, theme and accessibility
 

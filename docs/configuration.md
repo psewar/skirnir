@@ -65,8 +65,8 @@ Refusals go to the audit log, never with prompts or tokens: `auth_denied` (no va
 `observe` it is logged as `auth_missing`), `bad_token`, `forbidden` (role, concrete model or inference not allowed, 403),
 `rate_limited` and `concurrency_limited` (429), `body_too_large` (413). Clients can also be created in the UI; the router
 generates the secret, shows the plain text exactly once and stores the hash in `roles.yaml`. Such a client starts with
-every role and with cloud tiers allowed; narrow it in its card in the Clients tab, which shows the same fields as for a
-client from `config.yaml`. The **Try** button uses the
+every role and with cloud tiers allowed; narrow it in its view in the web UI (`#client/<name>`), which shows the same
+fields as for a client from `config.yaml`. The **Try** button uses the
 internal identity `skirnir-ui`, which is only valid from localhost.
 
 ### Temporary grants for a measuring window
@@ -98,8 +98,9 @@ POST /admin/clients/<name>/temporary-grant
   `quiet_still`), when the client is removed, and with a router restart: it is not restored.
 - Start and end are entries in the audit log and the decision journal: `temporary_grant` and `temporary_grant_end` with
   `why` (`expired`, `revoked`, `client_removed`, `router_restart`). `/admin/state` shows the running grant under
-  `client_auth.clients.<name>.temporary_grant`, the client card in the web UI with its end time. The record
-  `temporary_grants.json` in the state folder only makes sure the end is written after a crash.
+  `client_auth.clients.<name>.temporary_grant`, the web UI marks it ⏳ in the client table and shows its end time in the
+  client's view. The record `temporary_grants.json` in the state folder only makes sure the end is written after a
+  crash.
 
 ## Roles and tiers
 

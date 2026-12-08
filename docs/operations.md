@@ -26,8 +26,9 @@ Ten areas in the top bar, with a counter where something needs attention:
 - **Roles** (`#roles`, `#role/<name>`, `#try`): tier editor with priority, canary, shadow; **Try it** (role or model,
   num_ctx, execution, data class, priority, think) with node, tier, reason, skipped tiers, duration split into queue /
   model / router; **load test** (n requests with concurrency c, plus probes with `interactive`).
-- **Clients** (`#clients`, `#client/<name>`): one card per client, generate and rotate secrets, source IPs, roles,
-  limits, statistics.
+- **Clients** (`#clients`, `#client/<name>`): a table to compare the clients (identity, roles, data class, cloud,
+  limits, requests, last seen); a client's own view generates and rotates its secret and edits its source IPs,
+  roles and limits ([ADR-0177](adr/0177-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md)).
 - **Models** (`#models`, `#model/<name>`): catalogue with weights, context cost, VRAM need, speed, capabilities,
   measure and benchmark; cloud models with prices.
 - **Cloud** (`#cloud`): providers, spend against budget, breaker, data class ceilings.

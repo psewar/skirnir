@@ -150,6 +150,8 @@ th { color:var(--muted); font-weight:600; font-size:12px; text-transform:upperca
 td .muted, td .sub { font-size:12px; }
 .inl { width:72px; padding:2px 4px; min-height:28px; font-size:12px; }
 td .cloudc { white-space:nowrap; }
+/* client table (ADR-0177): one row per client; at phone width every row becomes label: value lines */
+.ctable td:first-child { min-width:140px; }
 
 /* ---- editors: roles, tiers, settings, clients ---- */
 .role h3 code { color:var(--acc); font-size:13px; }
@@ -196,11 +198,17 @@ canvas.chart { width:100%; height:190px; display:block; }
   footer.savebar { padding:8px 12px; } footer.savebar .actions { margin-left:0; width:100%; } footer.savebar .actions button { flex:1; }
   .notices { right:12px; left:12px; bottom:110px; max-width:none; }
   .big { font-size:20px; }
+  .ctable thead { display:none; }
+  .ctable, .ctable tbody, .ctable tr { display:block; width:100%; }
+  .ctable tr { border-bottom:1px solid var(--line); padding:6px 0; }
+  .ctable td { display:grid; grid-template-columns:110px minmax(0, 1fr); gap:8px; border-bottom:none; padding:3px 0; min-width:0; }
+  .ctable td::before { content:attr(data-label); color:var(--muted); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.03em; }
 }
 
 /* Utility classes (ADR-0130: style-src 'self' allows no inline style); !important keeps the precedence a style attribute had. */
 .fw-normal { font-weight:normal !important; }
 .ml-auto { margin-left:auto !important; }
+.nowrap { white-space:nowrap !important; }
 .mt-10 { margin-top:10px !important; }
 .w-auto { width:auto !important; }
 .w-full { width:100% !important; }
