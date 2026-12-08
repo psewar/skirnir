@@ -151,7 +151,7 @@ The client describes, the router decides. Every inference request may carry a `r
 | `min_context` | Lower bound for the tier's context. With [context fit](configuration.md#roles-and-tiers) on for the role, the router also derives one from the prompt itself and answers **400** `context_too_large` when no tier can hold it. |
 | `priority` | `interactive` < `normal` < `batch` for admission; otherwise the role's priority applies, capped by the client maximum. |
 | `deadline_ms` | Maximum waiting time in the queue, then 503 with a plain-text reason. |
-| `session_id` | Affinity: the same session stays on its warm node (`session_affinity_ttl_s`, 30 min). |
+| `session_id` | Affinity: the same session stays on its warm node (`session_affinity_ttl_s`, 30 min). Without it, a role with [prefix affinity](configuration.md#roles-and-tiers) on keeps a chat on its warm node by its start (router 0.60.0); a `session_id` wins. |
 | `data_class`, `execution` | Data class (`personal` < `internal` < `public`) and `auto` / `local` / `cloud` for the [cloud tiers](configuration.md#cloud-as-a-tier-in-roles). |
 | `idempotency_key` | or header `Idempotency-Key`: non-streaming repeats return the same response (`X-Skirnir-Idempotent-Replay: 1`). |
 | `request_id` | mirrored in response, header and log; otherwise `X-Request-Id` or generated (`skirnir-…`). |
@@ -181,9 +181,13 @@ given under any spelling the operator listed) and a digest that changes with eve
 change of the server's command, folder, arguments, `env` and listed run files on that node (not with the environment the
 server inherits; see [reference](reference.md)). Group measurements by it; an answer without it came from Ollama,
 from the node's standby Ollama, or from a node that declares no profile.
-The `routing` block in the
+With [prefix affinity](configuration.md#roles-and-tiers) on for the role (router 0.60.0,
+[ADR-0175](adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md)), a chat without
+`session_id` from an identified client carries `affinity: "prefix"` in the `routing` block, and `reason: affinity` when
+the node that served its start served again; the router keeps only a keyed hash of that start, which no answer, header
+or log shows. The `routing` block in the
 body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`, `think`,
-`retry`, `answer_check`, `upstream_profile`) is
+`retry`, `answer_check`, `upstream_profile`, `affinity`) is
 only included if the client itself sent a `routing` block – legacy clients see an unchanged body. For `/v1` it is in the
 `chat.completion` or in the last SSE chunk.
 

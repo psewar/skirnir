@@ -169,6 +169,51 @@ def choose(role, tiers, client_ctx, now, exclude=(), req=None):
     """Returns (tier_index, tier, ctx, node) or None. `req` (request.Routing) filters tiers by requirements,
     prefers tiers with desired capabilities and keeps a session on its warm node. Changes no node; a request path runs
     probe_breakers() with the same arguments first (ADR-0108). Writes only the routing record of `req`."""
+    per_tier = _per_tier(tiers, client_ctx, now, exclude, req)
+    pick = _pick(role, per_tier, now, req)
+    if pick is not None and req is not None and req.prefix_key is not None:
+        pick = _prefix_node(pick, per_tier, req)
+    return pick
+
+
+def _serves_without_reload(node, t, ctx):
+    """The node's loaded copy of the tier's model takes `ctx` as it is: proxy._backend_body keeps a larger loaded context
+    up to the tier's num_ctx, anything else makes Ollama load the model again. An unknown context counts as fitting."""
+    lc = node.loaded_context(t["model"])
+    return not lc or ctx <= lc <= t["num_ctx"]
+
+
+def _steered_away(node, model):
+    """The selection's own signals against the node (as in score): the GPU guard reports high load or throttling, the
+    breaker probes, or the model failed there recently. The conversation's cache does not outweigh them."""
+    gg = state.CFG.gpu_guard
+    return ((gg["enabled"] and node.guard_policy and node.guard_state() in ("high_load", "throttled"))
+            or node.breaker == "half_open" or perf.error_rate(model, node.name) > 0)
+
+
+def _prefix_node(pick, per_tier, req):
+    """ADR-0175: the node of a derived (prefix) affinity serves the tier the selection chose, when it holds that tier's
+    model warm with a context the request can use without a reload, is a candidate for it, has a free slot, and none of
+    the selection's signals (GPU guard, breaker probe, recent errors) speaks against it. The tier stays the one the role's
+    order and its rules (warm first, context fit, requirements, the answer retry's blocked tiers) chose; a busy warm node
+    never makes the request wait - then the selection's own node serves."""
+    i, t, ctx, _node = pick
+    if t.get("cloud"):
+        return pick
+    aff = request_mod.prefix_affinity(req.prefix_key)
+    if aff is None or aff["model"] != t["model"]:
+        return pick
+    cands = next(c for j, _t, _ctx, c in per_tier if j == i)
+    warm = next((c for c in cands if c.name == aff["node"]), None)
+    if (warm is None or not warm.is_loaded(t["model"]) or admission.saturated(warm, t["model"])
+            or not _serves_without_reload(warm, t, ctx) or _steered_away(warm, t["model"])):
+        return pick
+    req.reason = "affinity"
+    return i, t, ctx, warm
+
+
+def _per_tier(tiers, client_ctx, now, exclude, req):
+    """[(tier_index, tier, ctx, candidates)] of the tiers the request may use; records the others in req.skipped."""
     per_tier = []
     if req is not None:
         req.skipped = []
@@ -185,6 +230,12 @@ def choose(role, tiers, client_ctx, now, exclude=(), req=None):
                 continue
         ctx, cands = candidates_for(t, client_ctx, now, exclude)
         per_tier.append((i, t, ctx, cands))
+    return per_tier
+
+
+def _pick(role, per_tier, now, req):
+    """The selection proper over the usable tiers: canary, preferred capabilities, session affinity, interactive
+    fallback, warm first, rank. (tier_index, tier, ctx, node) or None."""
     if req is not None and req.canary:
         # Stage 6: triggered canary tier gets traffic even cold - otherwise a candidate model next to a
         # warm primary model would never see a request. If no node can serve it, proceed normally.

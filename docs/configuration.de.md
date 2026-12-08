@@ -224,6 +224,40 @@ roles:
   `skirnir_answer_retry_total{role, reason, result}` mit dem Ergebnis `retried`, `bad_again` (auch die Wiederholung
   scheiterte), `no_tier` oder `retry_failed` (erste Antwort zurück). Eine gescheiterte Antwort kostet bis zu doppelt so
   viel Zeit und Tokens, auf einer Cloud-Stufe auch Geld; ein Modell, das zu Recht nichts sagt, wird ebenfalls wiederholt.
+- **Präfix-Affinität** (Router 0.60.0, [ADR-0175](adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md),
+  standardmäßig aus). Der Prompt-Cache eines Knotens hält den Anfang der Gespräche, die er bedient hat; der nächste Turn
+  auf demselben Knoten berechnet Systemprompt und Verlauf nicht noch einmal. Ein Client, der `routing.session_id` schickt,
+  bleibt auf diesem Knoten ([clients.de.md](clients.de.md#der-routing-block)); die meisten Agenten-Clients und SDKs
+  schicken keine Sitzungs-ID. Mit der Präfix-Affinität erkennt der Router einen Chat an seinem Anfang, den Nachrichten bis
+  einschließlich der ersten Nutzernachricht, und hält ihn auf dem Knoten, der ihn bedient hat: Hat die Stufe, die die
+  Auswahl gewählt hat, dasselbe Modell, ist dieser Knoten ein Kandidat dafür, hält er das Modell warm mit einem Kontext,
+  den die Anfrage ohne Neuladen nutzen kann, hat er einen freien Platz und spricht kein Signal der Auswahl gegen ihn
+  (GPU-Schutz unter Hochlast oder gedrosselt, ein Breaker-Versuch, frische Fehler), bedient er. Die Stufe bleibt die, die die Reihenfolge der Rolle und ihre Regeln wählen, und eine Anfrage
+  wartet nie auf einen belegten warmen Knoten; dann bedient der Knoten der Auswahl. Ein geänderter Systemprompt oder eine
+  andere erste Nachricht ist ein neues Gespräch. Eine ausdrückliche `session_id` geht vor.
+
+  Gehalten wird nur ein geschlüsselter Hash: HMAC-SHA256 unter einem Zufallsschlüssel, der beim Start entsteht und nur im
+  Speicher liegt, über die Identität des Clients und diese Nachrichten. Es wird kein Inhalt gespeichert, und der Hash
+  erscheint in keinem Log, Header, Body, Protokolleintrag und keiner Metrik. Einträge verfallen wie die
+  Sitzungs-Affinität (`router.session_affinity_ttl_s`, 30 min); ein Neustart vergisst sie. Nur Anfragen mit
+  Client-Identität nehmen teil (ein anonymer Aufrufer lässt sich nicht von einem anderen trennen). Jeder Client hat eine
+  eigene Tabelle mit höchstens 1000 Einträgen (der am längsten ungenutzte geht zuerst); ein Client kann die Einträge
+  eines anderen weder lenken noch ausforschen und sie auch nicht mit vielen eigenen Gesprächen verdrängen. Nicht erfasst: `/api/generate`, Embeddings, konkrete Modelle, verwaltete Sitzungen; eine Cloud-Stufe
+  und der Versuch des Antwort-Wiederholens werden nicht gemerkt.
+
+  ```yaml
+  modes:
+    prefix_affinity: false              # global; auch in der Web-UI
+  roles:
+    code:
+      prefix_affinity: true             # je Rolle; leer = der globale Wert
+  ```
+
+  Der `routing`-Block und der `route`-Eintrag im Protokoll sagen `affinity: "prefix"`, wenn der Router die Affinität
+  abgeleitet hat, und `reason: affinity`, wenn der gemerkte Knoten bedient hat. `/admin/state` zeigt die Zahl der Einträge
+  (`prefix_affinities`), `/metrics` die Messgröße `skirnir_prefix_affinities`. Mit einem oder zwei GPU-Knoten ist der
+  Gewinn klein: Er lohnt sich, wo mehrere Knoten dasselbe Modell für Agenten mit langen Prompts warm halten. Eine
+  Client-Identität, die mehrere Personen teilen, ist ein Bereich; gib ihnen eigene Identitäten.
 - **Benchmark.** Der UI-Knopf **Benchmark** misst Erzeugungs- und Prompt-Tempo eines geladenen Modells (ein Aufwärmlauf, zwei
   Läufe, 200 Tokens, Temperatur 0) mit `router.benchmark.prompt` (Router 0.37.0,
   [ADR-0106](adr/0106-language-dependent-defaults-live-in-the-configuration.md)). Vorgabe ist der deutsche Prompt aller
