@@ -75,26 +75,40 @@ starts, and the keyed digest notices every change without revealing anything.
   * `args`: a mapping of up to 16 names of start arguments (`--n-cpu-moe`, `-c`) to the kind of value each may report:
     `number` (`-?[0-9]+(.[0-9]+)?`, e.g. `12`, `-1`, `0.95`), `flag` (given without a value or not at all) or a list of 1 to
     16 allowed values (`[on, off, auto]`, each following the label's rule). Each name is `-x` or `--name` of at most 48
-    characters; a name listed twice is a YAML error. Refused: a name that names a secret, a path or an address (it contains `token`, `secret`, `passw`,
+    characters; a name listed twice is a YAML error. Since agent 0.41.0 a name may list the server's other spellings
+    of the same argument, separated by `|` (`--ctx-size|-c: number`): the value given under any of them is reported
+    under the first, so the heartbeat's form does not change; every spelling follows the name rules, and a spelling
+    listed under two names is refused. Refused: a name that names a secret, a path or an address (it contains `token`, `secret`, `passw`,
     `apikey`, `api-key`, `api_key`, `auth`, `credential`, `cookie` or `bearer`, or one of its words split at `-`, `_`, `.`
     is `key`, `keys`, `keyfile`, `keystore`, `pass`, `cert`, `certs`, `certfile`, `cafile`, `host`, `hostname`, `addr`,
     `address`, `url`, `uri`, `endpoint`, `path`, `file`, `filename`, `filepath`, `logfile`, `dir`, `logdir` or `folder`).
   * `run_files`: up to 8 absolute paths of files the server reads (its run file); their content counts into the digest
-    and never leaves the node. Each must exist, be a regular file and hold at most 1 MiB.
+    and never leaves the node. At load only their number and that each path is absolute are checked; whether a file
+    exists, is a regular file and holds at most 1 MiB is checked at each start of the server (see Digest), and
+    `skirnir-agent check-config` prints a note for each one it cannot read now without failing (agent 0.41.0; before,
+    a missing run file stopped the configuration from loading, so the profile, which is information, kept the whole
+    agent off).
+  * The block refuses a key it does not have (`arg:`, `run_file:`), since agent 0.41.0: a misspelt `run_files` would
+    leave a run file out of the digest without a word.
   * The agent resolves each listed name in `children[<upstream_child>].args` when it loads the configuration: `--name value`
     or `--name=value`; the last occurrence counts; a following element that starts with `-` and a letter (or `--`) is the
     next option, so the name was given without a value (`""`); a flag takes no value, so the element after it is the
     server's next argument; a name not given is `null` (the server's default). A value must be of its declared kind (a
-    number; `""` for a flag; exactly one of the listed words), and in any case have at most 64 characters from the label's
+    number of at most 20 characters, which holds every 64-bit integer, since agent 0.41.0; `""` for a flag; exactly one
+    of the listed words), and in any case have at most 64 characters from the label's
     set and no run of more than 24 letters and digits (a token or a key); a slash, a backslash, a space or a quote (a path,
     a URL, an address with a scheme) is refused. **A configuration that breaks one of these rules does not load**, with the
     field and the reason but never the refused value, so an unsafe declaration never runs.
-* **Digest.** At every start of the upstream child the agent computes HMAC-SHA-256 over the child's command, its
-  arguments, its `children[].env` entries and the path and SHA-256 of each run file, keyed with a key derived from the
+* **Digest.** At every start of the upstream child the agent computes HMAC-SHA-256 over the child's command, its folder
+  (`children[].cwd`, since agent 0.41.0; a child without one keeps its agent 0.40.0 digest), its arguments, its
+  `children[].env` entries and the path and SHA-256 of each run file, keyed with a key derived from the
   agent's identity seed (domain-separated SHA-256), and sends the first 16 hex characters. Same configuration on the same
   node, same digest, also across agent restarts and updates; any change, a different digest. Without the node's secret the
   digest cannot be tested against guesses. A run file that cannot be read at the start (removed, grown over 1 MiB) leaves
-  the digest absent and is logged; the label and the arguments are still sent.
+  the digest absent and is logged; the label and the arguments are still sent. Not covered: the environment the child
+  inherits (the agent's own or the service account's; it holds per-session values such as a terminal's session id, so
+  it would split one configuration into many digests; put the variables the server reads into `children[].env`) and
+  files the server reads that are not listed, such as a model replaced under its path.
 * **Protocol.** `heartbeat.schema.json` gains `upstream_profile` (object: `label`, `args` {name: string or null},
   `digest`; `additionalProperties: false`), since agent 0.40.0. It is sent from the upstream child's first start on, also
   while it is held, and absent without the block or before the first start. Older routers ignore it; with older agents the
@@ -115,7 +129,8 @@ starts, and the keyed digest notices every change without revealing anything.
 * Good, because the digest notices a changed run file, argument or environment even when the label was not updated.
 * Bad, because a numeric secret (a PIN) under an argument declared as `number` would still be sent, and so would a secret
   the operator types into the label or the list of allowed values. This residual risk was accepted by kay on 2026-12-08:
-  it can only be closed by sending nothing readable.
+  it can only be closed by sending nothing readable. Since agent 0.41.0 it is bounded to a number of at most 20
+  characters; a longer numeric token is refused.
 * Bad, because a server binary replaced in place under the same path keeps the digest; name the server version in the
   label when it matters.
 * Bad, because the digest changes with a new agent identity (re-enrollment), and two nodes with the same configuration have
@@ -133,10 +148,13 @@ starts, and the keyed digest notices every change without revealing anything.
 secret-looking, path-like, overlong or non-printable label or value, an unlisted shape of name, a secret, path or address
 name, too many names, a name listed twice, an unknown kind, an empty, overlong or unsafe list of allowed values, a value
 of the wrong kind (a short secret declared as a number or missing from the words, a number or words given without a value,
-a flag given a value) without showing the value, a relative, missing, oversized or non-regular run file; arguments resolve
+a flag given a value) without showing the value, a relative run file path, too many run files, an unknown key in the
+block, a number longer than 20 characters, a spelling listed under two names; a missing, oversized or non-regular run
+file does not stop the configuration (only the digest is left out); arguments resolve
 as `--n value`, `--n=value`, a name without a value, a flag that does not take the next element, a negative number and a
-name not given (`null`), the last occurrence counting; the digest is
-stable, keyed, changes with every input and is absent when a run file cannot be read; a real child start through the
+name not given (`null`), the last occurrence counting, under every listed spelling; the digest is
+stable, keyed, changes with every input including the folder, keeps the 0.40.0 value for a child without a folder, and
+is absent when a run file cannot be read; a real child start through the
 supervisor records the profile and the heartbeat carries it only then. `agent/protocol_conformance_test.go` and
 `test/selftest_protocol.py` keep agent, router, schema and `test/fake_agent.py` in step. `test/selftest_upstream_profile.py`
 (in CI): kept and dropped parts (secret-looking, overlong, non-printable, path-like value; unlisted and secret-looking
