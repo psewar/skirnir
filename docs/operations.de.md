@@ -63,7 +63,8 @@ und Login auf `http://127.0.0.1:21435/`.
 
 Einen einzelnen Knoten für eine Messung ruhigstellen (bis zu einer Zeit kein Entladen und kein Vorwärmen):
 `POST /admin/nodes/{fp}/quiet`, vorzeitig beendet mit `DELETE` ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md);
-Endpunkte in [reference.de.md](reference.de.md#schnittstellen)).
+Endpunkte in [reference.de.md](reference.de.md#schnittstellen)). Misst ein Client über den Router, gibt ihm ein Aufruf die gemessenen Modelle bis zur selben Zeit frei und stellt die
+Knoten dabei ruhig: [befristete Freigaben](configuration.de.md#befristete-freigaben-für-ein-messfenster) ([ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)).
 
 ### Einen Knoten vor einem großen Auftrag entladen
 
@@ -402,6 +403,7 @@ Dateien im Zustandsordner:
 | `events.jsonl` | das Ereignis- und Entscheidungsprotokoll, das die Web-UI zeigt | nur Verlauf |
 | `requests.jsonl` | Entscheidungsbeobachtung (`decision_engine.observe_all`) | nur Beobachtungsdaten |
 | `ollama-latest.json` | zuletzt bekanntes Ollama-Release | nichts, wird neu geholt |
+| `temporary_grants.json` | die gerade laufenden befristeten Client-Freigaben, nur damit ihr Ende nach einem Absturz ins Audit-Log kommt (ADR-0173) | nichts: Freigaben werden daraus nie wiederhergestellt; nur dieser Ende-Eintrag fehlt |
 
 Die optionale Entscheidungsaufzeichnung schreibt an ihren eigenen Pfad (`decision_engine.capture.path`, Standard
 `/var/lib/skirnir-router/decisions.jsonl`), standardmässig also in den Zustandsordner.

@@ -6,7 +6,7 @@ import time
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import agentupdate, auth, nodes, ollamaupdate, openai_node, perf, posture, quiet, state
+from . import agentupdate, auth, grants, nodes, ollamaupdate, openai_node, perf, posture, quiet, state
 from .common import GIB, log, read_json
 
 NODE_FAULTS = (ClientError, asyncio.TimeoutError, OSError, ValueError)   # Netz, Tunnel, Ollamas JSON (ValueError)
@@ -653,6 +653,7 @@ async def tick_loop():
     """Re-evaluates between polls so Sustain/Exit windows expire even without new data; saves perf.json delayed."""
     while True:
         now = time.time()
+        grants.expire(now)   # ADR-0173: temporary client grants end at until
         for n in state.NODES.values():
             quiet.expire(n, now)
             evaluate(n, now)

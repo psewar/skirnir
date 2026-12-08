@@ -2,134 +2,82 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "d817b3451b78336f3eed377c4ec0dd40095744c6",
- "change_digest": "38178029c9c97646e15188344370e0d3e98f7424c21fe733e597c9e12ad9ddad",
+ "base_sha": "ee4558fd93e2926bef7825128ece3407c0139143",
+ "change_digest": "20e278cdb74eb1d18f4294ba4e79be77038a677f486176a774e2a58d1c4f26a9",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "agent/README.md",
-  "agent/app.go",
-  "agent/config.example.yaml",
-  "agent/config.go",
-  "agent/heartbeat.go",
-  "agent/identity.go",
-  "agent/protocol_conformance_test.go",
-  "agent/supervisor.go",
-  "agent/upstreamprofile.go",
-  "agent/upstreamprofile_test.go",
-  "design/control-ui.md",
   "design/routing-algorithm.md",
-  "docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md",
+  "docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md",
   "docs/adr/README.md",
-  "docs/clients.de.md",
-  "docs/clients.md",
-  "docs/operations.de.md",
-  "docs/operations.md",
-  "docs/protocol.de.md",
-  "docs/protocol.md",
-  "docs/protocol/heartbeat.schema.json",
   "docs/reference.de.md",
   "docs/reference.md",
   "docs/security/reviews/current.json",
-  "docs/security/risk-register.json",
-  "docs/security/threat-model.de.md",
-  "docs/security/threat-model.md",
   "docs/troubleshooting.de.md",
   "docs/troubleshooting.md",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/poll.py",
+  "router/skirnir_router/openai_node.py",
   "router/skirnir_router/proxy.py",
-  "router/skirnir_router/request.py",
-  "router/ui.js",
-  "test/fake_agent.py",
-  "test/selftest_protocol.py",
-  "test/selftest_upstream_profile.py"
+  "router/skirnir_router/scheduler.py",
+  "test/selftest_hold_waits_for_server_start.py",
+  "test/selftest_switch_waits_for_gap.py"
  ],
  "risk_ids": [
-  "TM-07"
+  "TM-04",
+  "TM-07",
+  "TM-08",
+  "TM-15"
  ],
  "boundaries": [
   "B1",
   "B3",
   "B9"
  ],
- "summary": "Agent 0.40.0 / router 0.57.0 (ADR-0172): a new heartbeat fact upstream_profile {label, args, digest} describes the start configuration of a node's OpenAI-compatible server, and the router puts it into /admin/state, the web UI node view, the routing block and the response header X-Skirnir-Upstream-Profile of that server's answers. Data now crosses B3 (agent -> router) and, through the header, reaches the API clients routed to that server (B1). Main risk: start arguments, environment and run files can hold keys, tokens, paths and addresses. Controls traced: (1) only what the operator declares in tunnel.upstream_profile is reported; raw argv, env and run files never leave the node; (2) each listed start argument declares the kind of value it may report (number, flag or a list of allowed words) and the agent refuses to load a value of another kind, so a short secret under an innocent-looking name is refused unless it is a number; it also refuses a declaration whose label or listed value is over 64 characters, has a character outside A-Za-z0-9._,:+=*- (no slash, backslash, space, quote, CR/LF, non-ASCII) or a run of 25+ letters and digits, whose names are not option names or name a secret, path or address (substring and word lists), or whose run files are not absolute regular files of at most 1 MiB; error messages name the field, never the value; (3) the digest is HMAC-SHA-256 keyed with a domain-separated derivation of the identity seed, so API clients that see it cannot test guesses of short secrets in the inputs, and the seed itself is not exposed (SHA-256 with a fixed purpose prefix); (4) the router re-checks the same rules (poll.note_upstream_profile, length and count checked before any regex or iteration, at most 16 args), keeps only valid parts and names the rest in implausible_fields without logging values (ADR-0137); (5) the header is json.dumps with sorted keys of values whose charset excludes CR, LF, quotes and backslashes, so no header injection; size bounded (~2 KiB); (6) only _via_openai_node sets it; each candidate gets a fresh _Relay with fresh info/headers (request.Routing.info builds a new dict), so a fallback to another node or the cloud does not carry the profile; the standby Ollama and Ollama nodes get none; (7) the web UI renders it as text through h()/t() (DOM nodes, ADR-0164), no innerHTML; (8) /admin/state stays behind admin auth, unchanged. Agent side: the run files are read before cmd.Start (no delay of attaching the child to its job object), checked to be regular files before open and on the handle (a FIFO/device/folder put in place is not read), read through a 1 MiB + 1 LimitReader. No new route, permission, dependency, CI permission or review-tooling change; ci.yml only adds one self-test line. Re-reviewed after merging origin/main (router 0.56.0, ADR-0170 and ADR-0171 from psewar/skirnir#239 and psewar/skirnir#240, both router-only): the merge touched only CHANGELOG, the version, the ADR index and this record; this change's ADR is renumbered to ADR-0172 on every line it added (agent, router, schema, tests, threat model, risk register, docs), no line still names ADR-0170 for it; the trust boundary and the checks above are unchanged. An independent review of the head found no defect at B3; its low findings (alias spellings report null, nested profile keys not checked strictly, cwd and the inherited environment not in the digest, a missing run file stops the agent from loading its configuration, long number values) are recorded for the follow-up review pull request.",
+ "summary": "Router 0.59.0 (ADR-0174, proposed): the router no longer holds (stops) a node's OpenAI-compatible server while the agent reports it starting. openai_node.order refuses such a hold on every path; openai_node.ensure_standby and the request path (new proxy.switch_wait, which also carries the existing ADR-0036 gap wait) wait until the server has answered, the request path at most until its admission deadline, then 503 with the new reason code server_starting and Retry-After 30 s. No new route, no configuration, no change to authentication, client rights, data classes, cloud guards, the tunnel protocol or the agent. Inspected: (1) B1/TM-04 concrete-model rights: switch_wait runs in _route_inner after _prepare, where auth.client_allows has already admitted the role or concrete name; it only delays or refuses a pick the scheduler made from the request's own tiers, so it cannot widen what a client reaches. The fix makes a held server's models stay listed in the one case where they were lost; it adds no name the node did not report (no catalog or router-side memory of model names, an option ADR-0174 rejects for that reason). (2) B3/TM-07 agent facts: upstream_state is taken from the agent's OLLAMA frame only as 'held' or 'starting' (unchanged validation in poll.apply_ollama_push). A compromised or broken agent that reports 'starting' for ever keeps the router from holding its own server and makes requests that would switch to its standby wait until their admission deadline and get 503; the impact stays on requests routed to that node, as with the existing ways a compromised agent can stall its own node, and the agent itself already decides whether a hold takes effect. A real starting server ends after the agent's start grace (3 min): reported down, the node goes offline and the wait ends. Fewer control messages are sent, none new. (3) B3/TM-08 waiting: the new wait is bounded by the request's admission deadline in the proxy (and ensure_standby's existing timeout), sleeps 0.5 s between checks, holds no admission slot of the node and allocates nothing per iteration; it uses the same pattern and bound as the ADR-0036 gap wait it extends. (4) B9/TM-15 logs: the journal event wait_server_start and the log line 'no upstream-hold while the server is starting' carry role, node, model, request id and the router's own reason string, never prompt or answer text; the metric skirnir_events_total gets one more fixed event label value. (5) Control flow: hold_waits_for reports the blocker as a fixed value, the verdict is a returned dict with a fixed code; no new try/except or raise; check_control_flow.py passes with an empty baseline. After the review fixes, origin/main (router 0.58.0, ADR-0173 from psewar/skirnir#242) was merged; this change's ADR becomes ADR-0174 and its changelog row names agent 0.40.0. Review findings SR-0174-R1 and R2 are fixed. Two nits stay recorded for the follow-up review pull request: the server_starting and server_busy blockers name tier 0, and two test names suggest they guard the new check in order.",
  "findings": [
   {
-   "id": "TM-07",
+   "id": "SR-0174-R1",
    "disposition": "fixed",
-   "evidence": "Draft of this change: the name rule only blocked secret words, so --ssl-keyfile, --log-file or --model-path could be listed and a path value (from children[].args) would have left the node if it had no slash (e.g. a relative file name); paths with slashes were already refused by the value charset.",
-   "resolution": "The word list (split at - _ .) now also refuses key(s), keyfile, keystore, pass, cert(s), certfile, cafile, host(name), addr(ess), url, uri, endpoint, path, file(name/path), logfile, dir, logdir, folder in Go (profileNameProblem) and Python (profile_name_ok); ADR-0172 states it. Rejected cases in agent/upstreamprofile_test.go (TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode) and test/selftest_upstream_profile.py; TestProfileRulesMatchTheRouter and the Python parity test pin the same ok/bad lists on both sides."
+   "evidence": "independent review before the merge: the guard blocked a hold during every start of the server, also after a release, where the agent keeps listing the server's models (heldTags) and a hold is safe; a request for a standby model then waited for the server's whole load and got 503 server_starting with no fallback, and a large server loaded fully only to be stopped again",
+   "resolution": "openai_node.models_unknown: a hold waits only while the agent reports the server starting and lists none of its models (digest openai:<id>); order, hold_waits_for and the request path use it; tested (section 8) with a mutation that restores the broad rule (4 FAIL)"
   },
   {
-   "id": "TM-07",
+   "id": "SR-0174-R2",
    "disposition": "fixed",
-   "evidence": "Draft of this change: the run files were hashed after cmd.Start and before the new process was attached to the supervisor's job object/process group; a slow or blocking read (a FIFO put in place of a run file) would have delayed tracking and could hang the supervisor loop.",
-   "resolution": "The profile and digest are computed before cmd.Start; runFileSHA256 checks os.Stat regular-file before open and f.Stat on the handle, and reads at most 1 MiB + 1 byte. A file replaced by a folder, removed or grown over the limit leaves the digest absent and logs the reason locally (tested in TestUpstreamProfileDigestIsKeyedAndFollowsEveryInput)."
-  },
-  {
-   "id": "TM-07",
-   "disposition": "fixed",
-   "evidence": "Residual risk of the first version of this PR, raised in review with the maintainer: a short secret under an innocent-looking listed name (a synthetic example: --alias with a 9-character password) passed every shape rule and would have reached the API clients of that server in X-Skirnir-Upstream-Profile.",
-   "resolution": "tunnel.upstream_profile.args is now a mapping of each name to its kind: number (-?[0-9]+(.[0-9]+)?), flag (reported only as \"\", never takes the next element) or a list of 1 to 16 allowed words. The configuration does not load when a value is not of its kind; the error never shows the value. Tested in agent/upstreamprofile_test.go (TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode: short secret as a number and outside the words, number/words without a value, flag with a value, unknown kind, empty/overlong/unsafe/duplicate word lists, duplicate names, the old list form; TestProfileValueKinds; the refused value is absent from the error)."
+   "evidence": "the ADR said a server that never finishes starting delays the switch until the agent reports it down; in fact the node then goes offline, standby included, until the server answers",
+   "resolution": "the ADR states that consequence for the first start, which is the only case left after SR-0174-R1"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_upstream_profile.py",
+   "command": "python test/selftest_hold_waits_for_server_start.py",
    "result": "passed",
-   "evidence": "10 tests OK: valid profile kept; absent block -> None; rejected secret-looking (25+ alnum run, hex token), overlong, non-printable, non-ASCII, path, Windows path, URL, space, quote values; wrong types (string, list, number) for block, label, args, digest; unlisted name shapes and secret/token/path/address/file names; more than 16 args; unknown fields named in implausible_fields; header and routing block on all three front doors unary and streamed; no header for None, {}, an Ollama node or the standby Ollama."
+   "evidence": "23 PASS, 0 failures: order refuses a hold while starting and still sends a release; ensure_standby sends no hold until the server answered and gives up in time; after the hold the server's model stays listed and a concrete name and a role both find the node; a name the server does not have stays unknown; request path gives server_starting with Retry-After 30, journal wait_server_start and no hold, goes ahead once the server answers, keeps server_busy for running answers; busy safety net and night window send no hold to a starting server; an agent without upstream_release is refused. Against main's router code the same test fails (order and ensure_standby send the hold at once)."
   },
   {
-   "command": "python test/selftest_protocol.py",
+   "command": "mutation runs of selftest_hold_waits_for_server_start.py against modified router code",
    "result": "passed",
-   "evidence": "22 tests OK, including the new strict-relay end-to-end test with the fake agent's FAKE_UPSTREAM_PROFILE and the readers/schema agreement for upstream_profile."
+   "evidence": "5 of 5 caught: order without the starting check (4 FAIL), hold_waits_for without starting (9 FAIL), ensure_standby without the wait (7 FAIL), switch_wait returning server_busy for a starting server (2 FAIL), switch_wait without the wait_server_start event (1 FAIL). The unmodified code passes."
   },
   {
-   "command": "cd agent && go test -count=1 ./... (Windows)",
+   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "ok github.com/psewar/skirnir/agent 19.4s, after the typed values."
-  },
-  {
-   "command": "cd agent && gofmt -l . && go vet ./... && go test ./... (Linux, golang container with the whole repository mounted)",
-   "result": "passed",
-   "evidence": "gofmt printed nothing, vet ok, ok github.com/psewar/skirnir/agent 8.9s (golang 1.27.4 container, whole repository mounted, includes protocol_conformance_test.go), after the typed values."
-  },
-  {
-   "command": "go vet ./... with GOOS=windows and GOOS=linux",
-   "result": "passed",
-   "evidence": "no findings, after the typed values."
-  },
-  {
-   "command": "every python test/... and tools/... command named in .github/workflows/*.yml except lock_requirements.py outdated and run_tests.py, run locally after the typed values",
-   "result": "passed",
-   "evidence": "121 commands, 118 passed (including check_adr_index.py and the self-tests of security.yml); check_public_changes.py ran there with an unset $PUBLIC_CHANGES_BASE and is recorded below with --base origin/main; lock_requirements.py outdated refuses on Windows (Linux only; no dependency change here)."
-  },
-  {
-   "command": "python tools/security/lock_requirements.py outdated",
-   "result": "not_run",
-   "evidence": "it resolves with pip on Linux only and refuses on Windows; this change touches no requirements file or lock."
+   "evidence": "116 single-line python steps on Windows, Python 3.12, including selftest_switch_waits_for_gap.py (renamed function), selftest_standby_switch.py, selftest_openai_node_release.py, selftest_upstream_window.py and selftest_security.py; two steps that need shell expansion (check_public_changes with $PUBLIC_CHANGES_BASE, the && pair of the control-flow checks) were run separately and passed. Not run locally: pip installs, review.py ai, restore_coverage.py, trusted_gate.py, the IIS package build, lock outdated / verify-pypi (network) and integration_live_memory.py (live)."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "346 PASS, '0 failures: []', exit 0 (ports checked free first), on commit 8eeaa75. Not repeated after the ADR renumbering and the typed values: those changed no router code (agent, docs and comments only), and the end-to-end suite runs the Python fake agent."
+   "evidence": "0 failures (346 PASS lines), Windows, Python 3.12, loopback ports; the suite's fake agents front Ollama only, so it shows the default path unchanged, not the starting server."
   },
   {
-   "command": "ruff check .",
+   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "All checks passed."
+   "evidence": "no findings; control flow baseline empty; 170 ADRs indexed."
   },
   {
-   "command": "python test/check_adr_index.py",
+   "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "ADR index ok: 170 ADRs (this PR's ADR takes the next free number, 0170)."
-  },
-  {
-   "command": "python test/check_public_changes.py --base origin/main",
-   "result": "passed",
-   "evidence": "0 findings after two synthetic secret-shaped test values (an sk- prefix followed by a long run) were built programmatically instead of written out; added lines reviewed manually: synthetic values only (experts-12, an example Windows path in agent/config.example.yaml, loopback and 192.0.2.0/24 in tests)."
+   "evidence": "run after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -137,22 +85,19 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=linux go vet ./... && go test ./... (Windows, after the merge)",
+   "command": "python test/selftest_hold_waits_for_server_start.py (review fix)",
    "result": "passed",
-   "evidence": "gofmt prints nothing, vet clean for both systems, go test ok."
+   "evidence": "section 8: starting with the server's model listed -> hold_waits_for None, ensure_standby holds at once, the request path goes ahead, order sends the hold; the first-start cases of sections 1-4 unchanged. selftest_switch_waits_for_gap.py passes."
   },
   {
    "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
    "result": "passed",
-   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; end-to-end suite 346 PASS, 0 failures."
+   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; e2e: exit 0, 346 PASS, 0 failures: []"
   }
  ],
  "limitations": [
-  "Residual risk, documented in ADR-0172 and TM-07 and accepted by the maintainer (kay) in conversation on 2026-12-08, not as a register acceptance with an expiry: a numeric secret (a PIN) under an argument declared as a number, or a secret the operator types into the label or a list of allowed words, would still reach the API clients of that server. Only sending nothing readable would close it.",
-  "The header reaches every API client routed to that node's OpenAI-compatible server, not only admins; it carries only operator-declared, checked values and the keyed digest.",
-  "Between os.Stat and os.Open a run file could be swapped for a FIFO by someone who can write its folder (the operator's own domain); the open would then block that start of the child. Not mitigated with O_NONBLOCK.",
-  "No live node, llama.cpp/vLLM server or real agent identity was used; the server and agent are fakes or test helpers (synthetic data only).",
-  "The web UI line was not checked in a browser; it is built from text nodes like the neighbouring ollama_env line.",
-  "ADR-0172 is the next free number on main when this PR is opened; another open PR may hold 0170 too, and whichever is merged later renumbers its ADR when it merges origin/main (that changes the digest and needs a re-review)."
+  "No live node, agent, Ollama or OpenAI-compatible server was called; the agent is a stand-in in the self-test that reports as agent/ollamawatch.go does. The agent-side behaviour (a hold while the upstream does not answer leaves only the standby's tags) was reproduced once with a temporary Go test against the unchanged agent, not committed.",
+  "upstream_state is the agent's report: a lying agent can keep the router from holding its own server and make switching requests to its node wait until their admission deadline (TM-07 residual, own node only).",
+  "A request that waits in vain gets 503 server_starting like server_busy (ADR-0036) instead of trying a lower tier; a voice command's 60 s budget can run out during a server start of a large model."
  ]
 }

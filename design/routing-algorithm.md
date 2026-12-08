@@ -64,6 +64,7 @@ nach dem Ende                          free -> einmal prewarm (Grund quiet_end);
 ```
 Der Zustand steht in `/admin/state` (`nodes.<name>.quiet`) und im Journal (`quiet`, `quiet_end`); er lebt nur im
 Speicher, ein Router-Neustart beendet ihn.
+Misst ein Client über den Router, startet die befristete Freigabe (unten, ADR-0173) die Messruhe mit demselben `until`.
 
 Entladen mit Freigabe-Nachweis (Router 0.44.0, Agent 0.37.0, ADR-0148/0149, `router/skirnir_router/unload.py`): Der
 Agent meldet im Heartbeat `ollama_runners: {count, private_mib}`, die Runner-Prozesse im Prozessbaum seines Ollama-Kinds;
@@ -270,6 +271,38 @@ context fit on it should only fire near the boundary, where the estimate's error
 estimate) decides. `test/selftest_context_tiers.py` covers selection, refusal, explanation, images, cloud tiers and the
 configuration.
 
+### Temporary client grants for a measuring window (router 0.58.0, ADR-0173)
+
+The concrete-model check of a request (`auth.client_grant`, also behind every listing) takes the client's permanent
+`models` and, while one runs, its temporary grant (`grants.py`):
+
+```
+allowed(client, model, now) = model_granted(model, permanent models)
+                              or (grant(client) exists and now < grant.until and model_granted(model, grant.models))
+```
+
+The second line compares the time itself, so a grant authorizes nothing after `until` even before the tick
+(`grants.expire`, every second) writes its end. Roles are not part of a grant, and a concrete name always resolves to one
+local tier (`scheduler.resolve_tiers`), so the cloud checks (`cloud.request_block_reason`) never see a request that only a
+temporary grant allowed.
+
+```
+POST /admin/clients/{name}/temporary-grant {models, until, reason, quiet: [fp]}
+  check   client configured (404), not inference: false (409), expose_concrete_models on (409),
+          body: only these fields, until/reason as the quiet, models a list of concrete local names (400),
+          each fp approved and active (404/409)
+  record  temporary_grants.json with the new grant; not writable -> 503, nothing changed
+  act     grant (replaces a running one, keeps since), audit + journal temporary_grant,
+          quiet.start(node, until, reason) for each fp
+end       until passed (tick) -> expired; DELETE -> revoked (never refused, quiet left to its own end);
+          client gone (tick) -> client_removed; each: audit + journal temporary_grant_end, record rewritten
+start     grants.end_after_restart(): each grant in the record -> temporary_grant_end why router_restart, record emptied;
+          nothing is restored
+```
+
+`test/selftest_temporary_grants.py` covers the accepted call, every refusal, the combination with the permanent
+setting, the ends and a restart in a new process.
+
 ## 3. Weiterleitung
 
 ```
@@ -365,6 +398,39 @@ _route_inner loop:
     None (node error before the first byte)                   -> next candidate among the tiers left, as always
     journal answer_retry {reason, tier, model, node, result, retry_tier, retry_model, retry_node}
     metric skirnir_answer_retry_total{role, reason, result}
+```
+
+### Holding an OpenAI-compatible server (router 0.59.0, ADR-0174)
+
+A hold stops the node's OpenAI-compatible server so that its standby Ollama serves. While the server is held, the
+agent keeps listing the models it last saw the server answer with. A role's tier and a concrete name both find the node
+through that list and release the server (`releases_server_for`, `ensure_loaded`). A hold therefore waits for two
+things: answers running on the server, which the hold would break off (ADR-0036), and a server that is still starting
+and whose models the agent has not listed yet (ADR-0174). A start after a release keeps the models listed and is not
+waited for. Why: [ADR-0174](../docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md).
+
+```
+openai_node.hold_waits_for(node):
+    upstream_state starting and no model with digest openai:<id> listed (models_unknown) -> starting
+    node.server_inflight() > 0               -> answering      # requests waiting to switch do not count
+    else                                     -> None
+
+openai_node.order(node, "hold", reason):     # every hold goes through here: standby switch, busy safety net, window
+    agent cannot release or no tunnel        -> False
+    models_unknown(node)                     -> False, log "no upstream-hold while the server is starting ..."
+    else send {"t": "upstream-hold"}, journal upstream_hold
+
+_route_inner, before dispatching a pick that needs Node.standby_switch(model):
+    proxy.switch_wait(node, tier, admission deadline, role, request id):
+        hold_waits_for None                  -> go ahead
+        journal wait_server_start (starting) or wait_server_gap (answering, with inflight)
+        wait_until_holdable(node, deadline) True -> go ahead
+        deadline or offline, still starting  -> 503 server_starting, Retry-After 30, blockers [{node, model, waited_s}]
+        else                                 -> 503 server_busy, Retry-After 30, blockers [{node, model, inflight, waited_s}]
+
+openai_node.ensure_standby(node, model, timeout):   # in the dispatch, after switch_wait
+    wait_until_holdable(node, now + timeout) False -> False (next candidate), no hold
+    order hold, then wait until the standby serves with the model listed
 ```
 
 Weitere Endpunkte:

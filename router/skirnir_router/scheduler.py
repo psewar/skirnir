@@ -288,13 +288,14 @@ MODEL_MISSING = "model_missing"       # no node has the model
 ATTEMPT_FAILED = "attempt_failed"     # Node was candidate, attempt failed (tried)
 MEMORY_PRESSURE = "memory_pressure"   # Agent >= 0.17.0: RAM tight, router does not load cold there
 SERVER_BUSY = "server_busy"           # 0.16.4: switching to the standby would break off answers of the OpenAI server
+SERVER_STARTING = "server_starting"   # 0.59.0 (ADR-0174): the switch to the standby waits until the OpenAI server answered
 NODE_MEASURING = "node_measuring"     # releasing the held server would stop a measurement or benchmark on the standby
 CONTEXT_TOO_LARGE = context_check.TOO_LARGE   # 0.50.0 (ADR-0160): the tier's context cannot hold prompt + answer reserve
 NO_NODE = "no_node"
 
 # When a client should retry (Retry-After). No entry: waiting does not help.
 RETRY_AFTER_S = {GPU_BUSY: 30, NODE_DRAINING: 60, NODE_FAILING: 30, VRAM_FULL: 10, ATTEMPT_FAILED: 10, NODE_OFFLINE: 60,
-                 MEMORY_PRESSURE: 60, SERVER_BUSY: 30, NODE_MEASURING: 60}
+                 MEMORY_PRESSURE: 60, SERVER_BUSY: 30, SERVER_STARTING: 30, NODE_MEASURING: 60}
 
 
 def server_busy(node, tier, waited_s):
@@ -303,6 +304,15 @@ def server_busy(node, tier, waited_s):
     b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_BUSY,
          "inflight": node.server_inflight(), "waited_s": round(waited_s)}
     return {"code": SERVER_BUSY, "retry_after_s": RETRY_AFTER_S[SERVER_BUSY], "blockers": [b], "detail": _detail(SERVER_BUSY, [b])}
+
+
+def server_starting(node, tier, waited_s):
+    """0.59.0 (ADR-0174): verdict for a request whose switch to the standby waited in vain for the node's OpenAI server to
+    answer after its start (proxy.switch_wait); same shape as server_busy."""
+    b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_STARTING,
+         "waited_s": round(waited_s)}
+    return {"code": SERVER_STARTING, "retry_after_s": RETRY_AFTER_S[SERVER_STARTING], "blockers": [b],
+            "detail": _detail(SERVER_STARTING, [b])}
 
 
 def assess(n, t, ctx, now):
@@ -472,6 +482,9 @@ def _detail(code, bl):
     if code == SERVER_BUSY and b is not None:
         return (f"{b['node']} answers {b['inflight']} request(s) on its OpenAI-compatible server; switching to the standby "
                 f"would break them off (waited {b['waited_s']} s)")
+    if code == SERVER_STARTING and b is not None:
+        return (f"{b['node']} is starting its OpenAI-compatible server; switching to the standby waits until the server "
+                f"answers (waited {b['waited_s']} s)")
     if code == NODE_MEASURING and b is not None:
         return (f"a measurement or benchmark runs on {b['node']} ({', '.join(b['running'])}); its OpenAI-compatible server "
                 f"is released once it has finished")
