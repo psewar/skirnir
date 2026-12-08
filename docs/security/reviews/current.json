@@ -2,17 +2,89 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "691890aad98d662b4deaad4ad15b8fcf108338d4",
- "change_digest": "674da202b67d24350e157491589a86d7a6dba5692363e4ef16c14594be41e549",
+ "base_sha": "4582aeb0db0679d1e464b2ba81943750a103a601",
+ "change_digest": "690ba59a0529fed3fa4b05422f1038e6198bb856d89cd51a935260a64098b163",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "design/ollama-update.md",
+  "docs/adr/0170-an-ollama-update-holds-when-the-canary-answers-its-probes-worse.md",
+  "docs/adr/README.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
+  "docs/security/reviews/current.json",
+  "docs/troubleshooting.de.md",
+  "docs/troubleshooting.md",
+  "router/Dockerfile",
+  "router/config.example.yaml",
+  "router/iis/package.py",
+  "router/install.sh",
+  "router/quality-probes.example.yaml",
+  "router/skirnir_router/app.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/ollamaupdate.py",
+  "router/skirnir_router/problems.py",
+  "router/skirnir_router/quality_gate.py",
+  "router/skirnir_router/quality_probes.py",
+  "router/skirnir_router/settings.py",
+  "test/selftest_problems.py",
+  "test/selftest_quality_gate.py"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.55.0 / agent 0.39.0 (tag v0.60.0): the two changelog rows written as 'vX (unreleased)' (v0.59.0, v0.60.0) take the table's link form like every earlier row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only public release URLs of this repository.",
- "findings": [],
+ "risk_ids": [
+  "TM-03",
+  "TM-07",
+  "TM-08",
+  "TM-13",
+  "TM-15"
+ ],
+ "boundaries": [
+  "B2",
+  "B3",
+  "B8",
+  "B9"
+ ],
+ "summary": "Router 0.61.0 (ADR-0170 on this branch, proposed): an optional quality gate for the automatic Ollama rollout. With modes.ollama_update.quality_probes set (off by default; the example keeps it empty), the router runs the operator's probe file on the canary twice under its running version before updating it and once under the new version, and holds the rollout when a model loses quality_min_lost probes more than it gains; unclear results also hold; POST /admin/ollama-update/quality/override with a reason lets a version go on. Inspected: (1) B2/TM-03 the new route is on the control app, where basic_auth_middleware requires Basic auth for every path and, for /admin writes, X-Skirnir-UI and no cross-site Sec-Fetch-Site; the handler accepts only the canary's current version and a printable reason of 1 to 300 characters (no log or journal line injection), refuses with 409 when the gate is off or nothing is held or unclear, and only writes ollama_quality_override on the canary's entry; rejected cases are tested. quality_probes is not in settings.EDITABLE, so the web UI cannot point the router at another file; the status shows probe count and digest, never the probe content or path. (2) B3/TM-07 the answers are assertions of the canary's host: only the operator-chosen canary is probed and only its result holds, so a compromised other agent cannot hold the rollout; a compromised canary could fake a pass or a hold, which it could already do by not becoming clean (ADR-0159). Errors from a canary that went busy, offline or lost its agent during a pass are not counted (interrupted, tested). (3) B8/TM-13 the gate never orders, downgrades or changes an update and does not touch hash or signature checks: it can only withhold the automatic rollout; the per-node button is unchanged. (4) TM-08 the probe file is operator-controlled like config.yaml, read once per configuration load with yaml.safe_load and bounded (1 MiB, 200 probes, filler <= 200,000 characters, regexes compiled at load); a pass is bounded by quality_pass_budget_min (1 to 240), the rest of the night window and a 600 s probe timeout, one pass per 60 s round, at most one pass per version plus a retry after 12 h; answers are judged on their first 64 Ki characters. A baseline past its budget no longer reruns every round (fixed in this review). (5) B9/TM-15 prompts and answers are never logged, journaled or stored: the test puts marker strings into prompts and answers and checks every log handler, the journal and the registry; problems carry counts, failure kinds and versions; the override reason is the operator's text and is journaled by design. (6) Control flow: pass endings, outcome codes and problems are return values; try/except only at the file/YAML boundary, re.compile (the only full regex check) and untrusted JSON, each marked exception-ok; check_control_flow.py passes with an empty baseline. (7) Default and compatibility: without quality_probes nothing changes (tested: the canary is updated at once, status says enabled false); a configuration without the new keys parses unchanged; the new example file ships in both the image and install.sh.",
+ "findings": [
+  {
+   "id": "SR-0170-1",
+   "disposition": "fixed",
+   "evidence": "a pass during which the canary went busy (a game) or offline counted the resulting errors and timeouts as lost probes, which could hold the rollout without a version regression",
+   "resolution": "run_pass reports done, budget or interrupted; an interrupted pass records nothing and a later round reruns it; tested with a game starting mid-baseline and the agent dropping at the last answer"
+  },
+  {
+   "id": "SR-0170-2",
+   "disposition": "fixed",
+   "evidence": "a baseline that ran past its budget was not recorded, so every 60 s round inside the window started it again and kept the canary's GPU busy all night",
+   "resolution": "the baseline is recorded as unclear (budget_s), retried after 12 h or at once when the operator changes the budget, and shown as problem ollama_update_quality_unclear with reason baseline_budget; tested"
+  }
+ ],
  "tests": [
+  {
+   "command": "python test/selftest_quality_gate.py",
+   "result": "passed",
+   "evidence": "136 PASS: probe file and configuration with rejected cases; filler and request body; every judge outcome including the red-green checks (wrong expectation turns red, too small num_ctx is invalid); compare with hold rule, A/A noise and invalid runs; the rollout through rollout_once with a fake Ollama (baseline before the canary update, window, settle time, clean, hold, unclear budget, probes_changed, nothing_compared, retry, interrupted passes, baseline past budget, no_baseline, busy, OpenAI and non-auto canary, gate off); override with rejected cases; no prompt or answer in log, journal or registry. Mutations: gate verdict off 3 FAIL, baseline wait off 15 FAIL, invalid codes counted 5 FAIL."
+  },
+  {
+   "command": "python test/selftest_problems.py",
+   "result": "passed",
+   "evidence": "both new codes raised with their German texts; the unclear code in its own scenario."
+  },
+  {
+   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
+   "result": "passed",
+   "evidence": "every python step of the workflows on Windows, Python 3.12, including the chained steps and the SQLite integrations (112 commands); selftest_iis_package.py first failed because the IIS package did not ship the new example file, which was added to router/iis/package.py and the test rerun green; the CI-environment scripts restore_coverage.py and trusted_gate.py need GitHub variables and were not run locally; the container image build is left to CI's container job."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "full local run on 2026-12-08: end-to-end suite test/run_tests.py 346 PASS, 0 failures"
+  },
+  {
+   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py ; python router/router.py --check router/config.example.yaml --pure",
+   "result": "passed",
+   "evidence": "no findings; control flow baseline empty; ADR index consecutive; example configuration valid."
+  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
@@ -25,6 +97,9 @@
   }
  ],
  "limitations": [
-  "Scope is two table cells of CHANGELOG.md; nothing else was reviewed for this change."
+  "The probe file and its regular expressions are trusted operator input; a pathological regex can still backtrack on an answer of up to 64 Ki characters inside the event loop.",
+  "A compromised canary agent can fake a pass or a hold; the gate cannot tell its answers from its Ollama's.",
+  "Not run against real models or a real Ollama update; answers come from a fake Ollama in the self-test.",
+  "Requests are still routed to the canary during a pass; the probes judge answers, not speed."
  ]
 }

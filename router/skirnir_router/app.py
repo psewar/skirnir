@@ -86,6 +86,7 @@ def build_apps():
     ctl.router.add_get("/admin/agent-update", agentupdate.handle_manifest)
     ctl.router.add_get("/admin/ollama-update", ollamaupdate.handle_status)        # Latest Ollama version, window, pending nodes
     ctl.router.add_post("/admin/ollama-update/check", ollamaupdate.handle_check)  # Version check now
+    ctl.router.add_post("/admin/ollama-update/quality/override", ollamaupdate.handle_quality_override)  # ADR-0170
     ctl.router.add_get("/admin/nodes", registry.handle_nodes)
     ctl.router.add_post("/admin/nodes/{fp}/quiet", quiet.handle_start)     # 0.21.0: quiet for a measurement (ADR-0061)
     ctl.router.add_delete("/admin/nodes/{fp}/quiet", quiet.handle_end)

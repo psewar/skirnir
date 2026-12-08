@@ -19,7 +19,7 @@ from .waker_config import FIELDS as WAKER_FIELDS, check_choice as check_waker_ch
 from .values import LOOPBACK_HOSTS, egress_url, in_networks, ip_network, model_grant, number
 from .hosting import FIELDS as HOSTING_FIELDS, check_proxy_config, parse_hosting
 from .privacy import FIELDS as PRIVACY_FIELDS, parse_privacy_config
-from . import cost_keys, reasoning
+from . import cost_keys, quality_probes, reasoning
 from . import settings as settings_mod
 from .common import AUDIT_LOG_KEEP_DEFAULT, DATA_CLASSES_DEFAULT, GIB, PRIORITIES, REASONING_OFF, THINK_MODES, TRUST_LEVELS, log, open_private, tls_fingerprint
 from .outcome import Problem, failed, invalid
@@ -135,7 +135,8 @@ SCHEMA = {
         "agent_update": {"enabled": None, "canary": None, "canary_clean_h": None, "public_key": None},
         "ollama_update": {"enabled": None, "canary": None, "canary_clean_h": None, "window_start": None, "window_end": None,
                           "timezone": None, "check_interval_h": None, "release_url": None, "release_source": None,
-                          "spill_gate_gib": None},
+                          "spill_gate_gib": None, "quality_probes": None, "quality_min_lost": None,
+                          "quality_pass_budget_min": None},
         "upstream_window": {"enabled": None, "window_start": None, "window_end": None, "timezone": None, "idle_hold_s": None},
         # since 0.50.0 (ADR-0160): skip tiers whose context cannot hold the prompt plus the answer's reserve; per role context_fit
         "context_fit": {"enabled": None, "output_reserve_tokens": None, "max_output_reserve_tokens": None},
@@ -653,6 +654,32 @@ class Config:
         self.wol_cooldown_s = float(w.get("cooldown_s", _d("router.wol.cooldown_s")))
         self.wol_broadcasts = list(w.get("broadcast_addresses", ["255.255.255.255"]))
 
+    def _parse_quality_gate(self, ou):
+        """ADR-0170: the Ollama update quality gate's keys into self.ollama_update (`quality`: the loaded probe set or
+        None = off), or a Problem. A relative probe path is relative to the configuration file."""
+        where = "modes.ollama_update"
+        min_lost = ou.get("quality_min_lost", _d(f"{where}.quality_min_lost"))
+        if isinstance(min_lost, bool) or not isinstance(min_lost, int) or not 1 <= min_lost <= 100:
+            return invalid(f"{where}.quality_min_lost: a whole number from 1 to 100 expected")
+        budget = ou.get("quality_pass_budget_min", _d(f"{where}.quality_pass_budget_min"))
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not 1 <= budget <= 240:
+            return invalid(f"{where}.quality_pass_budget_min: minutes from 1 to 240 expected")
+        path = ou.get("quality_probes") or ""
+        if not isinstance(path, str):
+            return invalid(f"{where}.quality_probes: a file path or empty (off) expected")
+        self.ollama_update.update(quality_min_lost=min_lost, quality_pass_budget_min=float(budget), quality=None)
+        if not path:
+            return None
+        if not (self.ollama_update["canary"] or self.agent_update["canary"]):
+            return invalid(f"{where}.quality_probes needs a canary ({where}.canary or modes.agent_update.canary): "
+                           "the probes run on it")
+        full = path if os.path.isabs(path) else os.path.join(os.path.dirname(os.path.abspath(self.path)), path)
+        probes = quality_probes.load(full)
+        if failed(probes):
+            return probes
+        self.ollama_update["quality"] = probes
+        return None
+
     def _parse_modes(self, m):
         be = m.get("busy_enter") or {}
         self.busy_util = float(be.get("gpu_util_pct", _d("modes.busy_enter.gpu_util_pct")))
@@ -751,6 +778,8 @@ class Config:
                               "spill_gate_gib": float(ou.get("spill_gate_gib", _d("modes.ollama_update.spill_gate_gib")))}
         if not 0 <= self.ollama_update["spill_gate_gib"] <= 64:
             return invalid("modes.ollama_update.spill_gate_gib must be between 0 (off) and 64")
+        if failed(quality := self._parse_quality_gate(ou)):
+            return quality
         # ADR-0117: github = the GitHub API's release description (default, as before); document = a neutral release
         # document at release_url, fetched under the transport rules of ADR-0124 (final HTTPS URL, no redirect)
         if self.ollama_update["release_source"] not in RELEASE_SOURCES:

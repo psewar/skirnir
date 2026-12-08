@@ -1,0 +1,82 @@
+# Probe set of the Ollama update quality gate (ADR-0170). Copy it next to config.yaml, replace the models and probes with
+# your own, and set modes.ollama_update.quality_probes to its name. The canary answers every probe twice under its
+# running Ollama version before the update and once under the new version; a model that fails quality_min_lost probes
+# more than before holds the rollout.
+#
+# A probe has a known result, so a change of the answer is a fact and not a matter of taste:
+#   expect.tool_call      the model calls this tool, with at least these arguments (texts without case, 1 == 1.0)
+#   expect.no_tool_call   the model answers without calling a tool
+#   expect.answer_regex / answer_equals / answer_contains / json_equals   the text answer (several are all required)
+# Each probe names its model, says whether it thinks (think), and may set options (num_ctx, num_predict, temperature).
+# fill puts deterministic neutral filler before the last message; min_prompt_tokens makes a probe whose prompt Ollama cut
+# to its context invalid instead of failed. Write probes that pass today: a probe that fails before and after says nothing.
+# Nothing is executed; only probe names and outcome codes are kept, never prompts or answers.
+
+probes:
+  - name: weather-tool
+    model: example-model:8b
+    think: false
+    options: {temperature: 0, num_predict: 256}
+    tools:
+      - type: function
+        function:
+          name: get_weather
+          description: Current weather for a city
+          parameters:
+            type: object
+            properties: {city: {type: string}}
+            required: [city]
+    messages:
+      - {role: user, content: "What is the weather in Exampletown right now?"}
+    expect:
+      tool_call: {name: get_weather, arguments: {city: Exampletown}}
+
+  - name: no-tool-for-arithmetic
+    model: example-model:8b
+    think: false
+    options: {temperature: 0, num_predict: 64}
+    tools:
+      - type: function
+        function:
+          name: get_weather
+          description: Current weather for a city
+          parameters: {type: object, properties: {city: {type: string}}, required: [city]}
+    messages:
+      - {role: user, content: "How much is 17 plus 25? Answer with the number only."}
+    expect:
+      no_tool_call: true
+      answer_regex: "\\b42\\b"
+
+  - name: json-object
+    model: example-model:8b
+    think: false
+    options: {temperature: 0, num_predict: 128}
+    format:
+      type: object
+      properties: {colour: {type: string}, count: {type: integer}}
+      required: [colour, count]
+    messages:
+      - {role: user, content: "Three red apples. Give the colour and the count as JSON."}
+    expect:
+      json_equals: {colour: red, count: 3}
+
+  - name: long-context-recall
+    model: example-model:8b
+    think: false
+    options: {temperature: 0, num_ctx: 16384, num_predict: 32}
+    fill: {chars: 40000, seed: 7, lang: en}
+    min_prompt_tokens: 8000
+    messages:
+      - {role: system, content: "The code word is HARBOUR-17."}
+      - {role: user, content: "What is the code word? Answer with the code word only."}
+    expect:
+      answer_contains: [HARBOUR-17]
+
+  - name: thinking-answer
+    model: example-model:8b
+    think: true
+    options: {temperature: 0, num_predict: 2048}
+    messages:
+      - {role: user, content: "A train leaves at 09:40 and arrives at 11:15. How many minutes does the trip take? Answer with the number only."}
+    expect:
+      answer_regex: "\\b95\\b"

@@ -21,6 +21,9 @@ Flow
      running Ollama version (`ollama_spill`); at a version change that record becomes the baseline (`ollama_spill_baseline`).
      A model that now spills at least `spill_gate_gib` more than under the previous version is a regression: the canary
      is not clean, the rollout of that version holds, and problem `ollama_update_spill` names node, model and GiB.
+  6. Quality gate (router 0.61.0, ADR-0170, quality_gate.py): with `quality_probes` set, the canary answers the operator's
+     probe set twice under its running version before it is updated and once under the new one; a model that lost at
+     least `quality_min_lost` probes more than it gained holds the rollout (problem `ollama_update_quality`).
 """
 import asyncio
 import json
@@ -31,7 +34,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from . import problems as problems_mod, settings as settings_mod, state
+from . import problems as problems_mod, quality_gate, settings as settings_mod, state
 from .common import VERSION, load_json_file, log, save_json_file, state_dir
 from .outcome import bad_gateway, failed, invalid
 from .values import egress_url
@@ -323,7 +326,7 @@ def update_view(e, now=None):
             "unmanaged_reason": unmanaged_reason(e),
             "auto": bool((e.get("policy") or {}).get("ollama_auto_update")), "version_since": e.get("ollama_version_since"),
             "spill_baseline_version": base["version"] if spill_record(base) else None, "spill_regression": spill_regression(e),
-            **u}
+            "quality": quality_gate.view(e), **u}
 
 
 def note_version(node, version, now=None, source="poll"):
@@ -532,6 +535,8 @@ def problems(now=None):
                 out.append(problems_mod.make("ollama_update_spill", node=e["name"], subject=r["model"], model=r["model"],
                                              gib=r["gib"], baseline_gib=r["baseline_gib"], version=r["version"],
                                              baseline_version=r["baseline_version"], holds_rollout=holds_rollout(e)))
+    if _cfg().get("enabled"):   # ADR-0170: the canary answers worse under the new version, or its check is unclear
+        out += quality_gate.problems(_cfg(), canary_name(_cfg()), LATEST.get("version"), current_version)
     hold = rollout_hold(LATEST.get("version")) if _cfg().get("enabled") else {}
     if hold:   # one record for the rollout's state; the evidence is in the ollama_update_spill records above
         out.append(problems_mod.make("ollama_rollout_held", version=LATEST["version"],
@@ -663,6 +668,8 @@ def canary_clean(cfg, version, now):
         return False
     if spill_regression(e, cfg):
         return False
+    if not quality_gate.clean(e, cfg, version):   # ADR-0170: no result yet, unclear, or a model answers worse
+        return False
     since = time.mktime(time.strptime(e["ollama_version_since"], "%Y-%m-%dT%H:%M:%S"))
     return now - since >= float(cfg.get("canary_clean_h", 24)) * 3600
 
@@ -696,6 +703,12 @@ async def rollout_once(now=None):
     note_hold(version, hold)
     if hold:
         return   # ADR-0159: a node on this version spills more than before; no other node gets it until that clears
+    canary = canary_name(cfg)
+    entry, _node = quality_gate.canary_entry(canary)
+    if entry is not None and quality_gate.hold(entry, cfg, version):
+        return   # ADR-0170: the canary answers worse under this version; no other node gets it until an override
+    if await quality_gate.step(cfg, canary, version, current_version, _local(cfg, now), now):
+        return   # a probe pass ran on the canary this round
     for fp, e in list(state.REG.nodes.items()):
         if e.get("state") != "approved" or not (e.get("policy") or {}).get("ollama_auto_update"):
             continue
@@ -709,6 +722,8 @@ async def rollout_once(now=None):
         if u.get("version") == version and u.get("state") in ("failed", "stalled") and now - (u.get("t") or 0) < RETRY_S:
             continue
         is_canary = e["name"] == canary_name(cfg)
+        if is_canary and not quality_gate.baseline_ready(e, cfg, cur):
+            continue   # ADR-0170: the canary is updated only after its baseline under the running version
         if not is_canary and canary_name(cfg) and not canary_clean(cfg, version, now):
             continue
         node = state.NODES.get(e["name"])
@@ -745,7 +760,23 @@ def status_view(now=None):
             "window_start": cfg.get("window_start"), "window_end": cfg.get("window_end"), "timezone": cfg.get("timezone") or "",
             "in_window": in_window(cfg, now),
             "check_interval_h": cfg.get("check_interval_h"), "pending": pending_nodes(now),
-            "spill_gate_gib": spill_gate_gib(cfg), "hold": {"version": LATEST.get("version"), "nodes": hold} if hold else None}
+            "spill_gate_gib": spill_gate_gib(cfg), "hold": {"version": LATEST.get("version"), "nodes": hold} if hold else None,
+            "quality_gate": quality_status(cfg)}
+
+
+def quality_status(cfg):
+    """The quality gate's settings and the canary's facts (ADR-0170), without prompts or answers."""
+    probes, min_lost, budget = quality_gate.settings(cfg)
+    if probes is None:
+        return {"enabled": False}
+    entry, _node = quality_gate.canary_entry(canary_name(cfg))
+    return {"enabled": True, "probes": len(probes["probes"]), "digest": probes["digest"], "min_lost": min_lost,
+            "pass_budget_min": budget / 60, "canary": quality_gate.view(entry) if entry is not None else None}
+
+
+async def handle_quality_override(request):
+    """POST /admin/ollama-update/quality/override {version, reason} (ADR-0170)."""
+    return await quality_gate.handle_override(request, _cfg(), canary_name(_cfg()), current_version)
 
 
 async def handle_status(request):

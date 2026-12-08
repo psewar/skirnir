@@ -125,7 +125,7 @@ STAGE="$(mktemp -d "$DEST/.install.XXXXXX")" || refuse "cannot stage in $DEST"
 cp -R "$SRC/skirnir_router" "$STAGE/skirnir_router" && find "$STAGE/skirnir_router" -name '__pycache__' -prune -exec rm -rf {} + \
   || refuse "copying the package failed"
 for f in router.py ui.html ui.js ui.css skirnir.png favicon.png config.example.yaml config.minimal.yaml decision-tfidf.json \
-         render-env.sh router-layout.sh render-env.conf.example requirements.txt requirements-session.txt requirements-lock.txt install.sh; do
+         quality-probes.example.yaml render-env.sh router-layout.sh render-env.conf.example requirements.txt requirements-session.txt requirements-lock.txt install.sh; do
   [ -e "$SRC/$f" ] && cp "$SRC/$f" "$STAGE/$f"
 done
 rm -rf "$DEST/skirnir_router.old"

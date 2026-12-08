@@ -371,6 +371,9 @@ modes:
     canary: ""                # leer = der Kanarienvogel des Agent-Updates
     canary_clean_h: 24
     spill_gate_gib: 0.5       # Modell nach dem Versionswechsel um so viel mehr im RAM als vorher -> Rollout wartet (ADR-0159); 0 = aus
+    quality_probes: ""        # Qualitaetsschranke (ADR-0170): Probendatei, relativ zu dieser Datei; leer = aus. Vorlage: quality-probes.example.yaml
+    quality_min_lost: 4       # ein Modell verliert so viele Proben mehr, als es gewinnt (und mindestens so viele) -> Rollout wartet
+    quality_pass_budget_min: 15   # Zeitbudget je Probendurchgang im Fenster; die Basislinie vor dem Update braucht zwei
     check_interval_h: 6
     release_source: github    # github = GitHub-API (wie bisher); document = Release-Dokument {version, files} (ADR-0117)
     release_url: https://api.github.com/repos/ollama/ollama/releases/latest   # bei document: endgueltige HTTPS-URL des Dokuments
