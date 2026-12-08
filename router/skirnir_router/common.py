@@ -10,7 +10,7 @@ import re
 from aiohttp import web
 
 
-VERSION = "0.62.1"
+VERSION = "0.63.0"
 GIB = 2 ** 30
 AUDIT_LOG_KEEP_DEFAULT = 5   # rotated audit log generations kept when client_auth.audit_log_max_mib is set (ADR-0132)
 log = logging.getLogger("router")

@@ -18,6 +18,12 @@ Messwerte) als Einheit, andere Felder aus der `config.yaml` wie `max_parallel` o
 Nach jeder Änderung: `python3 router.py --check /etc/skirnir-router/config.yaml` (unbekannte Schlüssel kommen mit Vorschlag;
 `--pure` ignoriert die `roles.yaml`) und `python3 router.py --posture /etc/skirnir-router/config.yaml`.
 
+Jede Zahl wird vor dem Gebrauch auf ihre Art geprüft (Router 0.63.0, ADR-0177): Text, der keine Zahl ist, `true`/`false`,
+`null`, `.inf`, `.nan`, eine ganze Zahl jenseits des Gleitkommabereichs und bei einer Anzahl wie `offline_after_misses`
+oder dem `max_parallel` eines Modells ein Bruch werden mit dem Namen des Schlüssels abgelehnt. Zahlentext (`"30"`) lädt
+weiterhin. Die Bereiche, die die Web-UI durchsetzt, gelten für die Datei nicht: Sie darf kürzere Zeiten setzen, als die UI
+anbietet.
+
 ## Client-Identitäten auf dem Inferenz-Port
 
 `router.client_auth` kennt die Clients und führt sie in zwei Phasen ein: `mode: observe` bedient alles, zählt Unbekannte und

@@ -18,6 +18,11 @@ while other fields from `config.yaml` such as `max_parallel` or capability overr
 After every change: `python3 router.py --check /etc/skirnir-router/config.yaml` (unknown keys are reported with a suggestion;
 `--pure` ignores `roles.yaml`) and `python3 router.py --posture /etc/skirnir-router/config.yaml`.
 
+Every number is checked for its kind before it is used (router 0.63.0, ADR-0177): text that is no number, `true`/`false`,
+`null`, `.inf`, `.nan`, an integer beyond the float range and, for a count such as `offline_after_misses` or a model's
+`max_parallel`, a fraction are refused with the key's name. Numeric text (`"30"`) still loads. The ranges the web UI
+enforces do not apply to the file: it may set shorter timings than the UI offers.
+
 ## Client identities on the inference port
 
 `router.client_auth` knows the clients and introduces them in two phases: `mode: observe` serves everything, counts unknowns and

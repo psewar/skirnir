@@ -2,17 +2,96 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "374fca8a5892e3d8d9d6342b5aa45ef7d93f9859",
- "change_digest": "6d7a547faebf8533eadadfbbb452f42ac100885e4f1ee2439871f7ef250a657f",
+ "base_sha": "c0a68d5302dd77724f6fdd620fb100547303486b",
+ "change_digest": "6f689f44068f24fcfbca0ebdd0193cc982953e1bb221266dbcb40e40799dede0",
+ "summary": "Router 0.63.0 (minor instead of patch, decided by the maintainer: values that loaded before and are refused now make it breaking): every number of the configuration file goes through values.number before it is converted (check first, no try), so text, booleans, null, infinity, NaN, integers beyond the float range and fractions for counts are refused with a Problem 400 naming the key instead of a ValueError/TypeError/OverflowError traceback from Config.load (router.py --check, start, reload). Covers config.py's plain router.* numbers, router.limits/anthropic/wol, every number of modes, decision_engine.policy, a client's requests_per_minute, a cloud provider's budget_month/warn_at_percent/timeout_s/max_inflight and a model's weights_gib/kv_gib_per_1k/max_parallel and its price_per_m.input/output, and mqtt.port/interval_s (the last groups were converted only in a request or when MQTT started). values.number now refuses an integer beyond the float range also with integer=True (admin API, settings, node policy). No new range: the web UI's ranges stay UI-only (ADR-0177, proposed). The new messages name the key and a fixed reason, never the value, so a secret pasted into a number key does not reach the log or the --check output (TM-15). Traced the callers: Config.load/reload (start, SIGHUP, --check, deploy.py's pre-restart check), settings.apply over roles.yaml (UI values are coerced by the same values.number first, so a UI-written override still loads), the admin catalogue and client paths (same helper) and perf.py's measured catalogue entries (floats). Re-reviewed after the version change (only the version string, its mentions and the changelog/ADR wording changed). No new route, configuration key, protocol field, dependency or CI step.",
  "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/values.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/settings.py",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/registry.py",
+  "router/skirnir_router/cloud.py",
+  "router/skirnir_router/auth.py",
+  "router/skirnir_router/cost_keys.py",
+  "router/router.py",
+  "router/skirnir_router/ha.py",
+  "router/skirnir_router/perf.py",
+  "router/skirnir_router/scheduler.py",
+  "router/skirnir_router/admission.py",
+  "deploy/deploy.py",
+  "test/selftest_config_load.py",
+  "test/test-config.yaml",
+  "router/config.example.yaml",
+  "router/config.minimal.yaml",
+  "router/iis/config.iis.yaml",
+  "docs/adr/0177-configuration-numbers-are-checked-for-their-kind-not-held-to-the-web-ui-ranges.md",
+  "docs/adr/README.md",
+  "docs/configuration.md",
+  "docs/configuration.de.md",
+  "CHANGELOG.md"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.62.1 / agent 0.41.0 (tag v0.67.1): the nine changelog rows written as 'vX (unreleased)' (v0.60.1, v0.61.0 to v0.67.0, v0.67.1) take the table's link form like every earlier row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only public release URLs of this repository.",
- "findings": [],
+ "boundaries": [
+  "B2",
+  "B6",
+  "B9"
+ ],
+ "risk_ids": [
+  "TM-08",
+  "TM-15"
+ ],
+ "findings": [
+  {
+   "id": "SR-CFGNUM-01",
+   "disposition": "fixed",
+   "evidence": "operator configuration (B9): a plain number key of router or modes set to text, null or an integer of 400 digits stopped router.py --check, the start and a reload with ValueError, TypeError or OverflowError instead of the configuration message (run against main's code for request_timeout_s: abc, wol.cooldown_s: 10**400, decision_engine.policy). The previous review record (router 0.62.1) listed this as a limitation.",
+   "resolution": "_number/_numbers in config.py check each key with values.number before use and return its Problem; selftest_config_load.py tries 81 keys with every bad kind; router.py --check verified to print the message"
+  },
+  {
+   "id": "SR-CFGNUM-02",
+   "disposition": "fixed",
+   "evidence": "catalogue, cloud provider and MQTT numbers (B9 to B6, TM-08): models.<m>.weights_gib/kv_gib_per_1k/max_parallel/price_per_m, router.cloud.providers.<p>.budget_month/warn_at_percent/timeout_s/max_inflight and mqtt.port/interval_s were stored unchecked and converted in need_gib/real_gib/max_parallel, cloud.py and ha.py at use, so a bad value failed every request that may load that model or use that provider (500), and a provider's timeout_s: null raised TypeError in the cloud request. A bad price_per_m raised in cloud.request_cost after the provider had answered, so that request's cost was not booked and the provider and client budgets did not count it (TM-08 cost limit)",
+   "resolution": "checked at load; numeric text is stored as its number where cloud.py or ha.py takes int(); null keeps the meaning it had or the UI gives it (no budget, no price, timeout = request_timeout_s, no max_parallel limit). The provider's egress, data class and budget checks are unchanged: a provider with timeout_s: null now sends with the router's timeout instead of failing, under the same controls"
+  },
+  {
+   "id": "SR-CFGNUM-03",
+   "disposition": "fixed",
+   "evidence": "admin and settings input (B2): values.number(integer=True) returned an integer of any length; a client's requests_per_minute, a node policy's weight and max_inflight or a model's max_parallel of 10**400 were stored, and float arithmetic on them would raise later (TM-08 limits)",
+   "resolution": "values.number refuses an integer beyond the float range for both kinds; UI settings had ranges already and are unchanged"
+  }
+ ],
  "tests": [
+  {
+   "command": "python test/selftest_config_load.py",
+   "result": "passed",
+   "evidence": "22 PASS (85 number keys); with main's router code and the new test the run stops with ValueError from config._parse_decision (float('abc'))"
+  },
+  {
+   "command": "python <dump script> <old router tree> and <new router tree> on router/config.example.yaml, router/config.minimal.yaml, router/iis/config.iis.yaml, test/test-config.yaml",
+   "result": "passed",
+   "evidence": "all parsed number attributes, types, providers, client limits and catalogue identical before and after"
+  },
+  {
+   "command": "python router/router.py --check <example configuration with request_timeout_s: abc | wol.cooldown_s: 10**400 | a model's weights_gib: text> --pure",
+   "result": "passed",
+   "evidence": "exit 2 with 'ERROR: <key>: number expected' / 'finite number expected'; main printed a ValueError traceback"
+  },
+  {
+   "command": "every 'run: python test/selftest_*|check_*|integration_*|benchmark_*' and 'router/router.py --check' command of .github/workflows/*.yml (121), except run_tests.py (run separately) and integration_live_memory.py (live backend)",
+   "result": "passed",
+   "evidence": "120 passed on the final staged code (router 0.63.0; Python 3.12, Windows); the one failure is 'check_public_changes.py --base \"$PUBLIC_CHANGES_BASE\"', which needs that CI variable; run without it (same scan against origin/main) it reports 0 findings. Among them check_adr_index, check_pinned_references, lock_requirements check, check_training_data, selftest_security, selftest_threat_review, selftest_install, selftest_release_source and the SQLite store integrations"
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "0 failures, 346 PASS lines on router 0.63.0 (Windows, Python 3.12, loopback ports)"
+  },
+  {
+   "command": "ruff check . ; python test/check_control_flow.py ; python test/selftest_control_flow.py ; python test/check_adr_index.py",
+   "result": "passed",
+   "evidence": "All checks passed; control flow ok: 0 legacy findings; ADR index ok: 177 ADRs"
+  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
@@ -25,6 +104,11 @@
   }
  ],
  "limitations": [
-  "Scope is nine table cells of CHANGELOG.md; nothing else was reviewed for this change."
+  "Not run against a real deployment's configuration; an operator configuration that used true/false, .inf/.nan or a fraction for a count no longer loads (marked breaking in the changelog, router 0.63.0, and in ADR-0177). deploy.py validates before it restarts anything, so such a configuration is refused before the running router is touched.",
+  "No new ranges: negative durations and sizes still load as before (ADR-0177 leaves a lower bound of 0 for its own decision).",
+  "Local runs used Python 3.12 on Windows; CI's container job runs the router self-tests on Python 3.15. The tests depend on no interpreter limit (10**400 has 401 digits, below the int string limit).",
+  "The PostgreSQL session-store integrations were skipped locally (no disposable database); the store code is unchanged.",
+  "Other catalogue fields read by other modules (reasoning levels, context_tokens, capabilities) keep their own checks (reasoning.check_entry and the admin API); not re-audited here beyond the numbers listed.",
+  "Rebased onto c0a68d5 (psewar/skirnir#248, release preparation: CHANGELOG links and this record only) before the first push; all runs listed here were repeated on router 0.63.0 at this digest."
  ]
 }
