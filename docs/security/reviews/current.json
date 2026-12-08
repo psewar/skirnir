@@ -2,118 +2,220 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "d1e643b4385d34173432e2e4c1d128ad756fab4e",
- "change_digest": "5bead9fe5c7a1f1e01c5cbc58339e7416bd37c794078ec99ed9fc322aad4ac79",
+ "base_sha": "7b2f462057a6c4104715602075100649c195ad21",
+ "change_digest": "d19ccc2df906572790d1b02c6974b3ad152760c2bf0efe9534a56c3439c774cb",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
   "CHANGELOG.md",
+  "agent/README.md",
+  "agent/config.example.yaml",
+  "agent/config.go",
+  "agent/main.go",
+  "agent/upstreamprofile.go",
+  "agent/upstreamprofile_test.go",
   "design/ollama-update.md",
+  "design/routing-algorithm.md",
+  "docs/adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md",
+  "docs/adr/0171-a-structured-answer-is-checked-against-its-format.md",
+  "docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md",
+  "docs/adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md",
+  "docs/adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md",
   "docs/adr/0176-an-ollama-update-holds-when-the-canary-answers-its-probes-worse.md",
-  "docs/adr/README.md",
+  "docs/clients.de.md",
+  "docs/clients.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
   "docs/operations.de.md",
   "docs/operations.md",
+  "docs/protocol.de.md",
+  "docs/protocol.md",
+  "docs/protocol/heartbeat.schema.json",
+  "docs/reference.de.md",
+  "docs/reference.md",
   "docs/security/reviews/current.json",
   "docs/troubleshooting.de.md",
   "docs/troubleshooting.md",
-  "router/Dockerfile",
-  "router/config.example.yaml",
-  "router/iis/package.py",
-  "router/install.sh",
-  "router/quality-probes.example.yaml",
+  "router/skirnir_router/answer_check.py",
   "router/skirnir_router/app.py",
+  "router/skirnir_router/cloud.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/config.py",
-  "router/skirnir_router/ollamaupdate.py",
+  "router/skirnir_router/grants.py",
+  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/poll.py",
   "router/skirnir_router/problems.py",
+  "router/skirnir_router/proxy.py",
   "router/skirnir_router/quality_gate.py",
   "router/skirnir_router/quality_probes.py",
+  "router/skirnir_router/quiet.py",
+  "router/skirnir_router/request.py",
+  "router/skirnir_router/scheduler.py",
+  "router/skirnir_router/schema_check.py",
   "router/skirnir_router/settings.py",
+  "router/skirnir_router/unload.py",
+  "router/skirnir_router/values.py",
+  "test/selftest_answer_retry.py",
+  "test/selftest_bench_api.py",
+  "test/selftest_hold_waits_for_server_start.py",
+  "test/selftest_prefix_affinity.py",
   "test/selftest_problems.py",
-  "test/selftest_quality_gate.py"
+  "test/selftest_quality_gate.py",
+  "test/selftest_quiet.py",
+  "test/selftest_temporary_grants.py"
  ],
  "risk_ids": [
-  "TM-03",
+  "TM-04",
   "TM-07",
   "TM-08",
   "TM-13",
   "TM-15"
  ],
  "boundaries": [
+  "B1",
   "B2",
   "B3",
-  "B8",
   "B9"
  ],
- "summary": "Router 0.61.0 (ADR-0176 on this branch, proposed): an optional quality gate for the automatic Ollama rollout. With modes.ollama_update.quality_probes set (off by default; the example keeps it empty), the router runs the operator's probe file on the canary twice under its running version before updating it and once under the new version, and holds the rollout when a model loses quality_min_lost probes more than it gains; unclear results also hold; POST /admin/ollama-update/quality/override with a reason lets a version go on. Inspected: (1) B2/TM-03 the new route is on the control app, where basic_auth_middleware requires Basic auth for every path and, for /admin writes, X-Skirnir-UI and no cross-site Sec-Fetch-Site; the handler accepts only the canary's current version and a printable reason of 1 to 300 characters (no log or journal line injection), refuses with 409 when the gate is off or nothing is held or unclear, and only writes ollama_quality_override on the canary's entry; rejected cases are tested. quality_probes is not in settings.EDITABLE, so the web UI cannot point the router at another file; the status shows probe count and digest, never the probe content or path. (2) B3/TM-07 the answers are assertions of the canary's host: only the operator-chosen canary is probed and only its result holds, so a compromised other agent cannot hold the rollout; a compromised canary could fake a pass or a hold, which it could already do by not becoming clean (ADR-0159). Errors from a canary that went busy, offline or lost its agent during a pass are not counted (interrupted, tested). (3) B8/TM-13 the gate never orders, downgrades or changes an update and does not touch hash or signature checks: it can only withhold the automatic rollout; the per-node button is unchanged. (4) TM-08 the probe file is operator-controlled like config.yaml, read once per configuration load with yaml.safe_load and bounded (1 MiB, 200 probes, filler <= 200,000 characters, regexes compiled at load); a pass is bounded by quality_pass_budget_min (1 to 240), the rest of the night window and a 600 s probe timeout, one pass per 60 s round, at most one pass per version plus a retry after 12 h; answers are judged on their first 64 Ki characters. A baseline past its budget no longer reruns every round (fixed in this review). (5) B9/TM-15 prompts and answers are never logged, journaled or stored: the test puts marker strings into prompts and answers and checks every log handler, the journal and the registry; problems carry counts, failure kinds and versions; the override reason is the operator's text and is journaled by design. (6) Control flow: pass endings, outcome codes and problems are return values; try/except only at the file/YAML boundary, re.compile (the only full regex check) and untrusted JSON, each marked exception-ok; check_control_flow.py passes with an empty baseline. (7) Default and compatibility: without quality_probes nothing changes (tested: the canary is updated at once, status says enabled false); a configuration without the new keys parses unchanged; the new example file ships in both the image and install.sh. After the review fixes, origin/main (router 0.60.0, ADR-0173 to ADR-0175 from psewar/skirnir#242, psewar/skirnir#245 and psewar/skirnir#241) was merged; this change's ADR becomes ADR-0176 and its changelog row names agent 0.40.0. Review findings SR-0176-R1 to R5 are fixed. One low finding stays recorded for the follow-up review pull request: the probe file's digest covers its bytes, so a comment edit counts as changed probes.",
+ "summary": "Router 0.62.0 and agent 0.41.0: fixes from the code review of psewar/skirnir#239 to #245 and from a second review of the fixes made inside those pull requests. No new route, configuration key, ADR or protocol field; the proposed ADR-0170 to ADR-0176 are amended where behaviour changes (ADR-0174 unchanged). Inspected: (1) B1/TM-08 the structured answer check works on client schemas and node answers, both untrusted: every comparison counts against a 20,000-step bound, deep or malformed input is not judged instead of raising, and no answer or schema is logged. (2) B2/TM-04 temporary grants: the approver named in the audit is taken from the Basic Auth header only when it is a configured control user, and the control middleware has verified that user's password before the handler runs (without control users only the development loopback passes, recorded as admin-api); it decides nothing, it is attribution. The ends after a restart are written after the listeners are bound, so a second process on the same state folder cannot end the running router's grants (TM-15 audit integrity). (3) B3/TM-07 agent input: the upstream profile refuses unknown keys, bounds numeric values to 20 characters (less room for a secret in the heartbeat), and its digest covers the child's folder; on the router side a non-text model digest from an agent report counts as unknown instead of raising. (4) Robustness against operator files and request bodies (B2/B9): integers beyond the float range are refused or treated as unknown (values.finite), registry records with non-numeric times count as none, probe files are bounded in values with YAML aliases expanded. (5) TM-13 Ollama update quality gate: a version the next release overtook before its pass is no longer a reference, and a raised threshold cannot turn an unclear comparison clean, so a regression cannot slip to the followers through either path. (6) Measuring keeps a held server during a run (503 node_measuring); the new problem prefix_affinity_without_clients is a warning only. Control flow: the new checks are explicit; no new try/except; check_control_flow.py passes with an empty baseline.",
  "findings": [
   {
-   "id": "SR-0176-1",
+   "id": "SR-FU-01",
    "disposition": "fixed",
-   "evidence": "a pass during which the canary went busy (a game) or offline counted the resulting errors and timeouts as lost probes, which could hold the rollout without a version regression",
-   "resolution": "run_pass reports done, budget or interrupted; an interrupted pass records nothing and a later round reruns it; tested with a game starting mid-baseline and the agent dropping at the last answer"
+   "evidence": "review of #240 (ADR-0171): beside prefixItems, items judged every element, and beside patternProperties, additionalProperties judged keys the pattern allowed; both failed valid answers (false format_invalid and a needless retry on a later tier, possibly a cloud tier)",
+   "resolution": "items judges only the elements after the prefix, additionalProperties is not judged beside patternProperties, nullable: true lets null pass; tested in selftest_answer_retry.py section 10"
   },
   {
-   "id": "SR-0176-2",
+   "id": "SR-FU-02",
    "disposition": "fixed",
-   "evidence": "a baseline that ran past its budget was not recorded, so every 60 s round inside the window started it again and kept the canary's GPU busy all night",
-   "resolution": "the baseline is recorded as unclear (budget_s), retried after 12 h or at once when the operator changes the budget, and shown as problem ollama_update_quality_unclear with reason baseline_budget; tested"
+   "evidence": "review of #240 (B1/TM-08): enum/const comparisons, required entries and type lists did not count against the step bound; a 5,000-value enum took 18.9 s on the event loop for one client request",
+   "resolution": "every comparison, required entry, type list and properties scan counts; bound 20,000 steps, worst case measured under 20 ms; tested"
   },
   {
-   "id": "SR-0176-R1",
+   "id": "SR-FU-03",
    "disposition": "fixed",
-   "evidence": "independent review before the merge (high): a held version became the next baseline; once a newer release was announced, the canary still on the held version got an A/A baseline under it, the next release was compared with the regressed version and passed, and the follower was ordered without an override (reproduced)",
-   "resolution": "a version the gate held or found unclear is no reference: baseline_ready accepts the stored baseline of the version before it, no baseline is taken under it, and without such a baseline the canary waits with ollama_update_quality_unclear no_reference until the running version is overridden; tested (a regression that stays holds again, a fix passes, no_reference and its override); a mutation that treats every version as passed gives 7 FAIL"
+   "evidence": "review of #240: a deep const (RecursionError), a type list with a non-name entry (TypeError), an integer longer than the digit limit, 1e400 and parser nesting gave a 500 or a false failure",
+   "resolution": "each is not judged: depth bound in the comparison, parse_int hook, explicit type checks, parse boundary with an exception-ok marker; tested"
   },
   {
-   "id": "SR-0176-R2",
+   "id": "SR-FU-04",
    "disposition": "fixed",
-   "evidence": "a probe ok in both baseline runs that came back truncated or empty at the token limit after the update was dropped as invalid, although these are the regressions the ADR names (a new default context, thinking that uses the limit)",
-   "resolution": "compare counts ok-before and truncated/budget-after as lost with that kind; a probe invalid in the baseline or with its model missing after stays out; tested; a mutation gives 2 FAIL"
+   "evidence": "review of #240: an answer cut by the token limit and an answer of an anthropic provider (whose adapter never sends the format) were judged against the format and retried",
+   "resolution": "verdict() returns None for done_reason length and when the format was not sent (cloud.carries_format); tested"
   },
   {
-   "id": "SR-0176-R3",
+   "id": "SR-FU-05",
    "disposition": "fixed",
-   "evidence": "with a night window shorter than twice the pass budget the baseline never fit, the canary was never updated and nothing reported it (180 min window, 90 min budget, reproduced)",
-   "resolution": "the configuration (also a web UI change, which goes through the same parse) refuses a window shorter than 2 x budget + 10 min; tested including a window across midnight"
+   "evidence": "review of #239 (ADR-0170): while a measurement or benchmark ran on a node whose OpenAI-compatible server was held, a request for the server's model released it and stopped the standby under the run",
+   "resolution": "scheduler.assess returns node_measuring (503, Retry-After 60 s) instead of releasing while node.jobs_running() is not empty; tested in selftest_bench_api.py"
   },
   {
-   "id": "SR-0176-R4",
+   "id": "SR-FU-06",
    "disposition": "fixed",
-   "evidence": "a pass could start while an Ollama update ran on the canary and hold its swap past SWAP_WAIT_S; probe values YAML reads as dates made json.dumps raise in every round; a non-list tool_calls or deeply nested argument text raised in judge; a result record edited by hand raised KeyError in problems.compute (problems, metrics, Home Assistant)",
-   "resolution": "step skips while update_running; probe files must hold plain JSON values up to 32 levels; judge tolerates both answer shapes; a record not in the gate's form counts as no result and the pass reruns; each tested (mutations: no update check 2 FAIL, no record check crashes the test)"
+   "evidence": "review of #243 (B3/TM-07, agent): a misspelt run_files key dropped the file from the digest silently; the digest ignored the child's cwd; a numeric value of any length was sent in the heartbeat; a missing run file stopped the agent's configuration from loading",
+   "resolution": "unknown keys refused (UnmarshalYAML), cwd in the digest (omitempty keeps old digests), numbers at most 20 characters, run files form-checked at load and the digest left out when unreadable with a check-config note; tested in upstreamprofile_test.go"
   },
   {
-   "id": "SR-0176-R5",
+   "id": "SR-FU-07",
    "disposition": "fixed",
-   "evidence": "probes sent keep_alive 5m and could reset or evict the canary's rank-1 models without a prewarm afterwards; a changed quality_min_lost did not apply to stored results; the docs offered an override for baseline_budget that the code refuses",
-   "resolution": "probes use the keep_alive of a request on the free node and the canary is prewarmed after the passes (with prewarm_on_free); the hold is computed from the stored counts with the current threshold; the docs (EN and DE) say the override does not apply to baseline_budget; tested"
+   "evidence": "review of #243: -c 8192 was reported as null when the declared name was --ctx-size",
+   "resolution": "a declared name may list spellings (--ctx-size|-c); a spelling under two names is refused; tested"
+  },
+  {
+   "id": "SR-FU-08",
+   "disposition": "fixed",
+   "evidence": "review of #242 (TM-15 audit integrity): the ends after a restart were written before the listeners were bound; in direct mode a second router started by hand on the same state folder ended the running router's grants in the audit log before failing at the port bind",
+   "resolution": "grants.end_after_restart() runs right after the listener loop in app.main; an AST check in selftest_temporary_grants.py fails when it moves (mutation: 1 FAIL)"
+  },
+  {
+   "id": "SR-FU-09",
+   "disposition": "fixed",
+   "evidence": "review of #242: the start audit's by was always admin-api, not the approving control user",
+   "resolution": "approver() names the Basic Auth user, only when it is a configured control user (the control middleware has verified its password before the handler runs; without control users only development loopback passes and admin-api is recorded); tested with a foreign name and a malformed header"
+  },
+  {
+   "id": "SR-FU-10",
+   "disposition": "fixed",
+   "evidence": "review of #245: the server_starting and server_busy blockers named tier 0 for every tier",
+   "resolution": "they name the request's tier index; tested"
+  },
+  {
+   "id": "SR-FU-11",
+   "disposition": "fixed",
+   "evidence": "review of #241: with prefix_affinity on and no client_auth clients the switch did nothing without a word; expired prefix entries stayed in the count until the next new conversation",
+   "resolution": "problem prefix_affinity_without_clients (warning) and web UI help text; drop_expired_prefixes on count; tested"
+  },
+  {
+   "id": "SR-FU-12",
+   "disposition": "fixed",
+   "evidence": "review of #244: the probe digest covered the file's bytes, so a comment made the next result probes_changed (unclear, rollout held)",
+   "resolution": "digest over the checked probes as canonical JSON; tested that comment and layout keep it and a changed expectation changes it"
+  },
+  {
+   "id": "SR-FU-13",
+   "disposition": "fixed",
+   "evidence": "second review of the in-PR fixes (medium): a version the next release overtook before its pass counted as passed and got a baseline, so a regression held under the version before and still present passed with the next release and reached the followers (reproduced)",
+   "resolution": "passed() is false for a version without its own result while a done baseline of the current probes under another version exists, so the next release is compared with that baseline; tested (mutation: 2 FAIL)"
+  },
+  {
+   "id": "SR-FU-14",
+   "disposition": "fixed",
+   "evidence": "second review: a result or baseline record (operator-editable registry) with a time that is not a number made _retry_due raise TypeError in every rollout round",
+   "resolution": "_times_ok: t and budget_s absent or finite numbers, else the record counts as none and the pass reruns; tested for both records (mutation: traceback)"
+  },
+  {
+   "id": "SR-FU-15",
+   "disposition": "fixed",
+   "evidence": "second review: unknown probe keys of mixed type (1: and extra:) made sorted() raise TypeError on configuration load",
+   "resolution": "sorted(..., key=str); tested (mutation: traceback)"
+  },
+  {
+   "id": "SR-FU-16",
+   "disposition": "fixed",
+   "evidence": "second review: a done result with a model that could not be compared turned clean when quality_min_lost was raised above its losses afterwards",
+   "resolution": "_verdict(): unclear / nothing_compared then, with the retry after RETRY_S; tested (mutation: 2 FAIL)"
+  },
+  {
+   "id": "SR-FU-17",
+   "disposition": "fixed",
+   "evidence": "second review (B2/B9): an integer until beyond the float range made math.isfinite raise OverflowError: a 500 for the quiet and temporary grant requests, and a stopped start in end_after_restart",
+   "resolution": "values.finite() bounds the integer to the float range; quiet.parse_start, grants.end_after_restart, the quality gate records and values.number use it; tested (mutation: tracebacks)"
+  },
+  {
+   "id": "SR-FU-18",
+   "disposition": "fixed",
+   "evidence": "second review (B3): a model digest that is not a text (agent report or /api/tags) raised AttributeError in openai_node.models_unknown and nodes.serves_openai, and an unhashable one would break loaded_digest",
+   "resolution": "poll.apply_ollama_state keeps only text digests (others unknown); tested in selftest_hold_waits_for_server_start.py (mutation: 1 FAIL and a traceback)"
+  },
+  {
+   "id": "SR-FU-19",
+   "disposition": "fixed",
+   "evidence": "second review (nit, operator's own file): YAML aliases in the probe file could stand for millions of values that the digest and request bodies would expand",
+   "resolution": "_json_only counts values with aliases expanded, at most 20,000 per probe; tested (mutation: 2 FAIL)"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_quality_gate.py",
+   "command": "python test/selftest_quality_gate.py ; selftest_quiet.py ; selftest_temporary_grants.py ; selftest_hold_waits_for_server_start.py ; selftest_answer_retry.py ; selftest_bench_api.py ; selftest_prefix_affinity.py ; selftest_problems.py",
    "result": "passed",
-   "evidence": "136 PASS: probe file and configuration with rejected cases; filler and request body; every judge outcome including the red-green checks (wrong expectation turns red, too small num_ctx is invalid); compare with hold rule, A/A noise and invalid runs; the rollout through rollout_once with a fake Ollama (baseline before the canary update, window, settle time, clean, hold, unclear budget, probes_changed, nothing_compared, retry, interrupted passes, baseline past budget, no_baseline, busy, OpenAI and non-auto canary, gate off); override with rejected cases; no prompt or answer in log, journal or registry. Mutations: gate verdict off 3 FAIL, baseline wait off 15 FAIL, invalid codes counted 5 FAIL."
+   "evidence": "all PASS. Mutations, each fix undone alone on an export of the branch: held server released during a measurement 2 FAIL; cut and unsent formats judged 4 FAIL; anthropic carries the format 2 FAIL; items judged over the prefix 3 FAIL; nullable ignored 2 FAIL; enum comparisons not counted 1 FAIL; approver always admin-api 2 FAIL; blockers name tier 0 1 FAIL; no prefix_affinity_without_clients 1 FAIL; expired prefix entries counted 1 FAIL; digest over the file bytes 1 FAIL; unjudged version passes 2 FAIL; record times unchecked traceback; blind under a raised threshold 2 FAIL; unknown keys without key=str traceback; no value count 2 FAIL; finite via math.isfinite traceback in the quiet and the grants test; digest kept as reported 1 FAIL and a traceback."
   },
   {
-   "command": "python test/selftest_problems.py",
+   "command": "cd agent && gofmt -l . ; go vet ./... (also GOOS=windows) ; go test ./...",
    "result": "passed",
-   "evidence": "both new codes raised with their German texts; the unclear code in its own scenario."
+   "evidence": "no output from gofmt, vet clean on both platforms, all Go tests pass on Windows."
   },
   {
    "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "every python step of the workflows on Windows, Python 3.12, including the chained steps and the SQLite integrations (112 commands); selftest_iis_package.py first failed because the IIS package did not ship the new example file, which was added to router/iis/package.py and the test rerun green; the CI-environment scripts restore_coverage.py and trusted_gate.py need GitHub variables and were not run locally; the container image build is left to CI's container job."
+   "evidence": "116 commands of the workflows run locally on Windows, Python 3.12: all pass except restore_coverage.py and trusted_gate.py, which need GitHub variables; the chained steps (control flow, pinned references, training data, pydeps, lock check) and the SQLite integrations exit 0"
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "full local run on 2026-12-08: end-to-end suite test/run_tests.py 346 PASS, 0 failures"
+   "evidence": "python test/run_tests.py: exit 0, 346 PASS, 0 failures"
   },
   {
-   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py ; python router/router.py --check router/config.example.yaml --pure",
+   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "no findings; control flow baseline empty; ADR index consecutive; example configuration valid."
+   "evidence": "no findings; control flow baseline empty; ADR index consecutive (176 ADRs)."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -124,23 +226,12 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
-  },
-  {
-   "command": "python test/selftest_quality_gate.py (review fixes)",
-   "result": "passed",
-   "evidence": "161 PASS: section 5e (held version no reference, a fix passes, no_reference and override, threshold raised, record broken by hand, no pass during an update, request keep_alive and prewarm), compare with invalid-after and invalid-baseline cases, judge with non-list tool calls and over-deep argument text, configuration window cases and a YAML date in a probe."
-  },
-  {
-   "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
-   "result": "passed",
-   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; e2e: exit 0, 346 PASS, 0 failures: []"
   }
  ],
  "limitations": [
-  "The probe file and its regular expressions are trusted operator input; a pathological regex can still backtrack on an answer of up to 64 Ki characters inside the event loop.",
-  "A compromised canary agent can fake a pass or a hold; the gate cannot tell its answers from its Ollama's.",
-  "Not run against real models or a real Ollama update; answers come from a fake Ollama in the self-test.",
-  "Requests are still routed to the canary during a pass; the probes judge answers, not speed.",
-  "The probe file's digest covers its bytes: any edit after the baseline, even a comment, makes the next result probes_changed (or no_reference while the canary runs a held version), which only an override or the original file resolves."
+  "Not run against real models, providers or agents; all inputs are synthetic.",
+  "Go tests ran on Windows only locally; CI runs them on Linux too.",
+  "The PostgreSQL session-store integrations were skipped locally (no disposable database); this change does not touch the store.",
+  "Other config validators still call math.isfinite on YAML numbers (memory, rerank, session, waker, unload, privacy); an integer beyond the float range there stops the configuration load with a traceback. Operator input, outside this change; left for a separate pull request."
  ]
 }
