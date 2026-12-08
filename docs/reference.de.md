@@ -45,8 +45,12 @@ Messung und Benchmark sprechen die API von Ollama. Sie laufen darum nur dort, wo
 bedient ([ADR-0170](adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md), Router 0.55.1).
 Ein Modell, das nur ein OpenAI-kompatibler Server hat, wird mit **409** und `reason: "openai_upstream"` abgelehnt, die
 Namen stehen in `nodes`. Das geschieht, bevor etwas entladen wird. Es gilt auch für die Modelle des angehaltenen Servers,
-solange das Standby-Ollama bedient. Hat auch ein Ollama-Knoten das Modell, läuft die Messung dort, auch wenn ein
-Server-Knoten die grössere Karte hat.
+solange das Standby-Ollama bedient. Hat auch ein Ollama-Knoten das Modell, laufen Messung und Benchmark dort, auch wenn
+ein Server-Knoten die größere Karte hat. Wer in `node` einen Server-Knoten nennt, bekommt dieselbe 409 mit
+`reason: "openai_upstream"`, auch wenn ein Ollama-Knoten das Modell hat. Solange auf einem Knoten mit angehaltenem
+Server eine Messung oder ein Benchmark läuft, gibt der Router diesen Server nicht frei: Eine Anfrage für das Modell des
+Servers geht an einen anderen Knoten oder bekommt 503 mit dem Grund-Code `node_measuring` und `Retry-After` 60 s. So
+kann die Freigabe das Standby nicht unter dem Lauf anhalten (Router 0.62.0).
 
 **Rollen** (`GET /admin/roles`, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)): `{version, roles}`, wobei `roles` die Form von `roles` in
 `GET /admin/config` hat, beschränkt auf `exposed_as` und je Stufe in Reihenfolge `model`, `num_ctx` und bei einer
@@ -180,26 +184,36 @@ tunnel:
     label: experts-12                    # Ihr Name für diese Konfiguration
     args:                                # Startargumente des Kindes, deren Werte gemeldet werden,
       --n-cpu-moe: number                #   je mit der Art ihres Werts
+      --ctx-size|-c: number              #   beide Schreibweisen, gemeldet als --ctx-size
       --flash-attn: [on, off, auto]      #   nur einer dieser Werte
       --no-mmap: flag                    #   ohne Wert angegeben
     run_files: ['D:\models\strata\run.yaml']   # Inhalt zählt in den Digest, verlässt den Knoten nie
 ```
 
 `args` ordnet bis zu 16 Namen (`-x` oder `--name`) die Art des Werts zu, den sie melden dürfen: `number` (`12`, `-1`,
-`0.95`), `flag` (ohne Wert angegeben) oder eine Liste von 1 bis 16 erlaubten Werten. Der Agent liest die Werte aus den
-`args` des Kindes (`--name wert` oder `--name=wert`, der letzte zählt; `""` = der Schalter ist gesetzt, `null` = nicht
-angegeben); nur ein Wert seiner angegebenen Art verlässt den Knoten, ein kurzes Geheimnis unter einem harmlosen Namen also
-nur, wenn es eine Zahl ist. `run_files` nimmt bis zu 8
-absolute Pfade von Dateien mit höchstens 1 MiB. Der Digest ist ein HMAC über Befehl, Argumente, `env` des Kindes und diese
-Dateien, mit einem aus der Identität des Agenten abgeleiteten Geheimnis: Er ändert sich mit jeder Änderung der
-Konfiguration, auch wenn Sie das Label vergessen, und verrät nichts. **Die Konfiguration lädt nicht**, wenn ein Wert nicht
-seine angegebene Art hat (ein Wort nicht in der Liste, eine Zahl oder ein Wort ohne Wert, ein Schalter mit Wert), wenn ein
-Label oder Wert länger als 64 Zeichen ist, etwas anderes als `A-Z a-z 0-9 . _ , : + = * -` enthält (Schrägstrich, Backslash,
-Leerzeichen oder Anführungszeichen: ein Pfad, eine URL oder Adresse) oder mehr als 24 Buchstaben und Ziffern am Stück (ein
-Schlüssel oder Token), oder wenn ein aufgeführter Name ein Geheimnis, einen Pfad oder eine Adresse nennt (`--api-key`,
-`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): Das verließe den Knoten. Die Meldung nennt das Feld, nie den
-abgelehnten Wert. Einen solchen Namen weglassen und das Wichtige im Label sagen. Eine Option ohne Wert als `flag` angeben:
-Das Element danach ist dann das nächste Argument des Servers, nicht ihr Wert.
+`0.95`, höchstens 20 Zeichen), `flag` (ohne Wert angegeben) oder eine Liste von 1 bis 16 erlaubten Werten. Ein Name kann
+die anderen Schreibweisen desselben Arguments aufführen, die der Server annimmt, getrennt durch `|` (`--ctx-size|-c`);
+gemeldet wird der Wert unter der ersten. Der Agent liest die Werte aus den `args` des Kindes (`--name wert` oder
+`--name=wert` unter jeder aufgeführten Schreibweise, der letzte zählt; `""` = der Schalter ist gesetzt, `null` = unter
+keiner der aufgeführten Schreibweisen angegeben, also jede Schreibweise aufführen, die Sie verwenden); nur ein Wert seiner
+angegebenen Art verlässt den Knoten, ein kurzes Geheimnis unter einem harmlosen Namen also nur, wenn es eine Zahl mit
+höchstens 20 Zeichen ist. `run_files` nimmt bis zu 8 absolute Pfade von Dateien mit höchstens 1 MiB. Sie werden bei jedem
+Start des Servers gelesen: Fehlt eine, ist sie keine reguläre Datei oder größer, fehlt der Digest, bis sie wieder lesbar ist
+(Log und `check-config` nennen den Grund); der Agent läuft in jedem Fall. Der Digest ist ein HMAC über Befehl, `cwd`,
+Argumente, `env` des Kindes und diese Dateien, mit einem aus der Identität des Agenten abgeleiteten Geheimnis: Er ändert
+sich mit jeder Änderung dieser Einstellungen, auch wenn Sie das Label vergessen, und verrät nichts. Er erfasst weder die
+Umgebung, die das Kind vom Agenten (oder von LOCAL SERVICE) erbt, noch Dateien, die der Server liest, aber nicht aufgeführt
+sind, etwa ein unter demselben Pfad ersetztes Modell: Variablen, die der Server liest (`LLAMA_ARG_*`, `VLLM_*`, ...), in
+`env` des Kindes setzen und das Modell im Label nennen, wenn es darauf ankommt. **Die Konfiguration lädt nicht**, wenn ein
+Wert nicht seine angegebene Art hat (ein Wort nicht in der Liste, eine Zahl oder ein Wort ohne Wert, eine Zahl mit mehr als
+20 Zeichen, ein Schalter mit Wert), wenn ein Label oder Wert länger als 64 Zeichen ist, etwas anderes als
+`A-Z a-z 0-9 . _ , : + = * -` enthält (Schrägstrich, Backslash, Leerzeichen oder Anführungszeichen: ein Pfad, eine URL oder
+Adresse) oder mehr als 24 Buchstaben und Ziffern am Stück (ein Schlüssel oder Token), oder wenn ein aufgeführter Name oder
+eine Schreibweise ein Geheimnis, einen Pfad oder eine Adresse nennt (`--api-key`, `--hf-token`, `--host`, `--model-path`,
+`--log-file`, ...): Das verließe den Knoten. Die Meldung nennt das Feld, nie den abgelehnten Wert. Einen solchen Namen
+weglassen und das Wichtige im Label sagen. Sie lädt auch nicht, wenn der Block einen anderen Schlüssel als `label`, `args`
+und `run_files` hat (ein vertippter Schlüssel bliebe sonst unbeachtet) oder eine Schreibweise zweimal aufgeführt ist. Eine
+Option ohne Wert als `flag` angeben: Das Element danach ist dann das nächste Argument des Servers, nicht ihr Wert.
 
 **Ersatz-Ollama während eines Spiels** (Router 0.12.0, Agent 0.23.0): Solange der Server angehalten ist, hat der Knoten
 nichts anzubieten, nicht einmal ein kleines `busy_ok`-Modell wie das des Sprachassistenten. Mit `tunnel.upstream_fallback`

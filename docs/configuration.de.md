@@ -164,11 +164,18 @@ roles:
   * Die Anfrage verlangte JSON: `format: "json"`, ein JSON Schema in `format` oder `response_format` auf `/v1`.
   * Der Text ist kein JSON oder bricht eine Regel des Schemas: `type`, `enum`, `const`, `required`, `properties`,
     `additionalProperties`, `items`, die Längen- und Anzahlgrenzen, `minimum`/`maximum`, `anyOf`/`oneOf`/`allOf`.
-  * Regeln, die der Router nicht kennt, etwa `pattern`, `format` oder `$ref`, lassen eine Antwort nie scheitern.
+  * Regeln, die der Router nicht kennt, etwa `pattern`, `format` oder `$ref`, lassen eine Antwort nie scheitern. Ändert
+    eine davon, was eine bekannte Regel abdeckt, folgt die bekannte Regel ihr: Neben `prefixItems` gilt `items` nur für
+    die Elemente nach dem Präfix, neben `patternProperties` wird `additionalProperties` nicht geprüft, und OpenAPIs
+    `nullable: true` lässt `null` durch.
 
   Nicht beurteilt werden gestreamte Antworten, Anfragen an ein konkretes Modell, Anfragen mit
   Gedächtnis-Speicherung oder verwalteter Sitzung (ihre Antwort wird gespeichert), Embeddings, die Lade- und
-  Entladeaufrufe von Ollama und `num_predict: 0`.
+  Entladeaufrufe von Ollama und `num_predict: 0`. Nicht gegen ihr Format beurteilt werden eine Antwort, die das
+  Token-Limit abgeschnitten hat (`done_reason: length`; eine spätere Stufe bekäme dasselbe Limit, und der Client sieht
+  den Schnitt in der Antwort), eine Antwort eines `anthropic`-Anbieters (sein Adapter gibt das Format nicht weiter) und
+  eine Antwort, die die Prüfung innerhalb ihrer Grenzen nicht lesen kann (tiefe Verschachtelung, sehr große Schemas oder
+  Antworten, Zahlen, die der Parser nicht umwandelt).
 
   ```yaml
   modes:

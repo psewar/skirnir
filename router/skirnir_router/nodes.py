@@ -623,6 +623,11 @@ class Node(Breaker):
         the scheduler checks no VRAM budget for it (0.16.3), only that the node is not busy or short of memory."""
         return self.upstream_serving == openai_node_serving_ollama and self.serves_openai(model)
 
+    def jobs_running(self):
+        """The models a measurement or benchmark is running for on this node, sorted; empty when none runs. The release
+        of a held server (scheduler.assess) and the manual unload (unload.refusal) wait for them."""
+        return sorted(m for jobs in (state.MEASURING, state.BENCHING) for m, e in jobs.items() if e.get("node") == self.name)
+
     def offers(self, model):
         """The node can serve the model now or after switching to its standby Ollama."""
         return model in self.models or self.standby_switch(model)

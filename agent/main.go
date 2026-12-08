@@ -185,6 +185,7 @@ func main() {
 		if err := reportChildIdentities(cfg.Children, filepath.Dir(cfgPath), os.Stdout); verr == nil {
 			verr = err
 		}
+		reportUpstreamProfile(cfg, os.Stdout) // notes only: a run file is a digest input, not a reason to refuse
 	case "identity":
 		log, _ := newLogger(cfg.Logging, "agent", false)
 		id, err := loadOrCreateIdentity(cfg.Identity.Dir, log)

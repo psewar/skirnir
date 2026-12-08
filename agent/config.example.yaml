@@ -73,14 +73,18 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   #                                             #   X-Skirnir-Upstream-Profile an dessen Antworten. Ohne Block nichts; {} = nur Digest
   #   label: experts-12                         #   eigener Name, bis 64 Zeichen aus A-Z a-z 0-9 . _ , : + = * -
   #   args:                                     #   Startargumente des Kindes, deren Werte gemeldet werden (bis 16), je mit
-  #     --n-cpu-moe: number                     #   der Art ihres Werts: number = Zahl, flag = ohne Wert, Liste = nur einer
-  #     --flash-attn: [on, off, auto]           #   dieser Werte; null = nicht gesetzt. Die Config laedt nicht bei einem
-  #     --no-mmap: flag                         #   Wert anderer Art, bei Namen mit key/token/secret/pass/auth/host/url/
-  #                                             #   path/file/dir und bei Werten mit / \ Leerzeichen, Anfuehrungszeichen
-  #                                             #   oder mehr als 24 Buchstaben/Ziffern am Stueck (Pfad, Adresse, Schluessel)
+  #     --n-cpu-moe: number                     #   der Art ihres Werts: number = Zahl (bis 20 Zeichen), flag = ohne Wert,
+  #     --ctx-size|-c: number                   #   Liste = nur einer dieser Werte. a|b = Schreibweisen desselben Arguments,
+  #     --flash-attn: [on, off, auto]           #   gemeldet unter der ersten; null = unter keiner gesetzt. Die Config laedt
+  #     --no-mmap: flag                         #   nicht bei einem Wert anderer Art, bei Namen mit key/token/secret/pass/
+  #                                             #   auth/host/url/path/file/dir, bei Werten mit / \ Leerzeichen,
+  #                                             #   Anfuehrungszeichen oder mehr als 24 Buchstaben/Ziffern am Stueck (Pfad,
+  #                                             #   Adresse, Schluessel) und bei einem unbekannten Schluessel im Block
   #   run_files: ['D:\models\server\run.yaml']  #   absolute Pfade (bis 8, je hoechstens 1 MiB): ihr Inhalt zaehlt in den Digest,
-  #                                             #   verlaesst den Knoten aber nie. Digest = HMAC ueber Befehl, args, env und
-  #                                             #   diese Dateien mit einem Schluessel aus der Agent-Identitaet
+  #                                             #   verlaesst den Knoten aber nie; bei jedem Serverstart gelesen, fehlt eine,
+  #                                             #   fehlt nur der Digest. Digest = HMAC ueber Befehl, cwd, args, env und
+  #                                             #   diese Dateien mit einem Schluessel aus der Agent-Identitaet (nicht ueber
+  #                                             #   die geerbte Umgebung: Variablen fuer den Server in env des Kindes setzen)
   # routes:                                   # optional: weitere lokale Dienste nach Pfad; ohne routes geht alles an upstream
   #   - name: rerank                            #   Schluessel im Heartbeat-Feld routes: {rerank: {up, reason}}
   #     path: /rerank                           #   exakter Pfadvergleich (ohne Query)

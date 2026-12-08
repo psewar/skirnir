@@ -117,13 +117,17 @@ Was der Router damit macht (busy-Grund `game`, Speicherdruck): siehe README, Abs
 
 Mit `tunnel.upstream_profile` (nur zusammen mit `tunnel.upstream_child`, ADR-0172, `upstreamprofile.go`) traegt der
 Heartbeat ab dem ersten Start des OpenAI-kompatiblen Servers `upstream_profile: {label, args, digest}`: das Label aus der
-Config, die Werte der unter `args` aufgefuehrten Startargumente aus `children[].args` (`null` = nicht gesetzt, `""` =
-Schalter gesetzt) und einen Digest (16 Hex-Zeichen, HMAC-SHA-256 ueber Befehl, Argumente, `env` und die `run_files`, Schluessel
-aus der Identitaet des Agenten). Rohe Argumente, Umgebung und Laufdateien verlassen den Knoten nie. Jeder Name in `args` nennt die Art
-seines Werts: `number`, `flag` oder eine Liste erlaubter Werte (`[on, off, auto]`); nur ein Wert dieser Art verlaesst den
-Knoten. Die Config laedt nicht, wenn ein Wert nicht von seiner Art ist, ein Label oder Wert wie ein Pfad, eine Adresse
-oder ein Schluessel aussieht oder ein Name ein Geheimnis, einen Pfad oder eine Adresse nennt (`--api-key`, `--host`,
-`--model-path` ...); `skirnir-agent check-config` nennt das Feld. Der
+Config, die Werte der unter `args` aufgefuehrten Startargumente aus `children[].args` (`null` = unter keiner aufgeführten
+Schreibweise gesetzt, `""` = Schalter gesetzt; `--ctx-size|-c` führt beide Schreibweisen auf, gemeldet wird die erste) und
+einen Digest (16 Hex-Zeichen, HMAC-SHA-256 über Befehl, `cwd`, Argumente, `env` und die `run_files`, Schlüssel aus der
+Identität des Agenten; die geerbte Umgebung des Agenten bzw. von LOCAL SERVICE und nicht aufgeführte Dateien wie das Modell
+zählen nicht mit). Rohe Argumente, Umgebung und Laufdateien verlassen den Knoten nie. Jeder Name in `args` nennt die Art
+seines Werts: `number` (höchstens 20 Zeichen), `flag` oder eine Liste erlaubter Werte (`[on, off, auto]`); nur ein Wert
+dieser Art verlässt den Knoten. Die Config lädt nicht, wenn ein Wert nicht von seiner Art ist, ein Label oder Wert wie ein
+Pfad, eine Adresse oder ein Schlüssel aussieht, ein Name ein Geheimnis, einen Pfad oder eine Adresse nennt (`--api-key`,
+`--host`, `--model-path` ...) oder der Block einen unbekannten Schlüssel hat; `skirnir-agent check-config` nennt das Feld.
+Eine Laufdatei, die beim Start des Servers fehlt, keine reguläre Datei oder größer als 1 MiB ist, hält den Agenten nicht
+an: Das Profil kommt dann ohne Digest, Log und `check-config` (`note:`) nennen den Grund. Der
 Router zeigt das Profil je Knoten und schickt es als `X-Skirnir-Upstream-Profile` mit den Antworten dieses Servers.
 Beispiel und Regeln: `config.example.yaml` und docs/reference.md, Abschnitt OpenAI-kompatibler Knoten.
 

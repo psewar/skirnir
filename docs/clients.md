@@ -177,8 +177,9 @@ An answer of a node's OpenAI-compatible server whose agent declares a profile (`
 router 0.57.0, [ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)) carries `X-Skirnir-Upstream-Profile`, the configuration the server was
 started with as compact JSON, for example `{"args":{"--n-cpu-moe":"12"},"digest":"3f2a9c1b7d4e5f60","label":"experts-12"}`: the operator's label, the
 values of listed start arguments (a number, one of the operator's listed words, `""` = a flag is given, `null` = not
-given) and a digest that changes with every
-change of the server's start configuration on that node. Group measurements by it; an answer without it came from Ollama,
+given under any spelling the operator listed) and a digest that changes with every
+change of the server's command, folder, arguments, `env` and listed run files on that node (not with the environment the
+server inherits; see [reference](reference.md)). Group measurements by it; an answer without it came from Ollama,
 from the node's standby Ollama, or from a node that declares no profile.
 The `routing` block in the
 body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`, `think`,

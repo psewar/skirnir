@@ -585,6 +585,13 @@ def _an_content_to_native(blocks):
     return text, tcs
 
 
+def carries_format(target):
+    """Whether the adapter passes the request's `format` on to the provider: the OpenAI adapter does (response_format),
+    the Anthropic adapter has no translation for it (_an_body). The answer check judges a format only where it was sent
+    (ADR-0171)."""
+    return target.spec["kind"] != "anthropic"
+
+
 def _headers(target):
     if target.spec["kind"] == "anthropic":
         return {"x-api-key": target.api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}

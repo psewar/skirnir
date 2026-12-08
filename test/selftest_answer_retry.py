@@ -11,8 +11,10 @@ same node too) with headers, routing block, skipped tiers, journal and metric; /
 no failure; a failing retry is not retried again; a node error on the retry moves on to the next later tier; no later tier
 and a retry ending in an error give back the first answer; the OpenAI form gets the retried answer translated; a cloud
 tier as the retry and as the first answer; streamed requests, embeddings, concrete models, memory retain and the default
-configuration are left alone; the per-role override and invalid values. Runs without router process, network, agent or
-provider."""
+configuration are left alone; the per-role override and invalid values. Since router 0.56.0 (ADR-0171) also the format
+check (section 10): the schema subset, keywords that change what a known rule covers, the bounds on depth, steps and
+parsing, a cut answer, an Anthropic tier that never got the format, and the /v1 response_format. Runs without router
+process, network, agent or provider."""
 import asyncio
 import copy
 import json
@@ -28,7 +30,7 @@ from aiohttp.test_utils import make_mocked_request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "router"))
-from skirnir_router import answer_check, cloud, config, memory, nodes, proxy, request, schema_check, state  # noqa: E402
+from skirnir_router import answer_check, cloud, config, memory, nodes, openai_api, proxy, request, schema_check, state  # noqa: E402
 from skirnir_router.common import ollama_error, openai_error  # noqa: E402
 from skirnir_router.openai_api import OpenAIChatShape  # noqa: E402
 from skirnir_router.outcome import failed  # noqa: E402
@@ -451,7 +453,57 @@ check("too deep a schema is not judged (bounded walk)", SC(deep, "[" * 41 + "1" 
 wide = {"anyOf": [{"anyOf": [{"anyOf": [{"type": "string"}] * 30}] * 30}] * 30}
 check("too many steps are not judged (bounded walk)", SC(wide, "1") == "unknown")
 check("an answer too long to parse is not judged", SC("json", " " * (schema_check.MAX_TEXT + 1)) == "unknown")
-check("a value nested deeper than the parser allows is no JSON (no crash)", SC("json", "[" * 100000) == "mismatch")
+# Review follow-up of ADR-0171: JSON the parser cannot read in full is not judged (it may well be JSON) ...
+check("nesting deeper than the parser follows is not judged, balanced or not (no crash)",
+      SC("json", "[" * 3000 + "]" * 3000) == "unknown" and SC("json", "[" * 100000) == "unknown",
+      f'{SC("json", "[" * 3000 + "]" * 3000)} {SC("json", "[" * 100000)}')
+LONG_INT = "9" * (sys.get_int_max_str_digits() + 1)
+check("an integer longer than Python converts is JSON, not judged",
+      SC("json", '{"n": ' + LONG_INT + "}") == "unknown" and SC({"type": "object"}, '{"n": -' + LONG_INT + "}") == "unknown",
+      SC("json", '{"n": ' + LONG_INT + "}"))
+check("an integer at the conversion limit is judged as usual", SC({"type": "integer"}, LONG_INT[1:]) == "ok"
+      and SC({"type": "integer"}, "-" + LONG_INT[1:]) == "ok" and SC({"type": "string"}, LONG_INT[1:]) == "mismatch")
+check("a number past the float range (1e400) is not judged", SC({"type": "integer"}, "1e400") == "unknown"
+      and SC({"items": {"maximum": 1}}, "[1e400]") == "unknown", SC({"type": "integer"}, "1e400"))
+# ... a keyword it does not judge changes what a known rule covers ...
+for schema, text, want in (
+        ({"type": "array", "prefixItems": [{"type": "string"}, {"type": "integer"}], "items": False}, '["a", 1]', "ok"),
+        ({"type": "array", "prefixItems": [{"type": "string"}, {"type": "integer"}], "items": False}, '["a", 1, 2]', "mismatch"),
+        ({"prefixItems": [{"type": "string"}], "items": {"type": "integer"}}, '["a", 1, 2]', "ok"),
+        ({"prefixItems": [{"type": "string"}], "items": {"type": "integer"}}, '["a", 1, "b"]', "mismatch"),
+        ({"prefixItems": {"type": "string"}, "items": False}, '["a"]', "ok"),
+        ({"type": "object", "patternProperties": {"^x-": {"type": "integer"}}, "additionalProperties": False}, '{"x-a": 1}', "ok"),
+        ({"type": "object", "patternProperties": {"^x-": {}}, "properties": {"a": {"type": "string"}},
+          "additionalProperties": False}, '{"a": 1}', "mismatch"),
+        ({"type": "string", "nullable": True}, "null", "ok"), ({"type": "string", "nullable": True}, "1", "mismatch"),
+        ({"enum": ["a"], "nullable": True}, "null", "ok"), ({"type": "string", "nullable": False}, "null", "mismatch")):
+    check(f"keywords: {json.dumps(schema)[:70]} with {text} -> {want}", SC(schema, text) == want, SC(schema, text))
+# ... and the bounds hold the work, not only the visits (TM-08)
+check("a type list with an entry that is no name is not judged (no crash)", SC({"type": [{}]}, "1") == "ok"
+      and SC({"type": [["string"]]}, '"a"') == "ok")
+for name, schema, text in (
+        ("a long enum", {"type": "array", "items": {"enum": [f"v{i}" for i in range(5000)]}}, json.dumps(["v4999"] * 50)),
+        ("a long required list", {"type": "array", "items": {"required": [0] * 5000}}, json.dumps([{"a": 1}] * 50)),
+        ("many properties the value lacks", {"properties": {f"p{i}": {} for i in range(20000)}},
+         json.dumps({f"q{i}": 0 for i in range(20000)})),
+        ("a long type list", {"type": ["string"] * 20000}, '"a"'),
+        ("a deep const", {"const": json.loads("[" * 600 + "]" * 600)}, "[" * 600 + "]" * 600),
+        ("a large const", {"const": [0] * 20000}, json.dumps([0] * 20000))):
+    check(f"bounded: {name} is not judged", SC(schema, text) == "unknown", SC(schema, text))
+
+
+class CountingWalk(schema_check._Walk):
+    visits = 0
+
+    def check(self, value, schema, depth):
+        CountingWalk.visits += 1
+        return super().check(value, schema, depth)
+
+
+walk = CountingWalk()
+walk.check(json.loads(json.dumps([0] * 50000)), {"items": {"type": "integer"}}, 0)
+check("bounded: the walk stops visiting at its step bound", walk.unjudged and CountingWalk.visits <= schema_check.MAX_STEPS + 1,
+      str(CountingWalk.visits))
 SCHEMA_CHAT = chat(format=PERSON)
 check("verdict: a matching structured answer is good", V("/api/chat", SCHEMA_CHAT, chat_answer('{"name": "Ada", "age": 36}')) is None)
 check("verdict: a structured answer breaking the schema -> format_invalid",
@@ -461,6 +513,26 @@ check("verdict: format json and prose -> format_invalid",
 check("verdict: empty stays empty with a format", V("/api/chat", SCHEMA_CHAT, chat_answer("")) == answer_check.EMPTY)
 check("verdict: without format prose is good", V("/api/chat", CHAT, chat_answer("Here you go")) is None)
 check("verdict: an unknown format value is not judged", V("/api/chat", chat(format="yaml"), chat_answer("a: 1")) is None)
+check("verdict: a tool call beside a format is not judged against it",
+      V("/api/chat", SCHEMA_CHAT, chat_answer("not json", tool_calls=CALL)) is None)
+check("verdict: an answer the token limit cut is not judged against its format",
+      V("/api/chat", SCHEMA_CHAT, chat_answer('{"name": "Ad', done_reason="length")) is None
+      and V("/api/generate", {**GEN, "format": "json"}, generate_answer("Here is", done_reason="length")) is None)
+check("verdict: an empty answer the token limit cut is still empty",
+      V("/api/chat", SCHEMA_CHAT, chat_answer("", done_reason="length")) == answer_check.EMPTY)
+check("verdict: a target that did not get the format is not judged against it",
+      V("/api/chat", SCHEMA_CHAT, chat_answer("```json\n{}\n```"), format_sent=False) is None
+      and V("/api/chat", SCHEMA_CHAT, chat_answer(""), format_sent=False) == answer_check.EMPTY)
+TUPLE = {"type": "object", "required": ["pair"], "additionalProperties": False,
+         "properties": {"pair": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "integer"}], "items": False}}}
+OA_TUPLE = openai_api.oa_chat_to_native({"model": "chat:latest", "messages": [{"role": "user", "content": "Hello"}],
+                                         "response_format": {"type": "json_schema", "json_schema": {"name": "p", "schema": TUPLE}}})
+check("verdict: a /v1 json_schema with prefixItems, answered by a valid tuple, is good",
+      OA_TUPLE.get("format") == TUPLE and V("/api/chat", OA_TUPLE, chat_answer('{"pair": ["a", 1]}')) is None
+      and V("/api/chat", OA_TUPLE, chat_answer('{"pair": ["a", 1, 2]}')) == answer_check.FORMAT_INVALID, str(OA_TUPLE.get("format")))
+check("cloud: the OpenAI adapter carries the format, the Anthropic adapter does not",
+      cloud.carries_format(state.CLOUD["synthetic"])
+      and not cloud.carries_format(cloud.CloudTarget("other", {"kind": "anthropic", "base_url": "https://provider.invalid/"})))
 use_role(tiers=TIERS)
 before = retry_counter("format_invalid", "retried")
 resp, body, calls, events = send(chat(format=PERSON), {**GOOD, BIG: (200, chat_answer('{"name": "Ada"}')),
@@ -476,12 +548,43 @@ check("format_invalid twice: the retry's answer goes back with its code, no thir
       len(calls) == 2 and body["message"]["content"] == "not json"
       and resp.headers.get("X-Skirnir-Answer-Check") == "format_invalid"
       and subset(retry_event(events), reason="format_invalid", result="bad_again"), f"{calls} {dict(resp.headers)}")
-oa = chat(format=PERSON)
+oa = openai_api.oa_chat_to_native({"model": "chat:latest", "messages": [{"role": "user", "content": "Hello"}],
+                                   "response_format": {"type": "json_schema", "json_schema": {"name": "p", "schema": PERSON}}})
 resp, body, calls, events = send(oa, {**GOOD, BIG: (200, chat_answer("```json\n{}\n```")),
                                       MID: (200, chat_answer('{"name": "Bo", "age": 7}'))},
                                  shape=OpenAIChatShape(False), err=openai_error)
-check("OpenAI form: a fenced answer to a schema is retried, the good one is translated",
-      len(calls) == 2 and json.loads(body["choices"][0]["message"]["content"]) == {"name": "Bo", "age": 7}, str(body)[:200])
+check("OpenAI form: response_format json_schema becomes the format; a fenced answer is retried, the good one translated",
+      oa.get("format") == PERSON and len(calls) == 2
+      and json.loads(body["choices"][0]["message"]["content"]) == {"name": "Bo", "age": 7}, str(body)[:200])
+oa = openai_api.oa_chat_to_native({"model": "chat:latest", "messages": [{"role": "user", "content": "Hello"}],
+                                   "response_format": {"type": "json_object"}})
+resp, body, calls, events = send(oa, {**GOOD, BIG: (200, chat_answer("Sure: {}")), MID: (200, chat_answer("{}"))},
+                                 shape=OpenAIChatShape(False), err=openai_error)
+check("OpenAI form: response_format json_object asks for JSON; prose is retried",
+      oa.get("format") == "json" and len(calls) == 2 and body["choices"][0]["message"]["content"] == "{}", str(body)[:200])
+resp, body, calls, events = send(chat(format=PERSON, options={"num_predict": 8}),
+                                 {**GOOD, BIG: (200, chat_answer('{"name": "Ad', done_reason="length"))})
+check("truncated: an answer the token limit cut goes back unjudged, no retry with the same limit",
+      calls == [("gpu-a", BIG, "/api/chat")] and "X-Skirnir-Answer-Check" not in resp.headers
+      and body.get("done_reason") == "length", f"{calls} {dict(resp.headers)}")
+ANTHROPIC_MODEL = "synthetic-anthropic-chat"
+state.CLOUD["anthropic"] = cloud.CloudTarget("anthropic", {"kind": "anthropic", "base_url": "https://provider.invalid/"})
+ANTHROPIC_TIER = {"model": ANTHROPIC_MODEL, "num_ctx": 131072, "busy_ok": False, "cloud": "anthropic"}
+use_role(tiers=[ANTHROPIC_TIER, SMALL_TIER], latency_first=False)
+resp, body, calls, events = send(chat(format=PERSON), {**GOOD, ANTHROPIC_MODEL: (200, chat_answer('```json\n{"name": "Ada"}\n```'))})
+check("Anthropic tier: it never got the format, so its answer is not judged against it (no paid retry)",
+      calls == [(state.CLOUD["anthropic"].name, ANTHROPIC_MODEL, "/api/chat")] and "X-Skirnir-Answer-Check" not in resp.headers,
+      f"{calls} {dict(resp.headers)}")
+resp, body, calls, events = send(chat(format=PERSON), {**GOOD, ANTHROPIC_MODEL: (200, chat_answer(""))})
+check("Anthropic tier: an empty answer is still judged and retried", len(calls) == 2
+      and resp.headers.get("X-Skirnir-Retry") == "empty", f"{calls} {dict(resp.headers)}")
+use_role(tiers=[CLOUD_TIER, SMALL_TIER], latency_first=False)
+resp, body, calls, events = send(chat(format=PERSON), {**GOOD, CLOUD_MODEL: (200, chat_answer("not json")),
+                                                       SMALL: (200, chat_answer('{"name": "Ada", "age": 36}'))})
+check("OpenAI-kind cloud tier: it got the format, so its answer is judged and retried",
+      calls == [(CLOUD_NAME, CLOUD_MODEL, "/api/chat"), ("gpu-b", SMALL, "/api/chat")]
+      and resp.headers.get("X-Skirnir-Retry") == "format_invalid", f"{calls} {dict(resp.headers)}")
+del state.CLOUD["anthropic"]
 use_role(retry=False)
 resp, body, calls, events = send(chat(format=PERSON), {**GOOD, BIG: (200, chat_answer('{"name": "Ada"}'))})
 check("role off: a structured answer breaking the schema goes back unjudged, as before",

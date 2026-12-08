@@ -276,10 +276,12 @@ func loadConfig(path string) (*Config, error) {
 }
 
 // knownTopLevelKeys: the YAML names of Config's fields, derived from the struct so that a new block needs no second
-// list. yaml.v3 names a field without a tag by its lower-cased Go name.
-func knownTopLevelKeys() map[string]bool {
+// list.
+func knownTopLevelKeys() map[string]bool { return yamlKeys(reflect.TypeOf(Config{})) }
+
+// yamlKeys: the YAML names of a struct's fields. yaml.v3 names a field without a tag by its lower-cased Go name.
+func yamlKeys(t reflect.Type) map[string]bool {
 	keys := map[string]bool{}
-	t := reflect.TypeOf(Config{})
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		if !f.IsExported() {

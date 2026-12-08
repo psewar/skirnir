@@ -152,10 +152,12 @@ einer lokalen Rollen-Stufe mit `num_ctx` ab 32768 hält.
 Seit Agent 0.40.0 (ADR-0172) trägt der Heartbeat `upstream_profile`, wenn die Konfiguration des Agenten
 `tunnel.upstream_profile` angibt und sein OpenAI-kompatibler Server (`tunnel.upstream_child`) einmal gestartet ist: `label`
 (der Name des Betreibers für die Konfiguration), `args` (die Werte der aufgeführten Startargumente nach Namen; ein String
-ist der Wert, eine Zahl oder eines der vom Betreiber aufgeführten Wörter, `""` ein gesetzter Schalter, `null` ein nicht
-angegebener Name) und `digest` (16 Hex-Zeichen eines
-HMAC-SHA-256 über Befehl, Argumente, `env` und die aufgeführten Laufdateien des Kindes, mit einem aus der Identität des
-Agenten abgeleiteten Schlüssel). Nie die rohen Argumente, die Umgebung oder eine Laufdatei. Der Agent lehnt beim Laden eine
+ist der Wert, eine Zahl oder eines der vom Betreiber aufgeführten Wörter, `""` ein gesetzter Schalter, `null` ein unter keiner
+aufgeführten Schreibweise angegebener Name; seit Agent 0.41.0 darf ein Name mehrere Schreibweisen nennen,
+`--ctx-size|-c`, und der Wert steht unter der ersten) und `digest` (16 Hex-Zeichen eines
+HMAC-SHA-256 über Befehl, Ordner (`cwd`, seit Agent 0.41.0), Argumente, `env` und die aufgeführten Laufdateien des
+Kindes, mit einem aus der Identität des Agenten abgeleiteten Schlüssel; die geerbte Umgebung des Kindes und nicht
+aufgeführte Dateien deckt er nicht ab). Nie die rohen Argumente, die Umgebung oder eine Laufdatei. Der Agent lehnt beim Laden eine
 Angabe ab, deren Label, Argumentnamen oder Werte wie ein Geheimnis, ein Pfad oder eine Adresse aussehen oder deren Wert
 nicht die für seinen Namen angegebene Art hat (`number`, `flag` oder eine Liste erlaubter Wörter; die Arten bleiben im
 Agenten, die Formregeln stehen im Schema und im ADR); der Digest fehlt, wenn eine Laufdatei beim Start nicht lesbar war. Der Router (0.57.0) behält nur

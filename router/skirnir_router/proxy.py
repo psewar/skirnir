@@ -1067,8 +1067,12 @@ class _Relay:
     def _answered(self, j, force_model=False, lost=False):
         """The finished, not streamed answer `j` (native form) as the client's response. With the answer check on
         (ADR-0169) a failed answer carries its code (X-Skirnir-Answer-Check, `answer_check` in the routing block); a first
-        answer is wrapped in answer_check.Retry so a later tier can try once, a retry's goes out as it is."""
-        code = answer_check.verdict(self.path, self.out, j, lost) if self.check_answer else None
+        answer is wrapped in answer_check.Retry so a later tier can try once, a retry's goes out as it is. The format is
+        judged only where the target got it (ADR-0171: not an Anthropic provider)."""
+        code = None
+        if self.check_answer:
+            format_sent = not self.is_cloud or cloud.carries_format(self.node)
+            code = answer_check.verdict(self.path, self.out, j, lost, format_sent)
         if code is not None:
             self.info["answer_check"] = code
             self.headers["X-Skirnir-Answer-Check"] = code

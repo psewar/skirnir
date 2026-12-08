@@ -184,8 +184,9 @@ Agent ein Profil angibt (`tunnel.upstream_profile`, Agent 0.40.0, Router 0.57.0,
 [ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)), trägt `X-Skirnir-Upstream-Profile`, die Konfiguration, mit der
 der Server gestartet ist, als kompaktes JSON, zum Beispiel `{"args":{"--n-cpu-moe":"12"},"digest":"3f2a9c1b7d4e5f60","label":"experts-12"}`: das Label des Betreibers, die Werte
 aufgeführter Startargumente (eine Zahl, eines der vom Betreiber aufgeführten Wörter, `""` = ein Schalter ist gesetzt,
-`null` = nicht angegeben) und einen Digest, der sich mit jeder
-Änderung der Startkonfiguration des Servers auf diesem Knoten ändert. Messungen danach gruppieren; eine Antwort ohne ihn kam
+`null` = unter keiner vom Betreiber aufgeführten Schreibweise angegeben) und einen Digest, der sich mit jeder
+Änderung von Befehl, Ordner, Argumenten, `env` und aufgeführten Laufdateien des Servers auf diesem Knoten ändert (nicht mit
+der Umgebung, die der Server erbt; siehe [Referenz](reference.de.md)). Messungen danach gruppieren; eine Antwort ohne ihn kam
 von Ollama, vom Ersatz-Ollama des Knotens oder von einem Knoten ohne angegebenes Profil. Der Block `routing` im Body (Knoten, Modell, Stufe,
 `reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`, `think`, `retry`,
 `answer_check`) kommt nur, wenn der
