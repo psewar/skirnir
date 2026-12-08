@@ -454,9 +454,16 @@ wide = {"anyOf": [{"anyOf": [{"anyOf": [{"type": "string"}] * 30}] * 30}] * 30}
 check("too many steps are not judged (bounded walk)", SC(wide, "1") == "unknown")
 check("an answer too long to parse is not judged", SC("json", " " * (schema_check.MAX_TEXT + 1)) == "unknown")
 # Review follow-up of ADR-0171: JSON the parser cannot read in full is not judged (it may well be JSON) ...
+# How deep json.loads follows depends on the version: Python 3.12 stops before 3000 levels, Python 3.15 (the router
+# image) parses 3000 and stops before 100,000, as its limit is the C stack. A million levels (2 MB of text, under
+# MAX_TEXT) is past both.
+DEEP = 1_000_000
 check("nesting deeper than the parser follows is not judged, balanced or not (no crash)",
-      SC("json", "[" * 3000 + "]" * 3000) == "unknown" and SC("json", "[" * 100000) == "unknown",
-      f'{SC("json", "[" * 3000 + "]" * 3000)} {SC("json", "[" * 100000)}')
+      SC("json", "[" * DEEP + "]" * DEEP) == "unknown" and SC("json", "[" * DEEP) == "unknown",
+      f'{SC("json", "[" * DEEP + "]" * DEEP)} {SC("json", "[" * DEEP)}')
+check("nesting the parser follows is judged by the walk, which stops at its depth: valid JSON, not failed",
+      SC("json", "[" * 3000 + "]" * 3000) in ("ok", "unknown")
+      and SC({"type": "array"}, "[" * 3000 + "]" * 3000) in ("ok", "unknown"), SC("json", "[" * 3000 + "]" * 3000))
 LONG_INT = "9" * (sys.get_int_max_str_digits() + 1)
 check("an integer longer than Python converts is JSON, not judged",
       SC("json", '{"n": ' + LONG_INT + "}") == "unknown" and SC({"type": "object"}, '{"n": -' + LONG_INT + "}") == "unknown",
