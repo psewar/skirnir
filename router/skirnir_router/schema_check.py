@@ -1,4 +1,4 @@
-"""Does a structured answer match the format its request asked for (ADR-0170)?
+"""Does a structured answer match the format its request asked for (ADR-0171)?
 
 A request with `format: "json"` or a JSON Schema (`format: {...}`, from `/v1` `response_format`) asks for JSON. `verdict`
 says whether the answer text certainly fails that: not JSON at all, or JSON that breaks a rule of the schema this module

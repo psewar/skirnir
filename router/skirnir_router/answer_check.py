@@ -2,7 +2,7 @@
 
 An answer with status 200 can still be of no use: empty (a model that thinks without showing it spent the token limit on
 thinking, and Ollama dropped the thinking text), only a thinking trace, or a tool call written as text the tool call
-rescue could not extract. Since router 0.56.0 (ADR-0170) also a structured answer that does not match the format its
+rescue could not extract. Since router 0.56.0 (ADR-0171) also a structured answer that does not match the format its
 request asked for (`format: "json"` or a JSON Schema, schema_check.py). `verdict` judges the native (Ollama-form) answer
 with fixed codes; `proxy` decides whether a later tier tries once more (role's `answer_retry`, not streamed, nothing
 persisted) and reports the code as a fact.

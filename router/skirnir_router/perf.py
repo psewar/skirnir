@@ -195,9 +195,31 @@ async def _bench_runs(model, node, ctx, prompt):
     return runs
 
 
+OPENAI_UPSTREAM = "openai_upstream"   # `reason` of a refused measurement or benchmark (ADR-0170)
+
+
+def openai_only(model, node_name=None):
+    """ADR-0170: the names of the nodes that have the model, when every one of them serves it through an
+    OpenAI-compatible server (`serves_openai`, also while its standby Ollama stands in), else an empty list. Measuring
+    and benchmarking speak Ollama's API (/api/ps, /api/generate, /api/chat), which such a server does not have."""
+    have = [n for n in state.NODES.values() if model in n.models and (not node_name or n.name == node_name)]
+    if have and all(n.serves_openai(model) for n in have):
+        return sorted(n.name for n in have)
+    return []
+
+
+def refuse_openai(model, names, what):
+    """The 409 answer for a model that only OpenAI-compatible servers have, with `reason` as a fact for the caller."""
+    return web.json_response({"error": f"{model} on {', '.join(names)} is served by an OpenAI-compatible server; "
+                                       f"the {what} needs Ollama's API there", "reason": OPENAI_UPSTREAM,
+                              "nodes": names}, status=409)
+
+
 def _free_node_for(model, node_name=None, prefer_loaded=False):
-    """Free node with no active requests that has the model: largest card first (benchmark: loaded model first)."""
-    cands = [n for n in state.NODES.values() if n.state == "free" and n.inflight == 0 and model in n.models]
+    """Free node with no active requests that serves the model with Ollama: largest card first (benchmark: loaded model
+    first). A node that serves it through an OpenAI-compatible server is never a candidate (ADR-0170)."""
+    cands = [n for n in state.NODES.values() if n.state == "free" and n.inflight == 0 and model in n.models
+             and not n.serves_openai(model)]
     if node_name:
         cands = [n for n in cands if n.name == node_name]
     if not cands:
@@ -226,6 +248,9 @@ async def handle_bench(request):
         return web.json_response({"error": "model missing"}, status=400)
     if state.BENCHING or state.MEASURING:
         return web.json_response({"error": "a measurement or benchmark is already running, please wait"}, status=409)
+    names = openai_only(model, b.get("node"))
+    if names:
+        return refuse_openai(model, names, "benchmark")
     node = _free_node_for(model, b.get("node"), prefer_loaded=True)
     if node is None:
         return web.json_response({"error": f"no free node without running requests has {model}"}, status=409)
@@ -501,6 +526,9 @@ async def handle_measure(request):
         return web.json_response({"error": f"{model} is being measured right now"}, status=409)
     if len(state.MEASURING) >= 1:
         return web.json_response({"error": "a measurement is already running, please wait"}, status=409)
+    names = openai_only(model, b.get("node"))
+    if names:
+        return refuse_openai(model, names, "measurement")
     node = _free_node_for(model, b.get("node"))
     if node is None:
         return web.json_response({"error": f"no free node without running requests has {model}"}, status=409)

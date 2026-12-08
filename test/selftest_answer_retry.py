@@ -414,7 +414,7 @@ check("HTTP: a request for a concrete model is not retried, also with the global
       calls == [("gpu-a", BIG, "/api/chat")] and "X-Skirnir-Answer-Check" not in resp.headers, f"{calls} {resp.status}")
 state.CFG.answer_retry = False
 
-# --- 10) Structured answers (router 0.56.0, ADR-0170) --------------------------------------------------------------------
+# --- 10) Structured answers (router 0.56.0, ADR-0171) --------------------------------------------------------------------
 SC = schema_check.verdict
 PERSON = {"type": "object", "required": ["name", "age"], "additionalProperties": False,
           "properties": {"name": {"type": "string", "minLength": 1}, "age": {"type": "integer", "minimum": 0},
