@@ -168,8 +168,14 @@ had at least 0.05 GiB in system RAM when the node answered carries `X-Skirnir-Of
 [ADR-0161](adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md)): those layers ran on the CPU, so the
 answer was slower than usual and a measurement taken from it is not representative. Absent means not seen in RAM; the
 first answer of a cold load and a stream already opened for keep-alive pings can lack it. A request with a `think` value
-carries `X-Skirnir-Think`, the value the serving model got ([reasoning levels](#reasoning-levels), router 0.53.0). The `routing` block in the
-body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`, `think`) is
+carries `X-Skirnir-Think`, the value the serving model got ([reasoning levels](#reasoning-levels), router 0.53.0). With the
+[answer retry](configuration.md#roles-and-tiers) on for the role (router 0.55.0,
+[ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md)), an answer the router judged failed carries
+`X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), and the answer of a retry on a later tier
+carries `X-Skirnir-Retry: <code>` with the code of the answer it replaced; `-Model` and `-Tier` are then the retry's.
+The `routing` block in the
+body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`, `think`,
+`retry`, `answer_check`) is
 only included if the client itself sent a `routing` block – legacy clients see an unchanged body. For `/v1` it is in the
 `chat.completion` or in the last SSE chunk.
 

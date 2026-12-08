@@ -154,8 +154,9 @@ Tab *Clients*). Weitere Clients: [docs/clients.de.md](docs/clients.de.md).
 
 - **Rollen und Stufen.** Ein Client fragt nach einer Rolle; die Rolle listet Stufen (Modell und Kontextgröße) nach Qualität.
   Der Router nimmt die beste Stufe, die ein Knoten jetzt bedienen kann, und bevorzugt ein schon geladenes Modell. Mit
-  Kontext-Passung überspringt er Stufen, die für den Prompt zu klein sind, statt Ollama kürzen zu lassen.
-  [Konfiguration](docs/configuration.de.md#rollen-und-stufen).
+  Kontext-Passung überspringt er Stufen, die für den Prompt zu klein sind, statt Ollama kürzen zu lassen. Mit dem
+  Wiederholen einer Antwort fragt er bei einer leeren Antwort oder einem verlorenen Tool-Call einmal das Modell einer
+  späteren Stufe. [Konfiguration](docs/configuration.de.md#rollen-und-stufen).
 - **Der Client beschreibt, der Router entscheidet.** Ein optionaler `routing`-Block nennt Pflicht-Fähigkeiten, Mindestkontext,
   Priorität, Sitzung und Datenklasse; der Router wählt Knoten, Modell und Stufe. [Clients](docs/clients.de.md#der-routing-block).
 - **Busy-Erkennung und Spielmodus.** Ein Spiel oder andere fremde GPU-Last macht einen Knoten `busy`: Dort laufen nur

@@ -310,6 +310,39 @@ OpenAI adapter (cloud._oa_body, also for OpenAI-compatible nodes):
     true / absent -> nothing (server default); num_ctx is never sent (ADR-0167)
 ```
 
+### Answer retry after a failed answer (router 0.55.0, ADR-0169)
+
+Off by default (`modes.answer_retry`, per role `answer_retry`). Until then the next candidate came only after a failure
+before the first byte; an answer with status 200 went out whatever it said. Why: [ADR-0169](../docs/adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md).
+
+```
+_Relay(...): check_answer = role.answer_retry and request is for a role and not streamed
+                            and path in (/api/chat, /api/generate) and no memory retain and no managed session
+
+_Relay._answered(j):                               # not streamed: Ollama node, OpenAI-compatible node, cloud
+    code = answer_check.verdict(path, body, j, lost) if check_answer
+        None when: no messages / no prompt (load, unload call), done_reason load|unload, num_predict 0,
+                   a tool call in tool_calls, or text after trimming
+        toolcall_lost   when the tool call rescue judged the text a call it could not extract (Ollama nodes)
+        thinking_only   when there is a thinking trace, else empty
+    code -> info.answer_check, header X-Skirnir-Answer-Check
+    first attempt (req.retry None) and code -> answer_check.Retry(code, response)   # outcome stays ok, breaker untouched
+
+_route_inner loop:
+    Retry(code, response) -> first = it
+        req.retry = {code, tier, model, node, blocked: ids of tiers at or before the failed one, or with its model}
+        acquire.for_retry(): tried = {} (the node is healthy), no wake, fitting without blocked tiers
+        choose(): a blocked tier -> skipped {tier, model, ctx, reason: answer_retry}
+        the retry's relay: info.retry = code, header X-Skirnir-Retry, route event retry: code
+    next_candidate refused (no tier, deadline) or no server gap -> first.response, result no_tier
+    retry answered status != 200                              -> first.response, result retry_failed
+    retry answered 200                                        -> its response, result bad_again if it was judged failed,
+                                                                 else retried (no second retry either way)
+    None (node error before the first byte)                   -> next candidate among the tiers left, as always
+    journal answer_retry {reason, tier, model, node, result, retry_tier, retry_model, retry_node}
+    metric skirnir_answer_retry_total{role, reason, result}
+```
+
 Weitere Endpunkte:
 ```
 GET  /api/tags     -> eine Zeile pro Rolle (exposed_as), Größe/Details vom ersten Tier

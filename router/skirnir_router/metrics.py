@@ -76,6 +76,12 @@ def count_context_fit(role, outcome):
     _counter("skirnir_context_fit_total", {"role": role, "outcome": outcome})
 
 
+def count_answer_retry(role, reason, result):
+    """Answer retry (ADR-0169), once per retried request: reason is the failed answer's code (answer_check.CODES), result
+    retried, bad_again, no_tier or retry_failed (answer_check.RESULTS)."""
+    _counter("skirnir_answer_retry_total", {"role": role, "reason": reason, "result": result})
+
+
 def observe_rerank(outcome, duration_s):
     """At the end of every request to POST /rerank (rerank.py). outcome: ok, a reason from rerank.REASONS or the class of
     the rejection (disabled, forbidden, invalid, too_large)."""

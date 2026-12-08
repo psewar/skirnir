@@ -2,59 +2,81 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "6b2e034f69910c7b791e1933f688d9275da17d27",
- "change_digest": "ce7855d75a569f5ccc164455f146252df7ea39540bc1f567ee43bcd08fc81af0",
+ "base_sha": "68b54fe0eb4e8cc883860319d01701227dcdabd4",
+ "change_digest": "d8ab3674a592c45b9a8d5fb22502b8fc771f3ca80cd0415d860593a712c99582",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
+  "README.de.md",
+  "README.md",
   "design/routing-algorithm.md",
-  "docs/adr/0168-an-openai-compatible-node-names-the-field-that-turns-thinking-off.md",
+  "docs/adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md",
   "docs/adr/README.md",
   "docs/clients.de.md",
   "docs/clients.md",
   "docs/configuration.de.md",
   "docs/configuration.md",
-  "docs/reference.de.md",
-  "docs/reference.md",
+  "docs/troubleshooting.de.md",
+  "docs/troubleshooting.md",
   "router/config.example.yaml",
   "router/skirnir_router/admin.py",
+  "router/skirnir_router/answer_check.py",
   "router/skirnir_router/common.py",
   "router/skirnir_router/config.py",
-  "router/skirnir_router/reasoning.py",
-  "router/ui.js",
-  "test/selftest_reasoning_levels.py",
+  "router/skirnir_router/metrics.py",
+  "router/skirnir_router/proxy.py",
+  "router/skirnir_router/request.py",
+  "router/skirnir_router/settings.py",
+  "test/selftest_answer_retry.py",
   "docs/security/reviews/current.json"
  ],
  "risk_ids": [
-  "TM-06",
-  "TM-08"
+  "TM-04",
+  "TM-05",
+  "TM-08",
+  "TM-12",
+  "TM-15"
  ],
  "boundaries": [
-  "B2",
+  "B1",
   "B3",
-  "B6"
+  "B6",
+  "B9"
  ],
- "summary": "Router 0.54.0 (ADR-0168, proposed): new optional catalog key models.<m>.think_off: {field, value}. With it, think: false on an OpenAI-compatible node sends that request field and value instead of reasoning_effort none. No new route, no change to authentication, CSRF, client rights, the entry check of think/reasoning_effort (ADR-0166), privacy floors or provider choice. Inspected: (1) Source of the field (B2): field and value come only from operator configuration (config.yaml or PUT /admin/config). admin._models_from keeps the key as given, and the configuration check (reasoning.check_entry, run by Config reload and by write_overrides before anything is written) judges it. A client cannot name the field or the value; it still chooses only off (think false or reasoning_effort none) or on, as before. (2) What can be sent (B3, router to node through the agent tunnel): field must match [a-z][a-z0-9_]* at most one level deep (a.b). Its top-level name must not be one the OpenAI adapter writes itself (model, messages, stream, stream_options, tools, tool_choice, response_format, temperature, top_p, seed, stop, max_tokens, max_completion_tokens, reasoning_effort, the ADR-0093 sampling names, n, user; the same list and check as think_budget.field, now one shared function _check_field). So the key cannot replace the model, the messages or a limit. value is a boolean, a whole number or a printable text of at most 64 characters; null, objects, lists, fractions, empty and control-character texts are refused. It is added with dict.update after the adapter's own fields, under a name that cannot collide with them. The agent's passthrough checks only the path (/v1/chat/completions) and forwards the body unchanged, as before. (3) Cloud (B6): the key is refused on a cloud model (spec.cloud set), and openai_fields reads it only with local_server (an OpenAI-compatible node), so nothing new reaches a cloud provider even if a cloud entry carried it. reasoning_off (ADR-0098) is unchanged. (4) Resource use (TM-08): the key only affects think: false, i.e. it switches work off; a level, true or no think send nothing from it. TM-08 is not widened, so the threat model and register are unchanged. (5) Report: X-Skirnir-Think stays false; the journal and routing block are unchanged. (6) Control flow: no new try/except or raise; refusals are Problem values (check_control_flow.py at zero). Public data: synthetic model names (example-*), no hosts. Renewed 2026-12-08 after merging main at the v0.58.0 release (PR #235): main only linked the changelog rows v0.56.0-v0.58.0. The conflict sat next to this PR's new v0.59.0 row and was resolved by keeping both; the PR's own changes are otherwise identical to the reviewed state, so no trust boundary changed.",
- "findings": [],
+ "summary": "Router 0.55.0 (ADR-0169, proposed): with the new switch modes.answer_retry (default false, web UI) or roles.<r>.answer_retry, a role's answer that is not streamed and is empty, only a thinking trace or a tool call the rescue could not extract is retried once on a later tier whose model differs. No new route, no change to authentication, CSRF, client rights, data classes, privacy check, cloud guards or the tunnel protocol. Inspected: (1) B1/TM-04 role rights: the retry selects only from the request's own tier list (the role the client was allowed through auth.client_allows); requests for a concrete model are never judged (_is_role false, and the concrete role dict has no answer_retry), tested also with the global switch on. (2) B6/TM-05 cloud: a retry can reach a later cloud tier, which is new for a request whose first answer came from a local tier. It reaches it only through the same selection as the ordinary fallback: Routing.tier_blocked checks the retry's own exclusion first and then the unchanged cloud_block (data class, client, execution) and provider guards (key, budget, enabled), and _via_cloud runs the unchanged privacy check; rejected-case tests show a request kept local by its data class and a provider blocked by its budget are not reached by a retry (first answer returned, result no_tier). Operators opt in per role. (3) B3/TM-08 cost and load: a client can provoke a failed answer and so at most double the inference of one request; bounded to one retry per request (req.retry set once, the retry's relay never returns a Retry; tested: a failing retry makes two calls, not three), nothing is woken for a retry (tested with a mutant), waiting stays within the request's admission deadline, admission slots are released by the first relay before the retry, cloud spend is counted per attempt as before. The node that answered is not marked faulty (breaker untouched, outcome ok), so a client cannot open a breaker by provoking empty answers. (4) B4/B5/TM-12 persistence: answers with memory retain or a managed session are never judged, so nothing is persisted twice (tested). (5) B9/TM-15 logs: the journal event answer_retry, the route field retry, the metric skirnir_answer_retry_total and the new warning log line carry fixed codes, model, node, tier and request id only, never answer or prompt text; the existing toolcall_lost sample stays redacted for context-sensitive requests as before. (6) Headers X-Skirnir-Answer-Check and X-Skirnir-Retry carry only the fixed codes. (7) Control flow: the verdict is a return value (answer_check.Retry), the result a fixed code; the one new branch in _Relay.run's network-exception boundary returns an error value instead of raising only for a retry that has sent nothing, so the route loop can return the first answer; check_control_flow.py passes with an empty baseline.",
+ "findings": [
+  {
+   "id": "TM-08",
+   "disposition": "fixed",
+   "evidence": "Draft of this change: when the retry's node connection broke while its body was read, _Relay.run raised web.HTTPBadGateway, so the client got 502 although a (failed) first answer existed - a provoked or flaky later tier turned a delivered answer into an error.",
+   "resolution": "For a retry that has sent nothing, run() returns shape.error(502) as a value; _retry_answered sees the error status and returns the first answer (result retry_failed). Outside a retry the behaviour is unchanged (aiohttp's 502). Both are tested in test/selftest_answer_retry.py."
+  }
+ ],
  "tests": [
   {
-   "command": "python test/selftest_reasoning_levels.py",
+   "command": "python test/selftest_answer_retry.py",
    "result": "passed",
-   "evidence": "new checks: think false to a node with think_off sends chat_template_kwargs.enable_thinking false (nested) or a flat text value and no reasoning_effort; a level still sends its budget under the same parent field; true and no think send nothing; the same model on an Ollama node keeps a native think false; 13 refused entries (key on a cloud model, string, missing value, extra key, reasoning_effort, messages.x, three levels, null, object, fraction, empty, 65 characters, newline); PUT /admin/config keeps the key. The ADR-0166 checks stay green."
+   "evidence": "all PASS: verdict codes and left-alone cases; retry of empty, thinking_only, toolcall_lost and /api/generate with headers, routing block, skipped, journal and metric; bad_again, no_tier, retry_failed (error status and broken body); OpenAI form; cloud tier as retry and as first answer; rejected: data class keeps it local, provider budget block, no wake; streamed, embeddings, concrete model, memory retain, default off, per-role override, invalid values refused."
   },
   {
-   "command": "mutation run of selftest_reasoning_levels.py against modified router code",
+   "command": "mutation runs of selftest_answer_retry.py against modified router code",
    "result": "passed",
-   "evidence": "17 injected faults, each made the self-test fail; new: think_off ignored, allowed on a cloud model, field unchecked, value unchecked, control text allowed, admin drops the key, nested field flattened."
-  },
-  {
-   "command": "python test/run_tests.py",
-   "result": "passed",
-   "evidence": "346 passed, 0 failures."
+   "evidence": "check_answer forced off: 24 FAIL; retry not started (first answer returned): 22 FAIL; for_retry without the no-wake rule: the no-wake check FAILs. The unmodified code passes."
   },
   {
    "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "115 of 115 commands passed (every selftest_*.py and check_*.py named in the workflows, ruff, router.py --check, check_adr_index.py, check_control_flow.py, lock_requirements.py check)."
+   "evidence": "every single-line python step of the workflows on Windows, Python 3.12; the CI-environment scripts restore_coverage.py and trusted_gate.py need GitHub variables and were not run locally."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "0 failures (346 PASS lines), Windows, Python 3.12, loopback ports; the suite does not enable answer_retry, so it shows the default path unchanged."
+  },
+  {
+   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
+   "result": "passed",
+   "evidence": "no findings; control flow baseline empty; 169 ADRs indexed."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -68,8 +90,9 @@
   }
  ],
  "limitations": [
-  "No live node, Strata or other inference server was called; that chat_template_kwargs.enable_thinking false turns thinking off on a Strata-served model is the test bench's report, not measured here.",
-  "think_off is operator-trusted configuration: the check keeps it off the adapter's own fields and to a plain value, but cannot know whether a server takes the field. A wrong field is sent as given and the server may keep thinking.",
-  "The agent forwards the field unchanged; a server that refuses unknown fields would answer think false with an error, visible to the client, until the operator removes the key."
+  "No live node, Ollama, OpenAI-compatible server or cloud provider was called; node and provider answers are fakes in the self-test.",
+  "The verdict is a rule over the answer's form: a model that legitimately answers with nothing is retried too, and a lost tool call is recognised only where toolcall_rescue.suspicious sees one (Ollama nodes, rescue on).",
+  "Streamed answers are not covered by design; the cost amplification (one extra inference per provoked failure) is bounded but not rate-limited separately.",
+  "The web UI shows the global switch through settings.EDITABLE; the per-role override is set through config.yaml or the roles API like context_fit, not checked in a browser here."
  ]
 }

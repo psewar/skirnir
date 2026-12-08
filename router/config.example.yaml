@@ -331,6 +331,10 @@ modes:
     enabled: false
     output_reserve_tokens: 2048       # kept free for the answer when the request names no num_predict
     max_output_reserve_tokens: 8192   # a larger num_predict of the request (e.g. max_tokens 32000) counts only this much
+  # Answer retry (router 0.55.0, ADR-0169): an answer that is not streamed and is empty, only thinking or a tool call lost as
+  # text is retried once on a later tier with another model; if none can serve, the first answer goes back. Header
+  # X-Skirnir-Answer-Check / X-Skirnir-Retry, journal answer_retry. Off = the previous behaviour. Per role: roles.<r>.answer_retry.
+  answer_retry: false
   # Rang-1-Modelle vorladen, wenn ein Knoten (wieder) frei wird, sonst bleibt die Liste nach dem Spielen beim Kleinmodell haengen
   prewarm:
     on_free: true
@@ -477,6 +481,7 @@ roles:
   code:
     exposed_as: "code:latest"
     # context_fit: true   # long agent conversations: skip tiers too small for the prompt instead of truncating (ADR-0160)
+    # answer_retry: true  # an empty answer or a lost tool call: ask the next tier's model once (ADR-0169)
     tiers:
       - { model: qwen3-coder:30b, num_ctx: 65536 }
       - { model: qwen3-coder:30b, num_ctx: 32768 }

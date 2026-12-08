@@ -151,7 +151,8 @@ clients: [docs/clients.md](docs/clients.md).
 
 - **Roles and tiers.** A client asks for a role; the role lists tiers (model and context size) in order of quality. The router
   picks the best tier a node can serve now and prefers a model that is already loaded. With context fit on, it skips tiers
-  too small for the prompt instead of letting Ollama cut it. [Configuration](docs/configuration.md#roles-and-tiers).
+  too small for the prompt instead of letting Ollama cut it. With the answer retry on, an empty answer or a lost tool call
+  is asked once more of a later tier's model. [Configuration](docs/configuration.md#roles-and-tiers).
 - **The client describes, the router decides.** An optional `routing` block names required capabilities, minimum context,
   priority, session and data class; the router chooses node, model and tier. [Clients](docs/clients.md#the-routing-block).
 - **Busy detection and game mode.** A game or other foreign GPU load makes a node `busy`: only `busy_ok` tiers run there,

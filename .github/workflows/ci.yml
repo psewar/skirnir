@@ -136,6 +136,7 @@ jobs:
       - run: python test/selftest_poll_yields_to_push.py
       - run: python test/selftest_cloud_reasoning.py
       - run: python test/selftest_reasoning_levels.py
+      - run: python test/selftest_answer_retry.py
       - run: python test/selftest_privacy_check.py
       - run: python test/selftest_locale_neutral.py
       - run: python test/selftest_ui_client_settings.py
