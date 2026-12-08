@@ -2,8 +2,8 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "4582aeb0db0679d1e464b2ba81943750a103a601",
- "change_digest": "5e954194492519ddf1e65ae622bf82fdb827255a8a446e7a8a1abea0f62e80b5",
+ "base_sha": "d817b3451b78336f3eed377c4ec0dd40095744c6",
+ "change_digest": "38178029c9c97646e15188344370e0d3e98f7424c21fe733e597c9e12ad9ddad",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
@@ -19,8 +19,7 @@
   "agent/upstreamprofile_test.go",
   "design/control-ui.md",
   "design/routing-algorithm.md",
-  "docs/adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md",
-  "docs/adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md",
+  "docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md",
   "docs/adr/README.md",
   "docs/clients.de.md",
   "docs/clients.md",
@@ -39,13 +38,11 @@
   "docs/troubleshooting.md",
   "router/skirnir_router/common.py",
   "router/skirnir_router/nodes.py",
-  "router/skirnir_router/perf.py",
   "router/skirnir_router/poll.py",
   "router/skirnir_router/proxy.py",
   "router/skirnir_router/request.py",
   "router/ui.js",
   "test/fake_agent.py",
-  "test/selftest_bench_api.py",
   "test/selftest_protocol.py",
   "test/selftest_upstream_profile.py"
  ],
@@ -57,13 +54,13 @@
   "B3",
   "B9"
  ],
- "summary": "Agent 0.40.0 / router 0.57.0 (ADR-0170): a new heartbeat fact upstream_profile {label, args, digest} describes the start configuration of a node's OpenAI-compatible server, and the router puts it into /admin/state, the web UI node view, the routing block and the response header X-Skirnir-Upstream-Profile of that server's answers. Data now crosses B3 (agent -> router) and, through the header, reaches the API clients routed to that server (B1). Main risk: start arguments, environment and run files can hold keys, tokens, paths and addresses. Controls traced: (1) only what the operator declares in tunnel.upstream_profile is reported; raw argv, env and run files never leave the node; (2) each listed start argument declares the kind of value it may report (number, flag or a list of allowed words) and the agent refuses to load a value of another kind, so a short secret under an innocent-looking name is refused unless it is a number; it also refuses a declaration whose label or listed value is over 64 characters, has a character outside A-Za-z0-9._,:+=*- (no slash, backslash, space, quote, CR/LF, non-ASCII) or a run of 25+ letters and digits, whose names are not option names or name a secret, path or address (substring and word lists), or whose run files are not absolute regular files of at most 1 MiB; error messages name the field, never the value; (3) the digest is HMAC-SHA-256 keyed with a domain-separated derivation of the identity seed, so API clients that see it cannot test guesses of short secrets in the inputs, and the seed itself is not exposed (SHA-256 with a fixed purpose prefix); (4) the router re-checks the same rules (poll.note_upstream_profile, length and count checked before any regex or iteration, at most 16 args), keeps only valid parts and names the rest in implausible_fields without logging values (ADR-0137); (5) the header is json.dumps with sorted keys of values whose charset excludes CR, LF, quotes and backslashes, so no header injection; size bounded (~2 KiB); (6) only _via_openai_node sets it; each candidate gets a fresh _Relay with fresh info/headers (request.Routing.info builds a new dict), so a fallback to another node or the cloud does not carry the profile; the standby Ollama and Ollama nodes get none; (7) the web UI renders it as text through h()/t() (DOM nodes, ADR-0164), no innerHTML; (8) /admin/state stays behind admin auth, unchanged. Agent side: the run files are read before cmd.Start (no delay of attaching the child to its job object), checked to be regular files before open and on the handle (a FIFO/device/folder put in place is not read), read through a 1 MiB + 1 LimitReader. No new route, permission, dependency, CI permission or review-tooling change; ci.yml only adds one self-test line.",
+ "summary": "Agent 0.40.0 / router 0.57.0 (ADR-0172): a new heartbeat fact upstream_profile {label, args, digest} describes the start configuration of a node's OpenAI-compatible server, and the router puts it into /admin/state, the web UI node view, the routing block and the response header X-Skirnir-Upstream-Profile of that server's answers. Data now crosses B3 (agent -> router) and, through the header, reaches the API clients routed to that server (B1). Main risk: start arguments, environment and run files can hold keys, tokens, paths and addresses. Controls traced: (1) only what the operator declares in tunnel.upstream_profile is reported; raw argv, env and run files never leave the node; (2) each listed start argument declares the kind of value it may report (number, flag or a list of allowed words) and the agent refuses to load a value of another kind, so a short secret under an innocent-looking name is refused unless it is a number; it also refuses a declaration whose label or listed value is over 64 characters, has a character outside A-Za-z0-9._,:+=*- (no slash, backslash, space, quote, CR/LF, non-ASCII) or a run of 25+ letters and digits, whose names are not option names or name a secret, path or address (substring and word lists), or whose run files are not absolute regular files of at most 1 MiB; error messages name the field, never the value; (3) the digest is HMAC-SHA-256 keyed with a domain-separated derivation of the identity seed, so API clients that see it cannot test guesses of short secrets in the inputs, and the seed itself is not exposed (SHA-256 with a fixed purpose prefix); (4) the router re-checks the same rules (poll.note_upstream_profile, length and count checked before any regex or iteration, at most 16 args), keeps only valid parts and names the rest in implausible_fields without logging values (ADR-0137); (5) the header is json.dumps with sorted keys of values whose charset excludes CR, LF, quotes and backslashes, so no header injection; size bounded (~2 KiB); (6) only _via_openai_node sets it; each candidate gets a fresh _Relay with fresh info/headers (request.Routing.info builds a new dict), so a fallback to another node or the cloud does not carry the profile; the standby Ollama and Ollama nodes get none; (7) the web UI renders it as text through h()/t() (DOM nodes, ADR-0164), no innerHTML; (8) /admin/state stays behind admin auth, unchanged. Agent side: the run files are read before cmd.Start (no delay of attaching the child to its job object), checked to be regular files before open and on the handle (a FIFO/device/folder put in place is not read), read through a 1 MiB + 1 LimitReader. No new route, permission, dependency, CI permission or review-tooling change; ci.yml only adds one self-test line. Re-reviewed after merging origin/main (router 0.56.0, ADR-0170 and ADR-0171 from psewar/skirnir#239 and psewar/skirnir#240, both router-only): the merge touched only CHANGELOG, the version, the ADR index and this record; this change's ADR is renumbered to ADR-0172 on every line it added (agent, router, schema, tests, threat model, risk register, docs), no line still names ADR-0170 for it; the trust boundary and the checks above are unchanged. An independent review of the head found no defect at B3; its low findings (alias spellings report null, nested profile keys not checked strictly, cwd and the inherited environment not in the digest, a missing run file stops the agent from loading its configuration, long number values) are recorded for the follow-up review pull request.",
  "findings": [
   {
    "id": "TM-07",
    "disposition": "fixed",
    "evidence": "Draft of this change: the name rule only blocked secret words, so --ssl-keyfile, --log-file or --model-path could be listed and a path value (from children[].args) would have left the node if it had no slash (e.g. a relative file name); paths with slashes were already refused by the value charset.",
-   "resolution": "The word list (split at - _ .) now also refuses key(s), keyfile, keystore, pass, cert(s), certfile, cafile, host(name), addr(ess), url, uri, endpoint, path, file(name/path), logfile, dir, logdir, folder in Go (profileNameProblem) and Python (profile_name_ok); ADR-0170 states it. Rejected cases in agent/upstreamprofile_test.go (TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode) and test/selftest_upstream_profile.py; TestProfileRulesMatchTheRouter and the Python parity test pin the same ok/bad lists on both sides."
+   "resolution": "The word list (split at - _ .) now also refuses key(s), keyfile, keystore, pass, cert(s), certfile, cafile, host(name), addr(ess), url, uri, endpoint, path, file(name/path), logfile, dir, logdir, folder in Go (profileNameProblem) and Python (profile_name_ok); ADR-0172 states it. Rejected cases in agent/upstreamprofile_test.go (TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode) and test/selftest_upstream_profile.py; TestProfileRulesMatchTheRouter and the Python parity test pin the same ok/bad lists on both sides."
   },
   {
    "id": "TM-07",
@@ -138,14 +135,24 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
+  },
+  {
+   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=linux go vet ./... && go test ./... (Windows, after the merge)",
+   "result": "passed",
+   "evidence": "gofmt prints nothing, vet clean for both systems, go test ok."
+  },
+  {
+   "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
+   "result": "passed",
+   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; end-to-end suite 346 PASS, 0 failures."
   }
  ],
  "limitations": [
-  "Residual risk, documented in ADR-0170 and TM-07 and accepted by the maintainer (kay) in conversation on 2026-12-08, not as a register acceptance with an expiry: a numeric secret (a PIN) under an argument declared as a number, or a secret the operator types into the label or a list of allowed words, would still reach the API clients of that server. Only sending nothing readable would close it.",
+  "Residual risk, documented in ADR-0172 and TM-07 and accepted by the maintainer (kay) in conversation on 2026-12-08, not as a register acceptance with an expiry: a numeric secret (a PIN) under an argument declared as a number, or a secret the operator types into the label or a list of allowed words, would still reach the API clients of that server. Only sending nothing readable would close it.",
   "The header reaches every API client routed to that node's OpenAI-compatible server, not only admins; it carries only operator-declared, checked values and the keyed digest.",
   "Between os.Stat and os.Open a run file could be swapped for a FIFO by someone who can write its folder (the operator's own domain); the open would then block that start of the child. Not mitigated with O_NONBLOCK.",
   "No live node, llama.cpp/vLLM server or real agent identity was used; the server and agent are fakes or test helpers (synthetic data only).",
   "The web UI line was not checked in a browser; it is built from text nodes like the neighbouring ollama_env line.",
-  "ADR-0170 is the next free number on main when this PR is opened; another open PR may hold 0170 too, and whichever is merged later renumbers its ADR when it merges origin/main (that changes the digest and needs a re-review)."
+  "ADR-0172 is the next free number on main when this PR is opened; another open PR may hold 0170 too, and whichever is merged later renumbers its ADR when it merges origin/main (that changes the digest and needs a re-review)."
  ]
 }
