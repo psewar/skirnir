@@ -150,6 +150,35 @@ roles:
   Kontextprüfung nach der Antwort meldet eine bestätigte Kürzung weiterhin (`context_truncated`). Metrik
   `skirnir_context_fit_total{role, outcome}`: `skipped` (bedient, nachdem eine Stufe übersprungen wurde), `refused` (400),
   `unavailable` (503 mit übersprungenen Stufen).
+- **Antwort wiederholen** (Router 0.55.0, [ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md),
+  standardmäßig aus). Ein Knoten kann mit Status 200 antworten und trotzdem nichts Brauchbares sagen: ein leerer Text (ein
+  Modell, das denkt, ohne es zu zeigen, kann das ganze Token-Limit fürs Denken verbrauchen, und Ollama verwirft den
+  Denktext), nur eine Denkspur oder ein Tool-Call als Text, den die Tool-Call-Rettung nicht herauslösen kann. Mit der
+  Wiederholung beurteilt der Router die nicht gestreamte Antwort einer Rolle und fragt einmal eine spätere Stufe: nur
+  Stufen nach der gescheiterten mit einem anderen Modell, auf jedem Knoten (auch dem, der geantwortet hat; er ist
+  gesund). Für eine Wiederholung wird nichts geweckt; das Warten auf einen Platz oder ein ladendes Modell bleibt in der
+  Wartefrist der Anfrage. Der Client bekommt die Antwort der Wiederholung, auch wenn sie ebenfalls scheitert (eine zweite
+  Wiederholung gibt es nicht). Kann keine spätere Stufe bedienen oder endet die Wiederholung mit einem Fehlerstatus,
+  geht die erste Antwort zurück. Codes: `empty`, `thinking_only`, `toolcall_lost` (Ollama-Knoten mit eingeschalteter
+  Tool-Call-Rettung). Nicht beurteilt werden gestreamte Antworten, Anfragen an ein konkretes Modell, Anfragen mit
+  Gedächtnis-Speicherung oder verwalteter Sitzung (ihre Antwort wird gespeichert), Embeddings, die Lade- und
+  Entladeaufrufe von Ollama und `num_predict: 0`.
+
+  ```yaml
+  modes:
+    answer_retry: false                 # global; auch in der Web-UI
+  roles:
+    assist:
+      answer_retry: true                # je Rolle; leer = der globale Wert
+  ```
+
+  Die Antwort sagt, was geschah ([clients.de.md](clients.de.md#der-routing-block)): `X-Skirnir-Answer-Check: <code>` an
+  einer Antwort, die der Router als gescheitert beurteilt hat, `X-Skirnir-Retry: <code>` an der Antwort einer
+  Wiederholung. Das Entscheidungsprotokoll führt die ausgelassenen Stufen unter `skipped` mit dem Grund `answer_retry`
+  und schreibt je wiederholter Anfrage ein Ereignis `answer_retry` mit Code, gescheiterter Stufe und Ergebnis. Metrik
+  `skirnir_answer_retry_total{role, reason, result}` mit dem Ergebnis `retried`, `bad_again` (auch die Wiederholung
+  scheiterte), `no_tier` oder `retry_failed` (erste Antwort zurück). Eine gescheiterte Antwort kostet bis zu doppelt so
+  viel Zeit und Tokens, auf einer Cloud-Stufe auch Geld; ein Modell, das zu Recht nichts sagt, wird ebenfalls wiederholt.
 - **Benchmark.** Der UI-Knopf **Benchmark** misst Erzeugungs- und Prompt-Tempo eines geladenen Modells (ein Aufwärmlauf, zwei
   Läufe, 200 Tokens, Temperatur 0) mit `router.benchmark.prompt` (Router 0.37.0,
   [ADR-0106](adr/0106-language-dependent-defaults-live-in-the-configuration.md)). Vorgabe ist der deutsche Prompt aller

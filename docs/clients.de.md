@@ -174,8 +174,14 @@ lokalen Modells, das beim Antworten des Knotens mindestens 0,05 GiB im Arbeitssp
 die Antwort war also langsamer als sonst, und eine Messung daraus ist nicht repräsentativ. Fehlt der Header, lag nichts
 sichtbar im RAM; die erste Antwort eines Kaltstarts und ein Stream, der schon für Keep-alive-Pings offen ist, können ihn
 nicht tragen. Eine Anfrage mit einem `think`-Wert trägt `X-Skirnir-Think`, den Wert, den das bedienende Modell bekam
-([Denkstufen](#denkstufen), Router 0.53.0). Der Block `routing` im Body (Knoten, Modell, Stufe,
-`reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`, `think`) kommt nur, wenn der
+([Denkstufen](#denkstufen), Router 0.53.0). Ist für die Rolle das
+[Wiederholen einer Antwort](configuration.de.md#rollen-und-stufen) an (Router 0.55.0,
+[ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md)), trägt eine Antwort, die der Router als
+gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), und die
+Antwort einer Wiederholung auf einer späteren Stufe trägt `X-Skirnir-Retry: <code>` mit dem Code der ersetzten Antwort;
+`-Model` und `-Tier` sind dann die der Wiederholung. Der Block `routing` im Body (Knoten, Modell, Stufe,
+`reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`, `think`, `retry`,
+`answer_check`) kommt nur, wenn der
 Client selbst einen `routing`-Block geschickt hat – Altclients sehen einen unveränderten Body. Bei `/v1` steht er im
 `chat.completion` bzw. im letzten SSE-Chunk.
 

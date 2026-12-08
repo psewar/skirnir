@@ -139,6 +139,9 @@ SCHEMA = {
         "upstream_window": {"enabled": None, "window_start": None, "window_end": None, "timezone": None, "idle_hold_s": None},
         # since 0.50.0 (ADR-0160): skip tiers whose context cannot hold the prompt plus the answer's reserve; per role context_fit
         "context_fit": {"enabled": None, "output_reserve_tokens": None, "max_output_reserve_tokens": None},
+        # since 0.55.0 (ADR-0169): a failed answer (empty, only thinking, lost tool call) is retried once on a later tier;
+        # per role answer_retry
+        "answer_retry": None,
     },
     "models": {"*": {"weights_gib": None, "kv_gib_per_1k": None, "capabilities": None, "source": None, "note": None, "measured_at": None,
                      "measured_on": None, "vram_gib_8k": None, "vram_gib_32k": None, "partial_offload": None,
@@ -161,7 +164,8 @@ SCHEMA = {
                     "gpu": None, "ollama_tls_fingerprint": None, "ollama_tls_cert": None, "max_inflight": None,
                     "waker": None}},
     "roles": {"*": {"exposed_as": None, "tiers": [_TIER], "latency_first": None, "priority": None, "canary": _CANARY, "shadow": _CANARY,
-                    "options": dict.fromkeys(ROLE_OPTIONS), "system_append": None, "context_fit": None}},
+                    "options": dict.fromkeys(ROLE_OPTIONS), "system_append": None, "context_fit": None,
+                    "answer_retry": None}},
     # Decision Engine (2026-09-16): Auto-role, whose role selects a chain of engines (decision/__init__.py)
     "decision_engine": {"enabled": None, "role": None, "options": None, "default": None, "chain": None, "context_chars": None,
                         "policy": {"min_top_probability": None, "min_margin": None, "max_entropy_ratio": None},
@@ -686,6 +690,11 @@ class Config:
         # for the answer, and refuse a request none can hold instead of letting Ollama truncate it. Off by default.
         if failed(problem := self._parse_context_fit(m.get("context_fit"))):
             return problem
+        # Answer retry (0.55.0, ADR-0169): a not streamed answer that is empty, only thinking or a lost tool call is retried
+        # once on a later tier with another model. Off by default; per role answer_retry.
+        self.answer_retry = m.get("answer_retry", _d("modes.answer_retry"))
+        if not isinstance(self.answer_retry, bool):
+            return invalid("modes.answer_retry: true or false expected")
         # Prewarming of rank-1 models so the list doesn't stay stuck on the small model after busy
         pw = m.get("prewarm") or {}
         self.prewarm_on_free = bool(pw.get("on_free", _d("modes.prewarm.on_free")))
@@ -846,10 +855,14 @@ class Config:
             fit = r.get("context_fit")   # None = global modes.context_fit.enabled (ADR-0160)
             if fit is not None and not isinstance(fit, bool):
                 return invalid(f"roles.{rname}.context_fit: true, false or empty (global modes.context_fit.enabled) expected")
+            retry = r.get("answer_retry")   # None = global modes.answer_retry (ADR-0169)
+            if retry is not None and not isinstance(retry, bool):
+                return invalid(f"roles.{rname}.answer_retry: true, false or empty (global modes.answer_retry) expected")
             role = {"name": rname, "exposed": exposed, "tiers": tiers,
                     "latency_first": self.warm_first if lf is None else bool(lf),
                     "latency_first_override": lf, "priority": prio, "options": options, "system_append": append,
-                    "context_fit": self.context_fit["enabled"] if fit is None else fit, "context_fit_override": fit}
+                    "context_fit": self.context_fit["enabled"] if fit is None else fit, "context_fit_override": fit,
+                    "answer_retry": self.answer_retry if retry is None else retry, "answer_retry_override": retry}
             for kind in ("canary", "shadow"):   # Stage 6: Measure candidate model with real traffic
                 spec = r.get(kind)
                 if spec:
@@ -1084,4 +1097,6 @@ def roles_as_config():
                         "canary": r.get("canary"), "shadow": r.get("shadow"), "options": dict(r.get("options") or {}),
                         "system_append": dict(r.get("system_append") or {}),
                         "context_fit": r.get("context_fit_override"), "context_fit_effective": bool(r.get("context_fit")),
+                        "answer_retry": r.get("answer_retry_override"),
+                        "answer_retry_effective": bool(r.get("answer_retry")),
                         "tiers": [dict(t) for t in r["tiers"]]} for r in state.CFG.roles.values()}

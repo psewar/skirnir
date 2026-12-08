@@ -22,7 +22,7 @@ sent a `routing` block (legacy clients like the HA-Ollama integration see an unc
 import secrets
 import time
 
-from . import cloud, nodes, reasoning, state
+from . import answer_check, cloud, nodes, reasoning, state
 from .managed import parse as parse_session_request
 from .memory_config import parse_memory_request
 from .outcome import failed, invalid
@@ -146,9 +146,20 @@ class Routing:
         # ADR-0160: what a tier's context must hold for this request (context_check.fit_need), None = no tier can be too
         # small (context fit off for the role, managed session, or the prompt fits every tier)
         self.context_need = None
+        # ADR-0169: set once the first answer failed and a later tier tries once more: {code, tier, model, node, blocked:
+        # ids of the tiers left out (the failed one, those before it, those with its model), answer_check: code of the
+        # retry's answer if it failed too}
+        self.retry = None
+
+    def retry_blocks(self, tier):
+        """Whether the retry after a failed answer leaves this tier out (ADR-0169). Tiers are compared by identity: the
+        request's own tier list, which the selection passes unchanged."""
+        return self.retry is not None and id(tier) in self.retry["blocked"]
 
     def tier_blocked(self, tier):
         """Reason why this tier is not suitable for the request - or None."""
+        if self.retry_blocks(tier):
+            return answer_check.SKIPPED
         if tier.get("cloud"):
             why = self.cloud_block or cloud.provider_block_reason(tier, self)
             if why:
@@ -184,6 +195,8 @@ class Routing:
             d["memory_state"] = self.memory_state
         if self.memory_operation:
             d["memory_operation"] = self.memory_operation
+        if self.retry is not None:   # ADR-0169: this attempt replaces a failed answer; the code says why
+            d["retry"] = self.retry["code"]
         return d
 
 
@@ -285,6 +298,8 @@ def headers_for(info):
     if "think" in info:   # ADR-0166: what the serving target got - false, true or the level after mapping to what it takes
         think = info["think"]
         h["X-Skirnir-Think"] = ("true" if think else "false") if isinstance(think, bool) else str(think)
+    if info.get("retry"):   # ADR-0169: the answer of a retry, with the code of the failed answer it replaces
+        h["X-Skirnir-Retry"] = info["retry"]
     return h
 
 

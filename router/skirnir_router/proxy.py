@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import admission, auth, fallback_observation, hosting, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, reasoning, scheduler, state, toolcall_rescue, wakers
+from . import admission, answer_check, auth, fallback_observation, hosting, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, reasoning, scheduler, state, toolcall_rescue, wakers
 from . import request as request_mod
 from .common import VERSION, GIB, log, ollama_error, read_json
 from .outcome import Problem, bad_gateway, failed
@@ -95,9 +95,12 @@ async def _route_inner(request, path, body, shape, err):
     name, role, tiers, req = prepared
     req.priority = _priority_for(req, role, request)
     acquire = _Acquire(name, role, tiers, req, _client_num_ctx(body), body, path, request.get("client"))
+    first = None   # ADR-0169: a failed first answer a later tier may replace; it goes back if none can serve
     while True:
         pick = await acquire.next_candidate()
         if failed(pick):
+            if first is not None:
+                return _retry_done(req, role, answer_check.NO_TIER, first.response)
             return err(pick.status, pick.message, getattr(pick, "why", None))
         tier_idx, tier, ctx, node = pick
         if not node.is_cloud and node.standby_switch(tier["model"]) and node.server_inflight():
@@ -107,16 +110,55 @@ async def _route_inner(request, path, body, shape, err):
             state.remember({"event": "wait_server_gap", "role": role["name"], "node": node.name, "model": tier["model"],
                             "inflight": node.server_inflight(), "request_id": req.request_id})
             if not await openai_node.wait_for_server_gap(node, acquire.deadline_at):
+                if first is not None:
+                    return _retry_done(req, role, answer_check.NO_TIER, first.response)
                 why = scheduler.server_busy(node, tier, time.time() - t_wait)
                 return err(503, f"no node available for model '{name}': {why['detail']}", why)
         result = await dispatch(request, path, body, role, tier, ctx, node, tier_idx, shape, req)
         if isinstance(result, Problem):   # managed turn could not be fitted to this tier
             return err(result.status, result.message)
+        if isinstance(result, answer_check.Retry):   # the answer failed its request: a later tier tries once (ADR-0169)
+            first = result
+            _begin_retry(acquire, req, result.code, tier_idx, tier, node)
+            continue
         if result is not None:
+            if first is not None:
+                result = _retry_answered(req, role, first.response, result, tier_idx, tier, node)
             if _is_role(role) and not req.context_sensitive:
                 ops.maybe_shadow(role, body, node, req)   # Stage 6: shadow run after the response, client notices nothing
             return result
         # None = error before the first byte -> next candidate
+
+
+def _begin_retry(acquire, req, code, tier_idx, tier, node):
+    """ADR-0169: the answer from `tier` failed (`code`). The retry selects only among the tiers after it whose model differs;
+    the routing record lists the others as skipped with reason answer_retry. Once per request: the retry's relay sees
+    req.retry and returns its answer whatever it is."""
+    req.retry = {"code": code, "tier": tier_idx, "model": tier["model"], "node": node.name,
+                 "blocked": {id(t) for i, t in enumerate(acquire.tiers) if i <= tier_idx or t["model"] == tier["model"]}}
+    log.info("answer %s from %s on %s (tier%d) -> one retry on a later tier req=%s", code, tier["model"], node.name,
+             tier_idx, req.request_id)
+    acquire.for_retry()
+
+
+def _retry_answered(req, role, first_response, result, tier_idx, tier, node):
+    """The retry's response, or the first answer if the retry ended in an error status: a failed answer is better than an
+    error the client did not cause."""
+    if result.status != 200:
+        return _retry_done(req, role, answer_check.RETRY_FAILED, first_response, tier_idx, tier, node)
+    outcome = answer_check.BAD_AGAIN if req.retry.get("answer_check") else answer_check.RETRIED
+    return _retry_done(req, role, outcome, result, tier_idx, tier, node)
+
+
+def _retry_done(req, role, outcome, response, tier_idx=None, tier=None, node=None):
+    """Journal and metric for a retried request (ADR-0169); returns the response the client gets."""
+    entry = {"event": "answer_retry", "role": role["name"], "request_id": req.request_id, "reason": req.retry["code"],
+             "tier": req.retry["tier"], "model": req.retry["model"], "node": req.retry["node"], "result": outcome}
+    if tier is not None:
+        entry.update(retry_tier=tier_idx, retry_model=tier["model"], retry_node=node.name)
+    state.remember(entry)
+    metrics.count_answer_retry(role["name"], req.retry["code"], outcome)
+    return response
 
 
 # --- Preparation: Name, routing-block, Role, Tiers ----------------------------------------------------------------
@@ -284,7 +326,15 @@ class _Acquire:
         self.fitting = self._fitting(tiers)
 
     def _fitting(self, tiers):
-        return [t for t in tiers if context_check.short(t, self.req.context_need) is None]
+        return [t for t in tiers if context_check.short(t, self.req.context_need) is None and not self.req.retry_blocks(t)]
+
+    def for_retry(self):
+        """ADR-0169: select again for one retry after a failed answer (req.retry names the tiers left out). The node that
+        answered is healthy, so every node is eligible again; nothing is woken for a retry, and waiting for a slot or a
+        loading model stays within the request's admission deadline."""
+        self.tried = set()
+        self.woke = True
+        self.fitting = self._fitting(self.tiers)
 
     async def next_candidate(self):
         """(tier_idx, tier, ctx, node) of the next candidate, or a Refusal (503 with reason), if none remain."""
@@ -477,6 +527,8 @@ def _failed_before_first_byte(status):
 class _Relay:
     """State and flow of an assignment: bookkeeping at the node, forwarding, tool call rescue, metrics."""
 
+    check_answer = False   # ADR-0169: off unless __init__ finds the role asks for it (also for relays built without it)
+
     def __init__(self, request, path, body, role, tier, ctx, node, tier_idx, shape, req):
         self.request, self.path, self.role, self.tier, self.node = request, path, role, tier, node
         # ADR-0120: every request has a shape; the native format is one too, so the relay never asks `shape is None`
@@ -507,6 +559,10 @@ class _Relay:
         self.managed_capture = managed.AssistantCapture(self.managed_turn.cfg.max_response_bytes) if self.managed_turn else None
         self.managed_problem = None  # set by _render_chunks when a managed chunk cannot be persisted
         self.obs_task = None         # 0.6.7: Context for anfragen.jsonl in the background (fallback_observation, observe_all)
+        # ADR-0169: judge the answer (answer_check) when the role asks for it and nothing of it is sent or persisted before
+        # the whole answer is here: not streamed, no memory retain, no managed session
+        self.check_answer = (bool(role.get("answer_retry")) and _is_role(role) and not self.stream
+                             and path in answer_check.PATHS and self.memory_capture is None and self.managed_capture is None)
 
     async def run(self):
         self._begin()
@@ -533,6 +589,9 @@ class _Relay:
             log.warning("stream from %s aborted: %s", self.node.name, e)
             if self.resp is not None and self.shape.reports_abort_in_stream:
                 return await self._end_with_error(502, f"upstream {self.node.name} aborted")
+            if self.resp is None and self.req.retry is not None:
+                # ADR-0169: a retry has sent nothing yet - an error value lets the route loop give back the first answer
+                return self.shape.error(502, f"upstream {self.node.name} aborted")
             # exception-ok: aiohttp's way to end a handler with 502 when no error event fits the client's format
             raise web.HTTPBadGateway(text=json.dumps({"error": f"upstream {self.node.name} aborted"})) from e
         finally:
@@ -572,6 +631,8 @@ class _Relay:
                  "system_append": len(system_append_for(self.role, self.tier, self.out) or "")}
         if self.req.memory_state:   # the automatic recall's state and how many facts it added, per request in the journal
             entry.update(memory_state=self.req.memory_state, memory_facts=len(self.req.memory_items))
+        if self.req.retry is not None:   # ADR-0169: this attempt replaces a failed answer
+            entry["retry"] = self.req.retry["code"]
         state.remember(entry)
 
     def _finish(self):
@@ -730,8 +791,7 @@ class _Relay:
                 return self.shape.error(502, f"upstream {self.node.name}: invalid json")
         else:
             if isinstance(j, dict):
-                if self.rescue:
-                    self._rescue_unary(j)
+                lost = self._rescue_unary(j) if self.rescue else False
                 if self.memory_capture is not None:
                     self.memory_capture.observe(j)
                 if self.managed_capture is not None:
@@ -741,11 +801,11 @@ class _Relay:
                     if failed(problem):
                         return await self._answer_problem(problem)
                 self._record_stats(j, ttft=None)
-                data = self._finalize_json(j)
-            else:
-                if self.managed_capture is not None:
-                    return await self._answer_problem(bad_gateway("invalid managed upstream response"))
-                data = self.shape.complete(j)
+                self.outcome = "ok"
+                return self._answered(j, lost=lost)
+            if self.managed_capture is not None:
+                return await self._answer_problem(bad_gateway("invalid managed upstream response"))
+            data = self.shape.complete(j)
         self.outcome = "ok"
         return web.Response(status=200, body=data, content_type="application/json", headers=self.headers)
 
@@ -857,7 +917,7 @@ class _Relay:
                 self.memory_capture.observe(result)
             self.ptoks, self.ctoks = cinfo["p_tok"], cinfo["c_tok"]
             self.outcome = "ok"
-            return web.Response(status=200, body=self._finalize_json(result, force_model=True), content_type="application/json", headers=self.headers)
+            return self._answered(result, force_model=True)
         return await self._cloud_stream(result, cinfo)
 
     async def _privacy_refusal(self):
@@ -918,7 +978,7 @@ class _Relay:
                     return await self._answer_problem(problem)
             self.ptoks, self.ctoks = cinfo["p_tok"], cinfo["c_tok"]
             self.outcome = "ok"
-            return web.Response(status=200, body=self._finalize_json(result, force_model=True), content_type="application/json", headers=self.headers)
+            return self._answered(result, force_model=True)
         return await self._cloud_stream(result, cinfo)
 
     async def _cloud_stream(self, chunks, cinfo):
@@ -993,6 +1053,25 @@ class _Relay:
             await resp.write(head)
         return resp
 
+    def _answered(self, j, force_model=False, lost=False):
+        """The finished, not streamed answer `j` (native form) as the client's response. With the answer check on
+        (ADR-0169) a failed answer carries its code (X-Skirnir-Answer-Check, `answer_check` in the routing block); a first
+        answer is wrapped in answer_check.Retry so a later tier can try once, a retry's goes out as it is."""
+        code = answer_check.verdict(self.path, self.out, j, lost) if self.check_answer else None
+        if code is not None:
+            self.info["answer_check"] = code
+            self.headers["X-Skirnir-Answer-Check"] = code
+            log.warning("answer %s: %s on %s req=%s%s", code, self.model, self.node.name, self.req.request_id,
+                        " (retry)" if self.req.retry is not None else "")
+        resp = web.Response(status=200, body=self._finalize_json(j, force_model), content_type="application/json",
+                            headers=self.headers)
+        if code is None:
+            return resp
+        if self.req.retry is not None:
+            self.req.retry["answer_check"] = code   # the retry failed too: no second one
+            return resp
+        return answer_check.Retry(code, resp)
+
     def _finalize_json(self, j, force_model=False):
         """model field set to the name the client knows; routing block only if explicit routing block in request."""
         if force_model or "model" in j:
@@ -1012,12 +1091,17 @@ class _Relay:
     # -- Tool-Call-Rettung (Protokoll) --
 
     def _rescue_unary(self, j):
+        """Lifts a tool call stranded in the text into tool_calls. True when the text looked like a call it could not
+        extract (lost for the client; answer_check.TOOLCALL_LOST, ADR-0169)."""
         jm = j.get("message") or {}
         tool = toolcall_rescue.rescue_message(jm, self.out.get("tools"))
         if tool:
             self._note_rescue(tool, stream=False)
-        elif not jm.get("tool_calls") and toolcall_rescue.suspicious(jm.get("content")):
+            return False
+        if not jm.get("tool_calls") and toolcall_rescue.suspicious(jm.get("content")):
             self._note_lost(stream=False, content=jm.get("content"))
+            return True
+        return False
 
     def _note_stream_rescue(self, rescuer):
         if rescuer is None:

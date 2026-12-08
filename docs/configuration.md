@@ -146,6 +146,33 @@ roles:
   `system_append` is not counted; the context check after the answer still reports a truncation it
   confirms (`context_truncated`). Metric `skirnir_context_fit_total{role, outcome}`: `skipped` (served after skipping a
   tier), `refused` (400), `unavailable` (503 with skipped tiers).
+- **Answer retry** (router 0.55.0, [ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md), off by
+  default). A node can answer with status 200 and still say nothing useful: an empty text (a model that thinks without
+  showing it can spend the whole token limit on thinking, and Ollama drops the thinking text), only a thinking trace, or a
+  tool call written as text the tool call rescue cannot extract. With the answer retry on, the router judges a role's
+  answer that is not streamed and asks a later tier once more: only tiers after the one that failed whose model differs,
+  on any node (also the one that answered, which is healthy). Nothing is woken for a retry; waiting for a slot or a
+  loading model stays within the request's admission deadline. The client gets the retry's answer, also when it fails
+  too (there is no second retry). If no later tier can serve, or the retry ends in an error status, the first answer goes
+  back. Codes: `empty`, `thinking_only`, `toolcall_lost` (Ollama nodes with the tool call rescue on). Not judged:
+  streamed answers, requests for a concrete model, requests with memory retain or a managed session (their answer is
+  persisted), embeddings, Ollama's load and unload calls and `num_predict: 0`.
+
+  ```yaml
+  modes:
+    answer_retry: false                 # global; also in the web UI
+  roles:
+    assist:
+      answer_retry: true                # per role; empty = the global value
+  ```
+
+  The answer says what happened ([clients.md](clients.md#the-routing-block)): `X-Skirnir-Answer-Check:
+  <code>` on an answer the router judged failed, `X-Skirnir-Retry: <code>` on the answer of a retry. The decision log
+  lists the tiers left out in `skipped` with reason `answer_retry` and writes one `answer_retry` event per retried
+  request with the code, the failed tier and the result. Metric `skirnir_answer_retry_total{role, reason, result}` with
+  result `retried`, `bad_again` (the retry failed too), `no_tier` or `retry_failed` (first answer returned). A failed
+  answer costs up to twice the time and tokens, and on a cloud tier money; a model that legitimately says nothing is
+  retried too.
 - **Benchmark.** The UI button **Benchmark** measures generation and prompt speed of a loaded model (one warm-up, two runs,
   200 tokens, temperature 0) with `router.benchmark.prompt` (router 0.37.0,
   [ADR-0106](adr/0106-language-dependent-defaults-live-in-the-configuration.md)). The default is the German prompt of all

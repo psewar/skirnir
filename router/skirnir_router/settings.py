@@ -92,6 +92,10 @@ _e("modes.context_fit.output_reserve_tokens", "int", "Antwortreserve Tokens", "w
    min=0, max=CONTEXT_FIT_MAX_RESERVE, label_en="Answer reserve tokens", help_en="when the request names no num_predict")
 _e("modes.context_fit.max_output_reserve_tokens", "int", "Antwortreserve hoechstens", "ein groesseres num_predict der Anfrage zaehlt nur so viel", G, 8192,
    min=0, max=CONTEXT_FIT_MAX_RESERVE, label_en="Answer reserve at most", help_en="a larger num_predict of the request counts only this much")
+_e("modes.answer_retry", "bool", "Antwort wiederholen (global)",
+   "eine nicht gestreamte Antwort, die leer ist, nur Denken enthaelt oder einen Tool-Call als Text verliert, einmal auf einer spaeteren Stufe mit anderem Modell wiederholen; je Rolle uebersteuerbar (ADR-0169)",
+   G, False, label_en="Answer retry (global)",
+   help_en="retry an answer that is not streamed and is empty, only thinking or a tool call lost as text once on a later tier with another model; can be overridden per role (ADR-0169)")
 _e("modes.fit_overhead_gib", "float", "VRAM-Reserve je Modell GiB", "Aufschlag auf Gewichte + Kontext beim Passt-es-Test", G, 0.8, min=0, max=8, step=0.1,
    label_en="VRAM reserve per model GiB", help_en="added to weights + context in the fit test")
 
