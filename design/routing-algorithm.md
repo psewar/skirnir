@@ -348,18 +348,19 @@ _route_inner loop:
 A hold stops the node's OpenAI-compatible server so that its standby Ollama serves. While the server is held, the
 agent keeps listing the models it last saw the server answer with. A role's tier and a concrete name both find the node
 through that list and release the server (`releases_server_for`, `ensure_loaded`). A hold therefore waits for two
-things: answers running on the server, which the hold would break off (ADR-0036), and a server that is still starting,
-whose models the agent may not have seen yet (ADR-0170). Why: [ADR-0170](../docs/adr/0170-no-hold-while-the-openai-compatible-server-is-starting.md).
+things: answers running on the server, which the hold would break off (ADR-0036), and a server that is still starting
+and whose models the agent has not listed yet (ADR-0170). A start after a release keeps the models listed and is not
+waited for. Why: [ADR-0170](../docs/adr/0170-no-hold-while-the-openai-compatible-server-is-starting.md).
 
 ```
 openai_node.hold_waits_for(node):
-    agent reports upstream_state starting    -> starting
+    upstream_state starting and no model with digest openai:<id> listed (models_unknown) -> starting
     node.server_inflight() > 0               -> answering      # requests waiting to switch do not count
     else                                     -> None
 
 openai_node.order(node, "hold", reason):     # every hold goes through here: standby switch, busy safety net, window
     agent cannot release or no tunnel        -> False
-    server starting                          -> False, log "no upstream-hold while the server is starting"
+    models_unknown(node)                     -> False, log "no upstream-hold while the server is starting ..."
     else send {"t": "upstream-hold"}, journal upstream_hold
 
 _route_inner, before dispatching a pick that needs Node.standby_switch(model):

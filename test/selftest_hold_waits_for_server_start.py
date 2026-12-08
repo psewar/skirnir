@@ -6,9 +6,10 @@ server's models in its report (the tags it last saw the server answer with), so 
 it. One case lost them: a request for a model only the standby Ollama has held the server while it was still starting,
 after an agent start without remembered models (no upstream.json yet). The agent had never seen the server's /v1/models
 answer, so it reported the standby's models only, and neither a role nor a concrete name could reach the server again;
-only prewarm or the night window released it. Now no hold goes out while the agent reports the server starting:
-openai_node.order refuses it, ensure_standby and the request path wait until the server has answered (the request path
-within its admission deadline), and a request that waits in vain gets 503 server_starting.
+only prewarm or the night window released it. Now no hold goes out while the agent reports the server starting and
+lists none of its models: openai_node.order refuses it, ensure_standby and the request path wait until the server has answered (the request path
+within its admission deadline), and a request that waits in vain gets 503 server_starting. A start after a release,
+which keeps listing the server's models, is held at once as before (review fix).
 
 The agent is a stand-in that reports the way agent/ollamawatch.go does: a held server's tags are the ones it last saw.
 Runs without network, agent or server."""
@@ -203,6 +204,26 @@ async def main():
     agent.answers()
     report(n, [SERVER_TAG], upstream_state=openai_node.HELD)
     check("held, not starting: nothing to wait for", openai_node.hold_waits_for(n) is None)
+
+    # 8) After a release the agent keeps listing the server's models while it starts again: a hold is safe then and is
+    #    not held up (review fix; before, every start blocked it, so a standby request waited for the whole load)
+    n, agent = fresh_start()
+    agent.answers()    # the server answered once: its models are known
+    agent.starting()   # released again (SetHeld(false)): starting, the tags it saw stay listed
+    check("setup: starting with the server's model listed", n.upstream_state == openai_node.STARTING and SERVER in n.models)
+    check("hold_waits_for: nothing, the models are known", openai_node.hold_waits_for(n) is None)
+    t0 = time.time()
+    ok = await openai_node.ensure_standby(n, STANDBY, timeout_s=5)
+    check("ensure_standby holds at once, and the server's model stays listed",
+          ok is True and agent.sent == [{"t": "upstream-hold"}] and SERVER in n.models and time.time() - t0 < 2,
+          f"{agent.sent} after {time.time() - t0:.2f} s")
+    n, agent = fresh_start()
+    agent.answers()
+    agent.starting()
+    check("request path: starting with known models -> go ahead at once",
+          await proxy.switch_wait(n, STANDBY_TIER, time.time(), "big", "req-5") is None)
+    check("order('hold') while starting with known models is sent",
+          await openai_node.order(n, "hold", "test") is True and agent.sent == [{"t": "upstream-hold"}], str(agent.sent))
 
 
 asyncio.run(main())

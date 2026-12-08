@@ -242,9 +242,10 @@ The hold stops the server at once, so since router 0.16.4 a switching request fi
 the server (an agent's tool calls leave such gaps), at most for its priority's wait budget (`modes.admission`). If no gap
 comes, it gets 503 with the reason code `server_busy` and `Retry-After` 30 s.
 Since router 0.59.0 ([ADR-0170](adr/0170-no-hold-while-the-openai-compatible-server-is-starting.md)) the router also does
-not hold a server while the agent reports it starting. Until the server's first answer the agent may not know its
-models, and a server held then would list none, so no request could release it again. This happens on an agent's first
-start, before it has written `upstream.json`. A switching request waits until the server answers, within the same wait
+not hold a server while the agent reports it starting and lists none of its models. Until the server's first answer
+the agent may not know its models, and a server held then would list none, so no request could release it again. This
+happens on an agent's first start, before it has written `upstream.json`. A start after a release keeps the models
+listed and is held as before. A switching request waits until the server answers, within the same wait
 budget. If the budget runs out first, the request gets 503 with the reason code `server_starting` and `Retry-After` 30 s.
 The journal records the wait as `wait_server_start`.
 

@@ -24,10 +24,11 @@ What the router does differently for such a node:
   (digest "openai:<id>"). The node is an Ollama node meanwhile (`speaks_openai` false: poll, unload and busy_ok models as
   usual); only a request for the server's model goes the OpenAI way (`serves_openai`) and releases it, and prewarm
   releases it instead of loading anything into the standby. The agent stops the standby before the server starts.
-- No hold while the server is starting (router 0.59.0, ADR-0170): the agent learns the server's models from its first
-  /v1/models answer and keeps listing them while it is held. A hold before that answer left them unknown (an agent start
-  without remembered models), and no request could name the model to release it again. `order` refuses such a hold;
-  `ensure_standby` and the request path (proxy.switch_wait) wait until the server answers (hold_waits_for).
+- No hold while the server is starting with its models unknown (router 0.59.0, ADR-0170): the agent learns the
+  server's models from its first /v1/models answer and keeps listing them while it is held or starting again. A hold
+  before that answer left them unknown (an agent start without remembered models), and no request could name the model
+  to release it again. `order` refuses such a hold; `ensure_standby` and the request path (proxy.switch_wait) wait until
+  the server answers (hold_waits_for). A start after a release lists the server's models, so a hold is not held up.
 """
 
 import asyncio
@@ -49,11 +50,18 @@ SERVING_OLLAMA = nodes.openai_node_serving_ollama   # agent report OLLAMA.servin
 START_WAIT_S = 180   # how long a request waits for a released server; a large model loads in ~25-60 s (Strata, 2026-10-23)
 
 
+def models_unknown(node):
+    """The agent reports the server starting and lists none of its models (digest "openai:<id>"): an agent start without
+    remembered models, before the server's first answer (router 0.59.0, ADR-0170). Held now, they would stay unknown. A
+    start after a release keeps listing the models the agent saw before, so it is not this case."""
+    return node.upstream_state == STARTING and not any((d or "").startswith("openai:") for d in node.digest_of.values())
+
+
 def hold_waits_for(node):
-    """What a hold of the node's server has to wait for now, as a fact: STARTING - the agent reports the server starting,
-    and it may not have seen the server's models yet (router 0.59.0, ADR-0170: held now, they could stay unknown);
+    """What a hold of the node's server has to wait for now, as a fact: STARTING - the agent reports the server starting
+    and has not seen its models yet (models_unknown; router 0.59.0, ADR-0170: held now, they could stay unknown);
     ANSWERING - answers run on the server, and the hold would break them off (0.16.4, ADR-0036); None - nothing."""
-    if node.upstream_state == STARTING:
+    if models_unknown(node):
         return STARTING
     if node.server_inflight():
         return ANSWERING
@@ -62,12 +70,13 @@ def hold_waits_for(node):
 
 async def order(node, what, reason):
     """Send "hold" or "release" to the node's agent. False if this node cannot (no tunnel, agent without the fact
-    upstream_release) or, for a hold, while the server is starting (ADR-0170; the callers wait for it or try again on
-    their next check). The agent ignores a repeated order, so sending again while its report lags is harmless."""
+    upstream_release) or, for a hold, while the server is starting with its models unknown (models_unknown, ADR-0170;
+    the callers wait for it or try again on their next check). The agent ignores a repeated order, so sending again while
+    its report lags is harmless."""
     if not node.upstream_releasable or node.tunnel is None:
         return False
-    if what == "hold" and node.upstream_state == STARTING:
-        log.info("node %s: no upstream-hold while the server is starting (%s)", node.name, reason)
+    if what == "hold" and models_unknown(node):
+        log.info("node %s: no upstream-hold while the server is starting and its models are unknown (%s)", node.name, reason)
         return False
     from .registry import send_ctl   # registry imports poll, which imports this module
     await send_ctl(node.tunnel, {"t": f"upstream-{what}"})
