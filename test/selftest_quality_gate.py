@@ -97,6 +97,15 @@ with tempfile.TemporaryDirectory() as td:
           and len(good["digest"]) == 12 and good["probes"][0]["options"] == {}, str(good)[:200])
     other = qp.load(write(td, "other.yaml", {"probes": PROBES[:7]}))
     check("another set has another digest", other["digest"] != good["digest"])
+    # router 0.62.0: the digest covers the probes, not the file's bytes
+    layout = qp.load(write(td, "layout.yaml", "# a comment the operator added later" + chr(10)
+                           + yaml.safe_dump({"probes": PROBES}, allow_unicode=True, sort_keys=False, indent=4)))
+    check("a comment, key order or layout keeps the digest", layout["digest"] == good["digest"],
+          f"{layout['digest']} {good['digest']}")
+    changed = [dict(p) for p in PROBES]
+    changed[0] = {**changed[0], "expect": {"tool_call": {"name": "get_weather", "arguments": {"city": "Othertown"}}}}
+    check("a changed expectation changes the digest",
+          qp.load(write(td, "changed.yaml", {"probes": changed}))["digest"] != good["digest"])
     check("the shipped example loads", isinstance(qp.load(os.path.join(HERE, "..", "router", "quality-probes.example.yaml")), dict))
 
     def refused(label, probes_doc, needle):

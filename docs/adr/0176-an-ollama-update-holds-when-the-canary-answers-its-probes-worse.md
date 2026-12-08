@@ -67,8 +67,10 @@ change, and gives a verdict anyone can reproduce with the same probe.
   case), `no_tool_call`, or the answer by `answer_regex`, `answer_equals`, `answer_contains` or `json_equals`. `fill`
   inserts deterministic neutral filler before the last message, so a long-context probe needs no real text in the file;
   `min_prompt_tokens` turns a probe whose prompt arrived shorter into an invalid one. A bad file refuses the configuration.
-  The file needs a canary (`ollama_update.canary` or `agent_update.canary`). A digest of the file binds a baseline to the
-  probes it was made with.
+  The file needs a canary (`ollama_update.canary` or `agent_update.canary`). A digest of the probes binds a baseline to
+  the probes it was made with: it covers their checked values as canonical JSON, so a comment, the key order or the
+  YAML layout does not change it, while any change to a probe does (router 0.62.0, after the follow-up review; before,
+  the file's bytes counted).
 * **Baseline (A/A).** Before the canary is updated (only a canary with `ollama_auto_update`), the router runs the whole
   set on it twice under the running version and stores both runs as outcome codes (`ollama_quality_baseline`). The
   canary is not updated until a baseline for its running version and the current probes exists. A probe whose two runs

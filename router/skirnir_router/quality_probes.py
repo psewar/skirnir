@@ -163,7 +163,9 @@ def _check_probe(p, index):
 
 def load(path):
     """{"probes": [...], "digest": "<12 hex>", "path": path} from the operator's YAML file ({probes: [...]}), or a Problem.
-    The digest names the file's content, so a baseline is only compared with results of the same probes."""
+    The digest names the probes the file defines (their checked values as canonical JSON: sorted keys, no spaces), so a
+    baseline is only compared with results of the same probes, while a comment, the key order or the YAML layout leaves
+    it as it is (router 0.62.0; before, the file's bytes counted, and a comment made the next result probes_changed)."""
     where = "modes.ollama_update.quality_probes"
     if not os.path.isfile(path):
         return invalid(f"{where}: no file at {path}")
@@ -187,7 +189,8 @@ def load(path):
             return _problem(i, checked["name"], "name used twice")
         names.add(checked["name"])
         out.append(checked)
-    return {"probes": out, "digest": hashlib.sha256(raw).hexdigest()[:12], "path": path}
+    canonical = json.dumps(out, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return {"probes": out, "digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12], "path": path}
 
 
 def filler(chars, seed=0, lang="de"):
