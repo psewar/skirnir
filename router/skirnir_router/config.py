@@ -33,6 +33,25 @@ def _d(path):
     return settings_mod.EDITABLE[path]["default"]
 
 
+def _number(section, key, where, *, integer=False):
+    """The number under `key` of a configuration section, or its default from settings.EDITABLE (`where.key`) when the
+    key is absent. A Problem 400 naming the key when the value is no finite number of that kind: text that is no number,
+    a boolean, null, infinity, NaN, an integer beyond the float range, a fraction for a whole-number key. Checked before
+    any conversion (router 0.62.2); the web UI's ranges in EDITABLE do not apply to the configuration file (ADR-0177)."""
+    path = f"{where}.{key}"
+    return number(section[key] if key in section else _d(path), path, integer=integer)
+
+
+def _numbers(section, where, keys):
+    """{key: number} for `keys` (key -> whole number?) of one section, each by _number; the first Problem otherwise."""
+    out = {}
+    for key, integer in keys.items():
+        if failed(value := _number(section, key, where, integer=integer)):
+            return value
+        out[key] = value
+    return out
+
+
 # Performance (2026-09-11): yaml.safe_load is the pure Python parser (config.yaml 15.6 ms on Router-CT), the libyaml loader
 # takes 1.5 ms. Plus an mtime-based cache: /admin/config read config.yaml and roles.yaml twice per call (~86 ms),
 # and the UI polls every few seconds. Write paths (write_overrides) invalidate via changed mtime.
@@ -386,7 +405,14 @@ class Config:
         if failed(problem := self._check_review()):
             return problem
         self.mqtt = c.get("mqtt") or None   # Home Assistant per MQTT-Discovery (optional): host, port, username, password_env, base_topic, interval_s
-        self._parse_wol(r.get("wol") or {})
+        for key, integer in (("port", True), ("interval_s", False)):   # ha.py converts them when MQTT starts
+            if isinstance(self.mqtt, dict) and key in self.mqtt:
+                if failed(value := number(self.mqtt[key], f"mqtt.{key}", integer=integer)):
+                    return value
+                if isinstance(self.mqtt[key], str):   # int("1883.0") would fail there
+                    self.mqtt = {**self.mqtt, key: value}
+        if failed(problem := self._parse_wol(r.get("wol") or {})):
+            return problem
         self.wakers = parse_wakers(r.get("wakers"))
         if failed(self.wakers):
             return self.wakers
@@ -419,14 +445,19 @@ class Config:
             return self.hosting
         if self.hosting.proxied:
             self.listen = self.control_listen = self.hosting.listen
-        self.poll_s = float(r.get("ollama_poll_s", _d("router.ollama_poll_s")))
-        self.offline_after = int(r.get("offline_after_misses", _d("router.offline_after_misses")))
-        self.hb_interval_s = float(r.get("heartbeat_interval_s", _d("router.heartbeat_interval_s")))   # Agent tick (provisioned)
-        self.hb_stale_s = float(r.get("heartbeat_stale_s", _d("router.heartbeat_stale_s")))
+        nums = _numbers(r, "router", {"ollama_poll_s": False, "offline_after_misses": True, "heartbeat_interval_s": False,
+                                      "heartbeat_stale_s": False, "agent_missing_problem_s": False, "ram_spill_problem_gib": False,
+                                      "request_timeout_s": False, "session_affinity_ttl_s": False, "idempotency_ttl_s": False})
+        if failed(nums):
+            return nums
+        self.poll_s = nums["ollama_poll_s"]
+        self.offline_after = nums["offline_after_misses"]
+        self.hb_interval_s = nums["heartbeat_interval_s"]   # Agent tick (provisioned)
+        self.hb_stale_s = nums["heartbeat_stale_s"]
         if self.hb_stale_s < 2 * self.hb_interval_s:   # otherwise a node between two reports is considered "GPU unknown"
             self.hb_stale_s = 2 * self.hb_interval_s + 1
-        self.agent_missing_s = float(r.get("agent_missing_problem_s", _d("router.agent_missing_problem_s")))   # Agent was there and silent -> HA problem
-        self.ram_spill_problem_gib = float(r.get("ram_spill_problem_gib", _d("router.ram_spill_problem_gib")))   # model in system RAM -> HA problem
+        self.agent_missing_s = nums["agent_missing_problem_s"]   # Agent was there and silent -> HA problem
+        self.ram_spill_problem_gib = nums["ram_spill_problem_gib"]   # model in system RAM -> HA problem
         # Router 0.35.0 (ADR-0101): language of the problem texts for HA and /admin/problems; de = the texts before 0.35
         self.problem_language = r.get("problem_language", _d("router.problem_language"))
         if self.problem_language not in PROBLEM_LANGUAGES:
@@ -441,7 +472,7 @@ class Config:
             if failed(net := ip_network(raw, f"router.agent_enrollment_networks[{i}]")):
                 return net
             self.agent_enrollment_networks.append(net)
-        self.request_timeout_s = float(r.get("request_timeout_s", _d("router.request_timeout_s")))
+        self.request_timeout_s = nums["request_timeout_s"]
         self.heartbeat_token = r.get("heartbeat_token") or ""
         self.api_tls = bool(r.get("api_tls", False))   # 11434 also TLS (cert from control_tls)
         # Rescue tool calls stranded in text (see toolcall_rescue). Default on:
@@ -463,7 +494,9 @@ class Config:
         # Ollama sends headers only with the first token; with 196k context, this can take up to ~2 min.
         an = r.get("anthropic") or {}
         self.anthropic_enabled = bool(an.get("enabled", True))
-        self.anthropic_keepalive_s = float(an.get("keepalive_s", _d("router.anthropic.keepalive_s")))
+        self.anthropic_keepalive_s = _number(an, "keepalive_s", "router.anthropic")
+        if failed(self.anthropic_keepalive_s):
+            return self.anthropic_keepalive_s
         # Thinking: auto = as requested by the client (thinking block), on/off = fixed. Claude Code requires adaptive thinking for every turn;
         # qwen3.8 only knows on/off and always thinks when enabled.
         self.anthropic_think = str(an.get("think", _d("router.anthropic.think")))
@@ -501,9 +534,11 @@ class Config:
             return invalid("router.state_dir must be an absolute path")   # os.path.isabs: D:\... on a Windows host
         # Stage 1: Request size limits (413 before backend) and session affinity expiry
         lim = r.get("limits") or {}
-        self.limits = {k: int(lim.get(k, _d(f"router.limits.{k}"))) for k in ("max_images", "max_tools", "max_messages")}
-        self.session_ttl_s = float(r.get("session_affinity_ttl_s", _d("router.session_affinity_ttl_s")))
-        self.idempotency_ttl_s = float(r.get("idempotency_ttl_s", _d("router.idempotency_ttl_s")))   # Stage 6: Retries with Idempotency-Key
+        self.limits = _numbers(lim, "router.limits", {"max_images": True, "max_tools": True, "max_messages": True})
+        if failed(self.limits):
+            return self.limits
+        self.session_ttl_s = nums["session_affinity_ttl_s"]
+        self.idempotency_ttl_s = nums["idempotency_ttl_s"]   # Stage 6: Retries with Idempotency-Key
 
     def _parse_client_auth(self, ca):
         # Client authentication on API port 11434 (Stage 2, design/roadmap.md). mode: observe = serve all,
@@ -548,8 +583,11 @@ class Config:
             if spec["rerank"] and spec["inference"] and "*" in spec["roles"]:
                 log.warning("client_auth.clients.%s: rerank: true without inference: false and without a roles limit - the client "
                             "may also call every role", name)
-            if spec.get("requests_per_minute") is not None:
-                spec["requests_per_minute"] = int(spec["requests_per_minute"])
+            if spec.get("requests_per_minute") is not None:   # null = no limit
+                rpm = number(spec["requests_per_minute"], f"client_auth.clients.{name}.requests_per_minute", integer=True)
+                if failed(rpm):
+                    return rpm
+                spec["requests_per_minute"] = rpm
             # ADR-0063 (TM-08): per-client bounds; absent = auth.DEFAULT_MAX_CONCURRENT / DEFAULT_MAX_BODY_MIB
             for key, low, high in (("max_concurrent", 1, 256), ("max_body_mib", 1, 64)):
                 if spec.get(key) is not None and (type(spec[key]) is not int or not low <= spec[key] <= high):
@@ -618,6 +656,18 @@ class Config:
                 return invalid(f"router.cloud.providers.{pname}.max_data_class: the highest data class ({classes[-1]}) "
                                "never leaves the house, not even to an institutional provider")
             spec["enabled"] = bool(spec.get("enabled", True))
+            # cloud.py converts these when a request is served; absent = its default there, null = not set (budget 0,
+            # timeout router.request_timeout_s, as settings.EDITABLE treats null). A number stays as written, numeric
+            # text becomes its number (int("8.0") would fail there).
+            for key, integer in (("budget_month", False), ("warn_at_percent", False), ("timeout_s", False), ("max_inflight", True)):
+                if spec.get(key, 0) is None and key in ("budget_month", "timeout_s"):
+                    del spec[key]
+                elif key in spec:
+                    value = number(spec[key], f"router.cloud.providers.{pname}.{key}", integer=integer)
+                    if failed(value):
+                        return value
+                    if isinstance(spec[key], str):
+                        spec[key] = value
             providers[str(pname)] = spec
         privacy = parse_privacy_config(cl.get("privacy_check"))
         if failed(privacy):
@@ -653,10 +703,12 @@ class Config:
         return None
 
     def _parse_wol(self, w):
-        self.wol_wait_s = float(w.get("wait_up_s", _d("router.wol.wait_up_s")))
-        self.wol_retry_s = float(w.get("retry_interval_s", _d("router.wol.retry_interval_s")))
-        self.wol_cooldown_s = float(w.get("cooldown_s", _d("router.wol.cooldown_s")))
+        nums = _numbers(w, "router.wol", {"wait_up_s": False, "retry_interval_s": False, "cooldown_s": False})
+        if failed(nums):
+            return nums
+        self.wol_wait_s, self.wol_retry_s, self.wol_cooldown_s = nums["wait_up_s"], nums["retry_interval_s"], nums["cooldown_s"]
         self.wol_broadcasts = list(w.get("broadcast_addresses", ["255.255.255.255"]))
+        return None
 
     def _parse_quality_gate(self, ou):
         """ADR-0176: the Ollama update quality gate's keys into self.ollama_update (`quality`: the loaded probe set or
@@ -702,35 +754,48 @@ class Config:
 
     def _parse_modes(self, m):
         be = m.get("busy_enter") or {}
-        self.busy_util = float(be.get("gpu_util_pct", _d("modes.busy_enter.gpu_util_pct")))
-        self.busy_sustain = float(be.get("sustain_s", _d("modes.busy_enter.sustain_s")))
-        self.busy_foreign_gib = float(be.get("or_foreign_vram_gib", _d("modes.busy_enter.or_foreign_vram_gib")))
-        self.foreign_sustain = float(be.get("foreign_sustain_s", _d("modes.busy_enter.foreign_sustain_s")))
-        self.util_requires_foreign_gib = float(be.get("util_requires_foreign_gib", _d("modes.busy_enter.util_requires_foreign_gib")))
-        self.busy_exit_s = float((m.get("busy_exit") or {}).get("below_for_s", _d("modes.busy_exit.below_for_s")))
+        enter = _numbers(be, "modes.busy_enter", dict.fromkeys(("gpu_util_pct", "sustain_s", "or_foreign_vram_gib", "foreign_sustain_s",
+                                                                "util_requires_foreign_gib", "game_sustain_s", "game_min_gpu_gib",
+                                                                "game_min_gpu_pct"), False))
+        if failed(enter):
+            return enter
+        leave = _numbers(m.get("busy_exit") or {}, "modes.busy_exit", dict.fromkeys(("below_for_s", "gpu_util_pct", "game_quiet_s"), False))
+        if failed(leave):
+            return leave
+        self.busy_util = enter["gpu_util_pct"]
+        self.busy_sustain = enter["sustain_s"]
+        self.busy_foreign_gib = enter["or_foreign_vram_gib"]
+        self.foreign_sustain = enter["foreign_sustain_s"]
+        self.util_requires_foreign_gib = enter["util_requires_foreign_gib"]
+        self.busy_exit_s = leave["below_for_s"]
         # Hysteresis (0.6.8): once busy, the node stays busy as long as utilization is above this threshold AND foreign
         # VRAM is occupied (util_requires_foreign_gib) - otherwise a game with 31-44% load would flap around the entry threshold
-        self.busy_exit_util = float((m.get("busy_exit") or {}).get("gpu_util_pct", _d("modes.busy_exit.gpu_util_pct")))
+        self.busy_exit_util = leave["gpu_util_pct"]
         # Agent >= 0.17.0 reports game and main memory (Router 0.7.0): a game makes it busy (after game_sustain_s), then
         # waits for free game_quiet_s; memory pressure (RAM or Commit free below min_free_gib, polls Heartbeats in a row) blocks
         # cold loading and prewarming, but evicts nothing
         self.busy_game = bool(be.get("game", _d("modes.busy_enter.game")))
-        self.game_sustain = float(be.get("game_sustain_s", _d("modes.busy_enter.game_sustain_s")))
+        self.game_sustain = enter["game_sustain_s"]
         # 0.8.7 / Agent 0.19.0: if the agent reports the game's GPU demand, it only becomes busy if the game itself requires that much
         # graphics memory (own + shared) or engine utilization - or under memory pressure. Without reporting, as before.
-        self.game_min_gpu_gib = float(be.get("game_min_gpu_gib", _d("modes.busy_enter.game_min_gpu_gib")))
-        self.game_min_gpu_pct = float(be.get("game_min_gpu_pct", _d("modes.busy_enter.game_min_gpu_pct")))
-        self.game_exit_s = float((m.get("busy_exit") or {}).get("game_quiet_s", _d("modes.busy_exit.game_quiet_s")))
-        mp = m.get("memory_pressure") or {}
-        self.memory_pressure = {"min_free_gib": float(mp.get("min_free_gib", _d("modes.memory_pressure.min_free_gib"))),
-                                "polls": int(mp.get("polls", _d("modes.memory_pressure.polls")))}
+        self.game_min_gpu_gib = enter["game_min_gpu_gib"]
+        self.game_min_gpu_pct = enter["game_min_gpu_pct"]
+        self.game_exit_s = leave["game_quiet_s"]
+        self.memory_pressure = _numbers(m.get("memory_pressure") or {}, "modes.memory_pressure", {"min_free_gib": False, "polls": True})
+        if failed(self.memory_pressure):
+            return self.memory_pressure
         reserve = m.get("vram_reserve_gib") or {"free": _d("modes.vram_reserve_gib.free"), "busy": _d("modes.vram_reserve_gib.busy")}
-        self.reserve = {k: float(v) for k, v in reserve.items()}
+        self.reserve = _numbers(reserve, "modes.vram_reserve_gib", dict.fromkeys(reserve, False))
+        if failed(self.reserve):
+            return self.reserve
+        nums = _numbers(m, "modes", dict.fromkeys(("unload_on_busy_interval_s", "vram_settle_s", "fit_overhead_gib"), False))
+        if failed(nums):
+            return nums
         self.keep_alive = m.get("keep_alive") or {"free": _d("modes.keep_alive.free"), "busy": _d("modes.keep_alive.busy")}
         self.unload_on_busy = bool(m.get("unload_on_busy", _d("modes.unload_on_busy")))
-        self.unload_on_busy_interval_s = float(m.get("unload_on_busy_interval_s", _d("modes.unload_on_busy_interval_s")))   # Minimum interval of the safety net
-        self.vram_settle_s = float(m.get("vram_settle_s", _d("modes.vram_settle_s")))   # Lag until nvidia-smi has tracked an unload
-        self.overhead_gib = float(m.get("fit_overhead_gib", _d("modes.fit_overhead_gib")))
+        self.unload_on_busy_interval_s = nums["unload_on_busy_interval_s"]   # Minimum interval of the safety net
+        self.vram_settle_s = nums["vram_settle_s"]   # Lag until nvidia-smi has tracked an unload
+        self.overhead_gib = nums["fit_overhead_gib"]
         # warm first: an already loaded model from the tier list beats a cold start of a higher tier
         self.warm_first = bool(m.get("warm_first", _d("modes.warm_first")))
         # Context fit (0.50.0, ADR-0160): before the selection, skip tiers whose context cannot hold the prompt plus a reserve
@@ -751,56 +816,67 @@ class Config:
         pw = m.get("prewarm") or {}
         self.prewarm_on_free = bool(pw.get("on_free", _d("modes.prewarm.on_free")))
         self.prewarm_on_online = bool(pw.get("on_online", _d("modes.prewarm.on_online")))
-        self.prewarm_free_delay = float(pw.get("free_delay_s", _d("modes.prewarm.free_delay_s")))
-        self.prewarm_online_delay = float(pw.get("online_delay_s", _d("modes.prewarm.online_delay_s")))
+        prewarm = _numbers(pw, "modes.prewarm", dict.fromkeys(("free_delay_s", "online_delay_s", "residency_idle_s", "residency_check_s"), False))
+        if failed(prewarm):
+            return prewarm
+        self.prewarm_free_delay = prewarm["free_delay_s"]
+        self.prewarm_online_delay = prewarm["online_delay_s"]
         # Residency: if a specifically requested foreign model evicted the rank-1 model and hasn't been used for residency_idle_s,
         # rank-1 is prewarmed again. Without this, "warm first" would permanently prefer the fallback tier on
         # ANOTHER node (2026-09-10: glm evicted qwen, everything ran on gpu-laptop/gemma4:12b). 0 = off.
-        self.residency_idle_s = float(pw.get("residency_idle_s", _d("modes.prewarm.residency_idle_s")))
-        self.residency_check_s = float(pw.get("residency_check_s", _d("modes.prewarm.residency_check_s")))
+        self.residency_idle_s = prewarm["residency_idle_s"]
+        self.residency_check_s = prewarm["residency_check_s"]
         # Stage 3 Scheduler: weighted score (scheduler.score), Circuit Breaker per node, Admission Control
-        self.score = {k: float(_d(f"modes.score.{k}")) for k in settings_mod.SCORE_KEYS}
-        for k, v in (m.get("score") or {}).items():
-            if k not in self.score:
-                return invalid(f"modes.score.{k}: unknown weight (known: {', '.join(self.score)})")
-            self.score[k] = float(v)
-        br = m.get("breaker") or {}
-        self.breaker = {"failures": int(br.get("failures", _d("modes.breaker.failures"))), "window_s": float(br.get("window_s", _d("modes.breaker.window_s"))),
-                        "open_s": float(br.get("open_s", _d("modes.breaker.open_s")))}
-        ad = m.get("admission") or {}
-        self.admission = {"max_inflight_default": int(ad.get("max_inflight_default", _d("modes.admission.max_inflight_default"))),
-                          "aging_s": float(ad.get("aging_s", _d("modes.admission.aging_s"))),
-                          "max_wait_s": float(ad.get("max_wait_s", _d("modes.admission.max_wait_s"))), "max_queue": int(ad.get("max_queue", _d("modes.admission.max_queue"))),
-                          # Wait budget per class (admission.max_wait_s): max_wait_s applies to normal
-                          "max_wait_interactive_s": float(ad.get("max_wait_interactive_s", _d("modes.admission.max_wait_interactive_s"))),
-                          "max_wait_batch_s": float(ad.get("max_wait_batch_s", _d("modes.admission.max_wait_batch_s")))}
+        weights = m.get("score") or {}
+        if not isinstance(weights, dict):
+            return invalid("modes.score: a mapping weight -> number expected")
+        if unknown := [k for k in weights if k not in settings_mod.SCORE_KEYS]:
+            return invalid(f"modes.score.{unknown[0]}: unknown weight (known: {', '.join(settings_mod.SCORE_KEYS)})")
+        self.score = _numbers(weights, "modes.score", dict.fromkeys(settings_mod.SCORE_KEYS, False))
+        if failed(self.score):
+            return self.score
+        self.breaker = _numbers(m.get("breaker") or {}, "modes.breaker", {"failures": True, "window_s": False, "open_s": False})
+        if failed(self.breaker):
+            return self.breaker
+        # Wait budget per class (admission.max_wait_s): max_wait_s applies to normal
+        self.admission = _numbers(m.get("admission") or {}, "modes.admission",
+                                  {"max_inflight_default": True, "aging_s": False, "max_wait_s": False, "max_queue": True,
+                                   "max_wait_interactive_s": False, "max_wait_batch_s": False})
+        if failed(self.admission):
+            return self.admission
         # GPU guard (design/gpu-guard.md): the agent sets the power limit, the router reacts to its status -
         # Stage 2 (throttled) caps parallelism, high load costs score, problems (unavailable, rejected,
         # voltage, temperature) go to HA. require_fresh_status: cap even without fresh status (costs
         # parallelism on every agent failure, hence default off).
         gg = m.get("gpu_guard") or {}
-        self.gpu_guard = {"enabled": bool(gg.get("enabled", _d("modes.gpu_guard.enabled"))),
-                          "throttled_max_inflight": int(gg.get("throttled_max_inflight", _d("modes.gpu_guard.throttled_max_inflight"))),
-                          "score_penalty": float(gg.get("score_penalty", _d("modes.gpu_guard.score_penalty"))),
+        guard = _numbers(gg, "modes.gpu_guard", {"throttled_max_inflight": True, "score_penalty": False})
+        if failed(guard):
+            return guard
+        self.gpu_guard = {"enabled": bool(gg.get("enabled", _d("modes.gpu_guard.enabled"))), **guard,
                           "require_fresh_status": bool(gg.get("require_fresh_status", _d("modes.gpu_guard.require_fresh_status")))}
         # Agent update via router (agentupdate.py): Rollout loop on/off, canary node, wait time, optional
         # Public operator key for self-checking the manifest before sending.
         au = m.get("agent_update") or {}
+        if failed(agent_clean := _number(au, "canary_clean_h", "modes.agent_update")):
+            return agent_clean
         self.agent_update = {"enabled": bool(au.get("enabled", _d("modes.agent_update.enabled"))), "canary": au.get("canary") or "",
-                             "canary_clean_h": float(au.get("canary_clean_h", _d("modes.agent_update.canary_clean_h"))), "public_key": au.get("public_key") or ""}
+                             "canary_clean_h": agent_clean, "public_key": au.get("public_key") or ""}
         # Ollama update via router (ollamaupdate.py, 0.3.0): version check on GitHub, rollout in night window,
         # Canary (empty = same as agent update).
         ou = m.get("ollama_update") or {}
+        # spill_gate_gib (ADR-0159): GiB more in system RAM than under the previous version -> rollout holds; 0 = off
+        ollama_nums = _numbers(ou, "modes.ollama_update", dict.fromkeys(("canary_clean_h", "check_interval_h", "spill_gate_gib"), False))
+        if failed(ollama_nums):
+            return ollama_nums
         self.ollama_update = {"enabled": bool(ou.get("enabled", _d("modes.ollama_update.enabled"))), "canary": ou.get("canary") or "",
-                              "canary_clean_h": float(ou.get("canary_clean_h", _d("modes.ollama_update.canary_clean_h"))),
+                              "canary_clean_h": ollama_nums["canary_clean_h"],
                               "window_start": str(ou.get("window_start", _d("modes.ollama_update.window_start")) or ""),
                               "window_end": str(ou.get("window_end", _d("modes.ollama_update.window_end")) or ""),
                               "timezone": str(ou.get("timezone", _d("modes.ollama_update.timezone")) or ""),
-                              "check_interval_h": float(ou.get("check_interval_h", _d("modes.ollama_update.check_interval_h"))),
+                              "check_interval_h": ollama_nums["check_interval_h"],
                               "release_url": str(ou.get("release_url", _d("modes.ollama_update.release_url")) or ""),
                               "release_source": ou.get("release_source", _d("modes.ollama_update.release_source")),
-                              # ADR-0159: GiB more in system RAM than under the previous version -> rollout holds; 0 = off
-                              "spill_gate_gib": float(ou.get("spill_gate_gib", _d("modes.ollama_update.spill_gate_gib")))}
+                              "spill_gate_gib": ollama_nums["spill_gate_gib"]}
         if not 0 <= self.ollama_update["spill_gate_gib"] <= 64:
             return invalid("modes.ollama_update.spill_gate_gib must be between 0 (off) and 64")
         if failed(quality := self._parse_quality_gate(ou)):
@@ -826,11 +902,13 @@ class Config:
             return fits
         # Router 0.16.0: OpenAI-compatible servers (Strata) only in a window or on request (poll.upstream_window_check)
         uw = m.get("upstream_window") or {}
+        if failed(idle_hold := _number(uw, "idle_hold_s", "modes.upstream_window")):
+            return idle_hold
         self.upstream_window = {"enabled": bool(uw.get("enabled", _d("modes.upstream_window.enabled"))),
                                 "window_start": str(uw.get("window_start", _d("modes.upstream_window.window_start")) or ""),
                                 "window_end": str(uw.get("window_end", _d("modes.upstream_window.window_end")) or ""),
                                 "timezone": str(uw.get("timezone", _d("modes.upstream_window.timezone")) or ""),
-                                "idle_hold_s": float(uw.get("idle_hold_s", _d("modes.upstream_window.idle_hold_s")))}
+                                "idle_hold_s": idle_hold}
         if self.upstream_window["timezone"]:
             import zoneinfo
             if zoneinfo.available_timezones() and self.upstream_window["timezone"] not in zoneinfo.available_timezones():
@@ -851,6 +929,23 @@ class Config:
                     return invalid(f"models.{mname}.cloud: provider {spec['cloud']} is not configured under router.cloud.providers")
             elif (spec or {}).get("weights_gib") is None:
                 return invalid(f"models.{mname}: weights_gib missing (local model) or cloud: <provider> (cloud model)")
+            else:   # real_gib and need_gib compute with these for every request that may load the model
+                for key in ("weights_gib", "kv_gib_per_1k"):
+                    if key in spec and failed(problem := number(spec[key], f"models.{mname}.{key}")):
+                        return problem
+            if (spec or {}).get("max_parallel"):   # absent, 0 or null = no limit per model (max_parallel())
+                if failed(limit := number(spec["max_parallel"], f"models.{mname}.max_parallel", integer=True)):
+                    return limit
+                spec["max_parallel"] = limit
+            # cloud.request_cost books the spend after the provider answered: a price it cannot read there would leave the
+            # request uncounted against the budgets (TM-08). null = no price, as before.
+            prices = (spec or {}).get("price_per_m")
+            if prices is not None:
+                if not isinstance(prices, dict):
+                    return invalid(f"models.{mname}.price_per_m: a mapping input/output -> price per million tokens expected")
+                for key in ("input", "output"):
+                    if key in prices and failed(problem := number(prices[key], f"models.{mname}.price_per_m.{key}")):
+                        return problem
             off = (spec or {}).get("reasoning_off")
             if off is not None:
                 if off not in REASONING_OFF:
@@ -981,7 +1076,11 @@ class Config:
             return invalid("decision_engine.tfidf.model_path missing, but tfidf is in the chain")
         for k, lo, hi in (("min_top_probability", 0, 1), ("min_margin", 0, 1), ("max_entropy_ratio", 0, 1)):
             v = (de.get("policy") or {}).get(k)
-            if v is not None and not lo <= float(v) <= hi:
+            if v is None:
+                continue
+            if failed(v := number(v, f"decision_engine.policy.{k}")):
+                return v
+            if not lo <= v <= hi:
                 return invalid(f"decision_engine.policy.{k} must be between {lo} and {hi}")
         out.update({"enabled": True, "role": role, "options": options, "default": default, "chain": chain, "observe_light": light})
         return out

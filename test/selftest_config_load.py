@@ -7,6 +7,7 @@ probe, settings.coerce/apply return Problems. Runs without Router and network, u
 import copy
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -84,6 +85,96 @@ try:
     except ValueError as e:  # exception-ok: test of the documented constructor contract
         raised = "anthropic.think" in str(e)
     check("... ValueError with the same message", raised)
+
+    # Router 0.62.2: every number of the configuration file is checked before it is converted. Before, float()/int() raised
+    # ValueError, TypeError or OverflowError out of Config.load (a traceback from --check), and the catalog's and the cloud
+    # providers' numbers only in the first request that read them. Every number key the web UI may change (settings.EDITABLE,
+    # the same keys the parsers read) is tried with each class of bad value, so a key added later with a bare float() fails here.
+    shutil.copy(EXAMPLE, path)
+    client = next(iter(base["router"]["client_auth"]["clients"]))
+    provider = next(iter(base["router"]["cloud"]["providers"]))
+    model = next(m for m, spec in base["models"].items() if not (spec or {}).get("cloud"))
+    huge = 10 ** 400   # YAML carries integers of any length; float() of it raises OverflowError
+    bad_values = {"text": "abc", "boolean": True, "null": None, "infinity": float("inf"), "NaN": float("nan"),
+                  "integer past the float range": huge, "fraction for a whole number": 2.5}
+    # null keeps its meaning where it had one: not set (nullable in EDITABLE: a provider's timeout_s), no budget, no limit,
+    # the engine's default; a model's missing weights_gib has its own message
+    null_ok = ("router.client_auth.clients.*.", "decision_engine.policy.", "router.cloud.providers.*.budget_month",
+               "models.*.max_parallel", "models.*.weights_gib")
+
+    def parsed(tree):
+        """Config.parse of a tree, as Config.reload does after reading the file (no YAML round trip per case)."""
+        probe = config.Config.__new__(config.Config)
+        probe._locate(path, False)
+        return probe.parse(tree)
+
+    def with_value(parts, value):
+        """A copy of the example tree with `value` at the path `parts` (a model name may contain dots)."""
+        tree = copy.deepcopy(base)
+        cur = tree
+        for p in parts[:-1]:
+            if not isinstance(cur.get(p), dict):
+                cur[p] = {}
+            cur = cur[p]
+        cur[parts[-1]] = value
+        return tree
+
+    # whole number = int in EDITABLE, except warn_at_percent: cloud.py reads it as a float, and a fraction loaded before
+    keys = [tpl for tpl, spec in settings.EDITABLE.items() if spec["type"] in ("int", "float")]
+    # read outside the UI's reach: the catalogue (need_gib, admission, cloud.request_cost) and MQTT (ha.py)
+    keys += ["models.*.weights_gib", "models.*.kv_gib_per_1k", "models.*.max_parallel", "models.*.price_per_m.input",
+             "models.*.price_per_m.output", "mqtt.port", "mqtt.interval_s"]
+    whole = {tpl for tpl in keys if (settings.EDITABLE.get(tpl, {}).get("type") == "int" and not tpl.endswith("warn_at_percent"))
+             or tpl in ("models.*.max_parallel", "mqtt.port")}
+    misses = []
+    for tpl in keys:
+        names = {"clients": client, "providers": provider, "models": model}
+        parts = tpl.split(".")
+        parts = [names[parts[i - 1]] if p == "*" else p for i, p in enumerate(parts)]
+        named = ".".join(parts).removeprefix("router.")   # client messages name client_auth.clients.<name>.<key>
+        for kind, value in bad_values.items():
+            if (kind == "fraction for a whole number" and tpl not in whole) \
+                    or (value is None and (settings.EDITABLE.get(tpl, {}).get("nullable") or tpl.startswith(null_ok))):
+                continue
+            problem = parsed(with_value(parts, value))
+            if not (failed(problem) and problem.status == 400 and named in problem.message):
+                misses.append(f"{named}={kind}: {getattr(problem, 'message', problem)}")
+    check(f"every number key ({len(keys)}) refuses text, booleans, null, infinity, NaN, integers past the float range and "
+          "fractions for whole-number keys with a Problem 400 naming the key", not misses, "; ".join(misses[:5]))
+
+    good = with_value(["router", "request_timeout_s"], "30")   # numeric text loaded before (float("30")) and still does
+    good["router"]["limits"] = {"max_images": 4.0, "max_tools": "8", "max_messages": 100}
+    good["router"]["cloud"]["providers"][provider]["max_inflight"] = "8.0"   # int("8.0") raised in the request before
+    good["router"]["cloud"]["providers"][provider]["timeout_s"] = None       # null = not set: router.request_timeout_s
+    probe = config.Config.__new__(config.Config)
+    probe._locate(path, False)
+    check("valid numbers keep loading: numeric text, a whole float for a count, null as not set", probe.parse(good) is None
+          and probe.request_timeout_s == 30.0 and probe.limits == {"max_images": 4, "max_tools": 8, "max_messages": 100}
+          and all(type(v) is int for v in probe.limits.values()) and probe.cloud["providers"][provider]["max_inflight"] == 8
+          and "timeout_s" not in probe.cloud["providers"][provider], getattr(probe, "limits", None))
+    cfg = config.Config.load(path, use_overrides=False)
+    check("config.example.yaml: numbers keep their types (float for seconds, int for counts)",
+          type(cfg.request_timeout_s) is float and type(cfg.offline_after) is int and type(cfg.breaker["failures"]) is int
+          and type(cfg.admission["max_queue"]) is int and type(cfg.memory_pressure["polls"]) is int
+          and type(cfg.wol_cooldown_s) is float and type(cfg.score["warm"]) is float)
+    check("modes.score that is no mapping: Problem", failed(p := parsed(with_value(["modes", "score"], [1, 2])))
+          and "modes.score" in p.message, getattr(p, "message", p))
+    check("a model's price_per_m that is no mapping: Problem", failed(p := parsed(with_value(["models", model, "price_per_m"], 3)))
+          and "price_per_m" in p.message, getattr(p, "message", p))
+    mq = copy.deepcopy(base["mqtt"]) | {"port": "1883.0"}   # int("1883.0") raised in ha.py when MQTT started
+    probe = config.Config.__new__(config.Config)
+    probe._locate(path, False)
+    check("mqtt.port as numeric text loads as its number", probe.parse(with_value(["mqtt"], mq)) is None and probe.mqtt["port"] == 1883
+          and type(probe.mqtt["port"]) is int, getattr(probe, "mqtt", None))
+
+    # The file path as the operator sees it: --check prints the message instead of a traceback
+    for dotted, value, expect in (("router.request_timeout_s", "abc", "router.request_timeout_s: number expected"),
+                                  ("router.wol.cooldown_s", huge, "router.wol.cooldown_s: finite number expected")):
+        yaml.safe_dump(with_value(dotted.split("."), value), open(path, "w", encoding="utf-8"), allow_unicode=True)
+        rc = subprocess.run([sys.executable, os.path.join(HERE, "..", "router", "router.py"), "--check", path, "--pure"],
+                            capture_output=True, text=True, timeout=120)
+        check(f"router.py --check with {dotted} = {str(value)[:12]}: refused with the message, no traceback",
+              rc.returncode != 0 and expect in rc.stdout + rc.stderr and "Traceback" not in rc.stderr, (rc.stdout + rc.stderr)[-300:])
 
     # settings: coerce/apply return Problems
     locked = {"router": {"client_auth": {"mode": "enforce", "locked": True}}}
