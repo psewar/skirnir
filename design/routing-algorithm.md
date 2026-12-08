@@ -64,6 +64,7 @@ nach dem Ende                          free -> einmal prewarm (Grund quiet_end);
 ```
 Der Zustand steht in `/admin/state` (`nodes.<name>.quiet`) und im Journal (`quiet`, `quiet_end`); er lebt nur im
 Speicher, ein Router-Neustart beendet ihn.
+Misst ein Client über den Router, startet die befristete Freigabe (unten, ADR-0173) die Messruhe mit demselben `until`.
 
 Entladen mit Freigabe-Nachweis (Router 0.44.0, Agent 0.37.0, ADR-0148/0149, `router/skirnir_router/unload.py`): Der
 Agent meldet im Heartbeat `ollama_runners: {count, private_mib}`, die Runner-Prozesse im Prozessbaum seines Ollama-Kinds;
@@ -268,6 +269,38 @@ check after the answer (`before_request`/`after_request`, journal `context_trunc
 context fit on it should only fire near the boundary, where the estimate's error (real count up to 1.26 times the
 estimate) decides. `test/selftest_context_tiers.py` covers selection, refusal, explanation, images, cloud tiers and the
 configuration.
+
+### Temporary client grants for a measuring window (router 0.58.0, ADR-0173)
+
+The concrete-model check of a request (`auth.client_grant`, also behind every listing) takes the client's permanent
+`models` and, while one runs, its temporary grant (`grants.py`):
+
+```
+allowed(client, model, now) = model_granted(model, permanent models)
+                              or (grant(client) exists and now < grant.until and model_granted(model, grant.models))
+```
+
+The second line compares the time itself, so a grant authorizes nothing after `until` even before the tick
+(`grants.expire`, every second) writes its end. Roles are not part of a grant, and a concrete name always resolves to one
+local tier (`scheduler.resolve_tiers`), so the cloud checks (`cloud.request_block_reason`) never see a request that only a
+temporary grant allowed.
+
+```
+POST /admin/clients/{name}/temporary-grant {models, until, reason, quiet: [fp]}
+  check   client configured (404), not inference: false (409), expose_concrete_models on (409),
+          body: only these fields, until/reason as the quiet, models a list of concrete local names (400),
+          each fp approved and active (404/409)
+  record  temporary_grants.json with the new grant; not writable -> 503, nothing changed
+  act     grant (replaces a running one, keeps since), audit + journal temporary_grant,
+          quiet.start(node, until, reason) for each fp
+end       until passed (tick) -> expired; DELETE -> revoked (never refused, quiet left to its own end);
+          client gone (tick) -> client_removed; each: audit + journal temporary_grant_end, record rewritten
+start     grants.end_after_restart(): each grant in the record -> temporary_grant_end why router_restart, record emptied;
+          nothing is restored
+```
+
+`test/selftest_temporary_grants.py` covers the accepted call, every refusal, the combination with the permanent
+setting, the ends and a restart in a new process.
 
 ## 3. Weiterleitung
 

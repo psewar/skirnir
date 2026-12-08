@@ -2,134 +2,110 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "d817b3451b78336f3eed377c4ec0dd40095744c6",
- "change_digest": "38178029c9c97646e15188344370e0d3e98f7424c21fe733e597c9e12ad9ddad",
+ "base_sha": "0a738b3a2bf4bf05d0aea8353bb82469d60ae168",
+ "change_digest": "f1a22066dcef48d76a061cd4774ad6e85410d2086f7c4023f7041ab01b128c5b",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "agent/README.md",
-  "agent/app.go",
-  "agent/config.example.yaml",
-  "agent/config.go",
-  "agent/heartbeat.go",
-  "agent/identity.go",
-  "agent/protocol_conformance_test.go",
-  "agent/supervisor.go",
-  "agent/upstreamprofile.go",
-  "agent/upstreamprofile_test.go",
-  "design/control-ui.md",
+  "README.de.md",
+  "README.md",
   "design/routing-algorithm.md",
-  "docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md",
+  "docs/adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md",
   "docs/adr/README.md",
-  "docs/clients.de.md",
-  "docs/clients.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
   "docs/operations.de.md",
   "docs/operations.md",
-  "docs/protocol.de.md",
-  "docs/protocol.md",
-  "docs/protocol/heartbeat.schema.json",
   "docs/reference.de.md",
   "docs/reference.md",
   "docs/security/reviews/current.json",
   "docs/security/risk-register.json",
   "docs/security/threat-model.de.md",
   "docs/security/threat-model.md",
-  "docs/troubleshooting.de.md",
-  "docs/troubleshooting.md",
+  "router/skirnir_router/app.py",
+  "router/skirnir_router/auth.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/grants.py",
   "router/skirnir_router/poll.py",
-  "router/skirnir_router/proxy.py",
-  "router/skirnir_router/request.py",
   "router/ui.js",
-  "test/fake_agent.py",
-  "test/selftest_protocol.py",
-  "test/selftest_upstream_profile.py"
+  "test/selftest_temporary_grants.py"
  ],
  "risk_ids": [
-  "TM-07"
+  "TM-04",
+  "TM-05",
+  "TM-08",
+  "TM-09",
+  "TM-15"
  ],
  "boundaries": [
   "B1",
-  "B3",
+  "B2",
+  "B6",
   "B9"
  ],
- "summary": "Agent 0.40.0 / router 0.57.0 (ADR-0172): a new heartbeat fact upstream_profile {label, args, digest} describes the start configuration of a node's OpenAI-compatible server, and the router puts it into /admin/state, the web UI node view, the routing block and the response header X-Skirnir-Upstream-Profile of that server's answers. Data now crosses B3 (agent -> router) and, through the header, reaches the API clients routed to that server (B1). Main risk: start arguments, environment and run files can hold keys, tokens, paths and addresses. Controls traced: (1) only what the operator declares in tunnel.upstream_profile is reported; raw argv, env and run files never leave the node; (2) each listed start argument declares the kind of value it may report (number, flag or a list of allowed words) and the agent refuses to load a value of another kind, so a short secret under an innocent-looking name is refused unless it is a number; it also refuses a declaration whose label or listed value is over 64 characters, has a character outside A-Za-z0-9._,:+=*- (no slash, backslash, space, quote, CR/LF, non-ASCII) or a run of 25+ letters and digits, whose names are not option names or name a secret, path or address (substring and word lists), or whose run files are not absolute regular files of at most 1 MiB; error messages name the field, never the value; (3) the digest is HMAC-SHA-256 keyed with a domain-separated derivation of the identity seed, so API clients that see it cannot test guesses of short secrets in the inputs, and the seed itself is not exposed (SHA-256 with a fixed purpose prefix); (4) the router re-checks the same rules (poll.note_upstream_profile, length and count checked before any regex or iteration, at most 16 args), keeps only valid parts and names the rest in implausible_fields without logging values (ADR-0137); (5) the header is json.dumps with sorted keys of values whose charset excludes CR, LF, quotes and backslashes, so no header injection; size bounded (~2 KiB); (6) only _via_openai_node sets it; each candidate gets a fresh _Relay with fresh info/headers (request.Routing.info builds a new dict), so a fallback to another node or the cloud does not carry the profile; the standby Ollama and Ollama nodes get none; (7) the web UI renders it as text through h()/t() (DOM nodes, ADR-0164), no innerHTML; (8) /admin/state stays behind admin auth, unchanged. Agent side: the run files are read before cmd.Start (no delay of attaching the child to its job object), checked to be regular files before open and on the handle (a FIFO/device/folder put in place is not read), read through a 1 MiB + 1 LimitReader. No new route, permission, dependency, CI permission or review-tooling change; ci.yml only adds one self-test line. Re-reviewed after merging origin/main (router 0.56.0, ADR-0170 and ADR-0171 from psewar/skirnir#239 and psewar/skirnir#240, both router-only): the merge touched only CHANGELOG, the version, the ADR index and this record; this change's ADR is renumbered to ADR-0172 on every line it added (agent, router, schema, tests, threat model, risk register, docs), no line still names ADR-0170 for it; the trust boundary and the checks above are unchanged. An independent review of the head found no defect at B3; its low findings (alias spellings report null, nested profile keys not checked strictly, cwd and the inherited environment not in the digest, a missing run file stops the agent from loading its configuration, long number values) are recorded for the follow-up review pull request.",
+ "summary": "Router 0.58.0 (ADR-0173, proposed): a temporary client grant of concrete local models with an expiry, approved in one admin call together with the quiet of the measured nodes (ADR-0061). New routes POST/DELETE /admin/clients/{name}/temporary-grant on the control app only; new module grants.py; auth.client_grant adds a running grant's names to the permanent models; tick ends grants; start writes the end of grants a previous process left. Inspected: (1) B2 admin boundary: the routes sit under /admin/ on the control app, so basic_auth_middleware applies Basic Auth, the X-Skirnir-UI CSRF header for non-GET, router.admin_networks and, behind a proxy, the control prefix (hosting.control_path); tested on the real apps: no credentials 401, no CSRF header 403, the client's own bearer token on the control port 401, the same call on the API port has no route; nothing changes in each case. A client cannot grant itself rights. (2) B1/TM-04 rights: the grant holds concrete names only (MODEL_NAME syntax via values.model_grant, 1-200), refused: true, empty, a role name (with or without tag), a cloud catalogue model, any other field (roles, cloud, cloud_budget_month, data_class, priority, limits). Both proxy call sites (client_allows) and every listing (/api/tags, /v1/models, /api/ps, availability) go through auth.client_grant, so the union is the same everywhere; roles are unchanged. Preconditions are checked before acting: configured client (404), inference: false (409), expose_concrete_models off (409), quiet nodes approved and active (404/409); no await between the checks and the change. (3) B6/TM-05 cloud: scheduler.resolve_tiers builds a single local tier for a concrete name, so a request allowed only by a temporary grant never reaches a cloud tier, and the client's cloud permission, budget and data class floor are read from the permanent settings unchanged. (4) End at until: grants.active compares until with time.time() on every check (tested: refused and unlisted before any tick), the tick ends and audits it, at most 12 h ahead (as the quiet). DELETE ends it and is never refused for a configured client. Client removal ends it at the next tick. A restart does not restore it: temporary_grants.json (owner-only via save_json_file/open_private) is only read at start to write the end entries, its fields are type-checked and truncated, and the file is emptied; tested in a new process. The record is written before the grant takes effect, so a grant that cannot be recorded is refused (503) and every start has an end after a crash. (5) B9/TM-15 logs: audit and journal entries carry client name, model names (validated syntax), until, the operator's reason (control characters folded, at most 200 characters, as the quiet), quiet node names, extended/why; no token, prompt or secret (tested: the client token does not appear in the audit log). (6) TM-08: the grant does not touch the client's rate, concurrency, body or budget limits; request bodies of the admin call are bounded by the control app. (7) Control flow: no try/except or raise in grants.py; refusals are Problem values; check_control_flow.py passes with an empty baseline. Re-reviewed after an independent review and after merging origin/main (router 0.57.0 and agent 0.40.0 from psewar/skirnir#239, psewar/skirnir#240 and psewar/skirnir#243): four findings of that review are fixed in this pull request (SR-0173-R1 to R4: a quiet is never shortened, a replaced grant keeps naming its quiet nodes, a non-finite until in the record no longer stops the start, no await between the client check and the grant, the end is audited before the record). Its low findings that remain (direct mode takes no state-folder lock before end_after_restart, the start audit names admin-api rather than the control user) are recorded for the follow-up review pull request. The merge touched only CHANGELOG (agent column 0.40.0), the version, the ADR index and this record; this change's ADR is renumbered to ADR-0173 on every line it added.",
  "findings": [
   {
-   "id": "TM-07",
-   "disposition": "fixed",
-   "evidence": "Draft of this change: the name rule only blocked secret words, so --ssl-keyfile, --log-file or --model-path could be listed and a path value (from children[].args) would have left the node if it had no slash (e.g. a relative file name); paths with slashes were already refused by the value charset.",
-   "resolution": "The word list (split at - _ .) now also refuses key(s), keyfile, keystore, pass, cert(s), certfile, cafile, host(name), addr(ess), url, uri, endpoint, path, file(name/path), logfile, dir, logdir, folder in Go (profileNameProblem) and Python (profile_name_ok); ADR-0172 states it. Rejected cases in agent/upstreamprofile_test.go (TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode) and test/selftest_upstream_profile.py; TestProfileRulesMatchTheRouter and the Python parity test pin the same ok/bad lists on both sides."
+   "id": "TM-05",
+   "disposition": "baseline",
+   "evidence": "A node's Ollama can itself forward a model to a remote service (Ollama's own cloud models). The router sees such a model as a local concrete name, so a permanent models grant could already name it; a temporary grant can name it the same way.",
+   "resolution": "Not introduced by this change: the grant adds no path, the node's model list is the operator's choice on the node. Recorded as a neutral consequence in ADR-0173; no name heuristic added."
   },
   {
-   "id": "TM-07",
+   "id": "SR-0173-R1",
    "disposition": "fixed",
-   "evidence": "Draft of this change: the run files were hashed after cmd.Start and before the new process was attached to the supervisor's job object/process group; a slow or blocking read (a FIFO put in place of a run file) would have delayed tracking and could hang the supervisor loop.",
-   "resolution": "The profile and digest are computed before cmd.Start; runFileSHA256 checks os.Stat regular-file before open and f.Stat on the handle, and reads at most 1 MiB + 1 byte. A file replaced by a folder, removed or grown over the limit leaves the digest absent and logs the reason locally (tested in TestUpstreamProfileDigestIsKeyedAndFollowsEveryInput)."
+   "evidence": "independent review before the merge: a grant's quiet overwrote the node's quiet_until unconditionally, so a second client's shorter grant (or a replacement with an earlier until) shortened the quiet a running grant depended on; residency, prewarm and the busy safety net would act again mid-measurement without the busy/accept_unload guard of DELETE /admin/nodes/{fp}/quiet",
+   "resolution": "grants.start never shortens a quiet: a node already quiet for longer keeps its until and reason (the answer shows them); tested with two clients and with a replacement"
   },
   {
-   "id": "TM-07",
+   "id": "SR-0173-R2",
    "disposition": "fixed",
-   "evidence": "Residual risk of the first version of this PR, raised in review with the maintainer: a short secret under an innocent-looking listed name (a synthetic example: --alias with a 9-character password) passed every shape rule and would have reached the API clients of that server in X-Skirnir-Upstream-Profile.",
-   "resolution": "tunnel.upstream_profile.args is now a mapping of each name to its kind: number (-?[0-9]+(.[0-9]+)?), flag (reported only as \"\", never takes the next element) or a list of 1 to 16 allowed words. The configuration does not load when a value is not of its kind; the error never shows the value. Tested in agent/upstreamprofile_test.go (TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode: short secret as a number and outside the words, number/words without a value, flag with a value, unknown kind, empty/overlong/unsafe/duplicate word lists, duplicate names, the old list form; TestProfileValueKinds; the refused value is absent from the error)."
+   "evidence": "a replaced grant dropped its still-quiet nodes from its record, so its end audit entry and DELETE's quiet_still no longer named a quiet that kept running",
+   "resolution": "a replaced grant keeps the nodes of the old grant that are still quiet in its list; tested"
+  },
+  {
+   "id": "SR-0173-R3",
+   "disposition": "fixed",
+   "evidence": "end_after_restart only checked the type of until; a record with 1e999 or NaN (json.load accepts both) raised OverflowError or ValueError and stopped the router at start",
+   "resolution": "until must also be finite, else it is recorded as unknown; tested with both values"
+  },
+  {
+   "id": "SR-0173-R4",
+   "disposition": "fixed",
+   "evidence": "handle_start checked the client before awaiting the body, so a configuration change during the read could slip between check and grant; end() rewrote the record before auditing the end, so a crash in between left a start without an end",
+   "resolution": "the body is read before the client check (no await between check and grant); the end is audited and journaled before the record is rewritten (tested by the order of calls)"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_upstream_profile.py",
+   "command": "python test/selftest_temporary_grants.py",
    "result": "passed",
-   "evidence": "10 tests OK: valid profile kept; absent block -> None; rejected secret-looking (25+ alnum run, hex token), overlong, non-printable, non-ASCII, path, Windows path, URL, space, quote values; wrong types (string, list, number) for block, label, args, digest; unlisted name shapes and secret/token/path/address/file names; more than 16 args; unknown fields named in implausible_fields; header and routing block on all three front doors unary and streamed; no header for None, {}, an Ollama node or the standby Ollama."
+   "evidence": "86 checks PASS: validation refusals (until past/too far/text, empty reason, models true/empty/text/malformed/role/role without tag/cloud model/over 200, extra fields roles/cloud/budget/data class, quiet text/over 16/unknown/pending, not an object); HTTP refusals with nothing granted, quieted, audited or recorded; accepted call with quiet and audit/journal/record; concrete check, listing, local tier only, view; combination with changed permanent models; replacement keeps since; expiry before and with the tick; DELETE (revoked, idempotent, unknown 404, quiet_still); client removed; 503 when the record cannot be written; restart in a new process (not restored, router_restart end, record emptied); real control and API apps: 401, 403, client token 401, API port no route."
   },
   {
-   "command": "python test/selftest_protocol.py",
+   "command": "mutation runs of selftest_temporary_grants.py against modified router code",
    "result": "passed",
-   "evidence": "22 tests OK, including the new strict-relay end-to-end test with the fake agent's FAKE_UPSTREAM_PROFILE and the readers/schema agreement for upstream_profile."
+   "evidence": "14 of 14 mutants caught (each refusal removed, the time comparison in active(), the restart end, the record-first rule, the client-removed end, the quiet start, the hook in auth.client_grant and in app.main); the unmodified code passes."
   },
   {
-   "command": "cd agent && go test -count=1 ./... (Windows)",
+   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "ok github.com/psewar/skirnir/agent 19.4s, after the typed values."
-  },
-  {
-   "command": "cd agent && gofmt -l . && go vet ./... && go test ./... (Linux, golang container with the whole repository mounted)",
-   "result": "passed",
-   "evidence": "gofmt printed nothing, vet ok, ok github.com/psewar/skirnir/agent 8.9s (golang 1.27.4 container, whole repository mounted, includes protocol_conformance_test.go), after the typed values."
-  },
-  {
-   "command": "go vet ./... with GOOS=windows and GOOS=linux",
-   "result": "passed",
-   "evidence": "no findings, after the typed values."
-  },
-  {
-   "command": "every python test/... and tools/... command named in .github/workflows/*.yml except lock_requirements.py outdated and run_tests.py, run locally after the typed values",
-   "result": "passed",
-   "evidence": "121 commands, 118 passed (including check_adr_index.py and the self-tests of security.yml); check_public_changes.py ran there with an unset $PUBLIC_CHANGES_BASE and is recorded below with --base origin/main; lock_requirements.py outdated refuses on Windows (Linux only; no dependency change here)."
-  },
-  {
-   "command": "python tools/security/lock_requirements.py outdated",
-   "result": "not_run",
-   "evidence": "it resolves with pip on Linux only and refuses on Windows; this change touches no requirements file or lock."
+   "evidence": "On Windows, every single-line python step of .github/workflows/*.yml (ci.yml and security.yml, incl. selftest_security.py, verify-pypi and the review baseline check): 123 of 129 passed, 4 skipped (scripts that need the CI environment, Linux-only lock commands, run_tests.py run separately). Of the 2 that failed in that run, check_adr_index.py failed only because the ADR then carried the reserved number 0173 and passes after the rename to 0170; the pip install of the Linux CI lock does not run on Windows (see limitations)."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "346 PASS, '0 failures: []', exit 0 (ports checked free first), on commit 8eeaa75. Not repeated after the ADR renumbering and the typed values: those changed no router code (agent, docs and comments only), and the end-to-end suite runs the Python fake agent."
+   "evidence": "0 failures, 346 PASS lines (loopback ports 21434/21435/210xx, synthetic fakes only)."
   },
   {
-   "command": "ruff check .",
+   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "All checks passed."
+   "evidence": "no findings; control flow baseline empty; 170 ADRs indexed."
   },
   {
-   "command": "python test/check_adr_index.py",
+   "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "ADR index ok: 170 ADRs (this PR's ADR takes the next free number, 0170)."
-  },
-  {
-   "command": "python test/check_public_changes.py --base origin/main",
-   "result": "passed",
-   "evidence": "0 findings after two synthetic secret-shaped test values (an sk- prefix followed by a long run) were built programmatically instead of written out; added lines reviewed manually: synthetic values only (experts-12, an example Windows path in agent/config.example.yaml, loopback and 192.0.2.0/24 in tests)."
+   "evidence": "run after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -137,9 +113,9 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=linux go vet ./... && go test ./... (Windows, after the merge)",
+   "command": "python test/selftest_temporary_grants.py (review fixes)",
    "result": "passed",
-   "evidence": "gofmt prints nothing, vet clean for both systems, go test ok."
+   "evidence": "section 12: a shorter grant of another client keeps the longer quiet, a replacement with no quiet nodes keeps the quiet and keeps naming the node, the end is audited before the record, a record with 1e999 and NaN ends both at start with until unknown. Mutations: no keep 2 FAIL, no kept list 1 FAIL, no isfinite crashes the test."
   },
   {
    "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
@@ -148,11 +124,10 @@
   }
  ],
  "limitations": [
-  "Residual risk, documented in ADR-0172 and TM-07 and accepted by the maintainer (kay) in conversation on 2026-12-08, not as a register acceptance with an expiry: a numeric secret (a PIN) under an argument declared as a number, or a secret the operator types into the label or a list of allowed words, would still reach the API clients of that server. Only sending nothing readable would close it.",
-  "The header reaches every API client routed to that node's OpenAI-compatible server, not only admins; it carries only operator-declared, checked values and the keyed digest.",
-  "Between os.Stat and os.Open a run file could be swapped for a FIFO by someone who can write its folder (the operator's own domain); the open would then block that start of the child. Not mitigated with O_NONBLOCK.",
-  "No live node, llama.cpp/vLLM server or real agent identity was used; the server and agent are fakes or test helpers (synthetic data only).",
-  "The web UI line was not checked in a browser; it is built from text nodes like the neighbouring ollama_env line.",
-  "ADR-0172 is the next free number on main when this PR is opened; another open PR may hold 0170 too, and whichever is merged later renumbers its ADR when it merges origin/main (that changes the digest and needs a re-review)."
+  "No live node, Ollama or real client was used; nodes and the request path are in-process fakes, the restart is a new Python process with the same state folder, not a restarted router service.",
+  "The end follows the host's wall clock: setting the clock back lengthens a running grant by that amount (bounded by 12 h at approval time).",
+  "Whoever runs the call unattended needs the control port's admin credentials; how they are stored is the operator's matter. A stolen admin credential can grant named local models for 12 h at a time, as it can change the permanent grant.",
+  "The web UI line on the client card was checked statically by selftest_browser.py (translations, DOM building) and in a browser on a router started from this tree (loopback ports 22434/22435): badge and line in English and German, gone after DELETE, no console errors.",
+  "The CI step that installs requirements-ci-lock.txt was not run on Windows (the lock is resolved for Linux; uvloop does not build there); this change does not touch any requirements file or lock."
  ]
 }

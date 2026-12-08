@@ -69,6 +69,38 @@ every role and with cloud tiers allowed; narrow it in its card in the Clients ta
 client from `config.yaml`. The **Try** button uses the
 internal identity `skirnir-ui`, which is only valid from localhost.
 
+### Temporary grants for a measuring window
+
+A client that measures candidate models for a few hours (a model test bench at night) does not need them in its
+permanent `models`. One admin call on the control port grants the named concrete models until a given time and quiets
+the measured nodes for the same window (since router 0.58.0, [ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)):
+
+```
+POST /admin/clients/<name>/temporary-grant
+{"models": ["candidate-a:7b", "candidate-b:14b"], "until": <epoch seconds>, "reason": "night run 7", "quiet": ["<node fingerprint>"]}
+```
+
+- `models`: 1 to 200 concrete model names, added to the client's permanent `models` while the grant runs; the listings
+  show them too. Refused: `true`, an empty list, a role, a cloud catalogue model, and every other field. Roles, cloud
+  permission, cloud budget, data class and limits stay as configured, and a concrete name is always served by a local
+  node, so the grant never reaches a cloud tier.
+- `until` (at most 12 h ahead) and a non-empty `reason` as for the quiet of a node
+  ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md)); `quiet` (optional) lists up to 16 node fingerprints
+  that are quiet until the same time with the same reason. A quiet is never shortened: a node already quiet for longer
+  (another grant, a measurement) keeps its end, which the answer shows; a replaced grant keeps naming its nodes that
+  are still quiet.
+- Everything is checked first; on a refusal nothing changes: 404 unknown client or node, 409 a client with
+  `inference: false`, `expose_concrete_models` off or a node not approved and active, 400 for the body, 503 when the
+  state folder cannot record the grant. A second call replaces the grant and keeps its start (`extended: true`); the
+  answer names models the client already has permanently (`already_permanent`).
+- It ends by itself at `until` (an expired grant authorizes nothing, and the end is written within a second), with
+  `DELETE /admin/clients/<name>/temporary-grant` (never refused; the quiet keeps its own end and is listed in
+  `quiet_still`), when the client is removed, and with a router restart: it is not restored.
+- Start and end are entries in the audit log and the decision journal: `temporary_grant` and `temporary_grant_end` with
+  `why` (`expired`, `revoked`, `client_removed`, `router_restart`). `/admin/state` shows the running grant under
+  `client_auth.clients.<name>.temporary_grant`, the client card in the web UI with its end time. The record
+  `temporary_grants.json` in the state folder only makes sure the end is written after a crash.
+
 ## Roles and tiers
 
 ```yaml

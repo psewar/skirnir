@@ -47,7 +47,9 @@ optional model reviews are advisory and require an explicitly configured endpoin
 - **Cloud as a tier.** OpenAI, Anthropic and other OpenAI-compatible providers (for example Mistral) can sit as the last (or
   first) tier of a role, with data classes, credential scan, monthly budget and an egress allowlist. By default nothing goes to
   the cloud.
-- **Client identities** on the inference port (Bearer, Basic, source IP), role and model locks, rate limit, audit log.
+- **Client identities** on the inference port (Bearer, Basic, source IP), role and model locks, rate limit, audit log;
+  temporary grants of concrete models for a measuring window, together with the quiet of the nodes
+  ([docs/configuration.md](docs/configuration.md#temporary-grants-for-a-measuring-window)).
 - **Observable:** Prometheus endpoint with problems as alertable metrics, usage per day and client, decision log, Home
   Assistant device via MQTT discovery, web UI with a start page of what needs attention, a link for every node, client,
   role and problem, live charts, catalogue, role editor, playground and load test.

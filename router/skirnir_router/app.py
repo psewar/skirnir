@@ -13,7 +13,7 @@ import sys
 from aiohttp import ClientSession, web
 
 from . import admin, agentupdate, anthropic_api, auth, cloud, config, ha, metrics, nodes, ollamaupdate, openai_api, perf, poll, proxy, registry, state
-from . import decision, fallback_observation, memory, quiet, rerank, session_api, context_ops
+from . import decision, fallback_observation, grants, memory, quiet, rerank, session_api, context_ops
 from .unexpected import unexpected_error_middleware
 from . import hosting, posture, process_view
 from . import browser_headers
@@ -98,6 +98,8 @@ def build_apps():
     ctl.router.add_get("/admin/roles", admin.handle_roles)   # 0.43.1: role -> model@context, read only (ADR-0147)
     ctl.router.add_put("/admin/config", admin.handle_config_put)
     ctl.router.add_post("/admin/clients/{name}/token", admin.handle_client_token)   # Clients tab: new secret (plaintext shown once)
+    ctl.router.add_post("/admin/clients/{name}/temporary-grant", grants.handle_start)   # 0.58.0: measuring window (ADR-0173)
+    ctl.router.add_delete("/admin/clients/{name}/temporary-grant", grants.handle_end)
     ctl.router.add_post("/admin/try", admin.handle_try)
     ctl.router.add_post("/admin/loadtest", admin.handle_loadtest)
     ctl.router.add_post("/admin/decide", admin.handle_decide)            # Decision Engine direkt fragen (UI, Auswertung)
@@ -191,6 +193,7 @@ async def main(cfg_path):
     n_dec = state.decisions_load()
     if n_dec:
         log.info("decision journal: %d entries taken from events.jsonl", n_dec)
+    grants.end_after_restart()   # ADR-0173: a temporary grant is not restored; its end goes into the audit log
     cloud.setup()
     state.SESSION = ClientSession()
     api, ctl = build_apps()
