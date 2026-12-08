@@ -106,6 +106,20 @@ node_findings           NUM_PARALLEL > 1 and a local tier's model on the node wi
                         -> posture ollama_parallel_large_context (info, risk performance), logged once per change
 ```
 
+Profile of an OpenAI-compatible server (router 0.57.0, agent 0.40.0,
+[ADR-0172](../docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)):
+```
+upstream_profile        heartbeat: {label, args {name: value | null}, digest} as declared in the agent's
+                        tunnel.upstream_profile, from the upstream child's last start; absent = None (unknown)
+note_upstream_profile   keeps label, each argument and digest only when they follow the agent's rules (value <= 64
+                        chars of [A-Za-z0-9._,:+=*-], no run of 25+ letters/digits; name -x/--name <= 48 chars, not
+                        naming a secret, path or address; <= 16 args; digest 16 hex); else upstream_profile in
+                        implausible_fields
+X-Skirnir-Upstream-Profile  compact JSON (sorted keys) of node.upstream_profile on answers of the node's
+                        OpenAI-compatible server (_via_openai_node), the same object as routing.upstream_profile;
+                        none on the standby Ollama, on Ollama nodes or when the profile is None or {}
+```
+
 ## 2. Auswahl pro Anfrage
 
 Eingang: `POST /api/chat | /api/generate | /api/embed`, Body mit `model`, optional

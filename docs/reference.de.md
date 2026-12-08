@@ -161,6 +161,32 @@ Anfrage wartet, bis das Modell geladen ist, höchstens drei Minuten. Der Agent m
 *startend* statt als nicht erreichbar, und sein Home-Assistant-Gerät nimmt geladene Modelle und Grafikspeicher aus dieser
 Meldung. Ohne `upstream_child` behält ein busy Knoten sein Modell und wird nur übersprungen.
 
+**Welche Konfiguration der Server fährt** (Agent 0.40.0, Router 0.57.0,
+[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): Derselbe Server kann mit einem Experten-Budget oder mit allen
+Experten laufen, mit anderem Kontext oder Cache-Typ, und keine Antwort sagt, womit. Mit `tunnel.upstream_profile` meldet der
+Agent, was Sie angeben, und jede Antwort des Servers trägt es als `X-Skirnir-Upstream-Profile` ([Clients](clients.de.md)):
+
+```yaml
+tunnel:
+  upstream_child: strata
+  upstream_profile:                      # ohne den Block aus; {} = nur der Digest
+    label: experts-12                    # Ihr Name für diese Konfiguration
+    args: [--n-cpu-moe, --ctx-size]      # Startargumente des Kindes, deren Werte gemeldet werden
+    run_files: ['D:\models\strata\run.yaml']   # Inhalt zählt in den Digest, verlässt den Knoten nie
+```
+
+`args` nimmt bis zu 16 Namen (`-x` oder `--name`); der Agent liest ihre Werte aus den `args` des Kindes (`--name wert`
+oder `--name=wert`, der letzte zählt; `""` = ohne Wert angegeben, `null` = nicht angegeben). `run_files` nimmt bis zu 8
+absolute Pfade von Dateien mit höchstens 1 MiB. Der Digest ist ein HMAC über Befehl, Argumente, `env` des Kindes und diese
+Dateien, mit einem aus der Identität des Agenten abgeleiteten Geheimnis: Er ändert sich mit jeder Änderung der
+Konfiguration, auch wenn Sie das Label vergessen, und verrät nichts. **Die Konfiguration lädt nicht**, wenn ein Label oder
+Wert länger als 64 Zeichen ist, etwas anderes als `A-Z a-z 0-9 . _ , : + = * -` enthält (Schrägstrich, Backslash,
+Leerzeichen oder Anführungszeichen: ein Pfad, eine URL oder Adresse) oder mehr als 24 Buchstaben und Ziffern am Stück (ein
+Schlüssel oder Token), oder wenn ein aufgeführter Name ein Geheimnis, einen Pfad oder eine Adresse nennt (`--api-key`,
+`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): Das verließe den Knoten. Einen solchen Namen weglassen und das
+Wichtige im Label sagen. Ein Schalter ohne Wert direkt vor einem Positionsargument läse dieses als seinen Wert; ihn als
+`--schalter=wert` oder nach den Positionsargumenten schreiben.
+
 **Ersatz-Ollama während eines Spiels** (Router 0.12.0, Agent 0.23.0): Solange der Server angehalten ist, hat der Knoten
 nichts anzubieten, nicht einmal ein kleines `busy_ok`-Modell wie das des Sprachassistenten. Mit `tunnel.upstream_fallback`
 startet der Agent an seiner Stelle ein Ollama-Kind, sobald der Server gestoppt ist, und schickt die Anfragen des Tunnels

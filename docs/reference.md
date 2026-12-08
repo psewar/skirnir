@@ -166,6 +166,31 @@ the model is loaded, up to three minutes. The agent reports the server as *held*
 its Home Assistant device takes loaded models and GPU memory from that report. Without `upstream_child` a busy node keeps
 its model and is only skipped.
 
+**Which configuration the server runs** (agent 0.40.0, router 0.57.0,
+[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): the same server can run with an expert budget or with all
+experts, another context or cache type, and no answer says which. With `tunnel.upstream_profile` the agent reports what
+you declare, and every answer of the server carries it as `X-Skirnir-Upstream-Profile` ([clients](clients.md)):
+
+```yaml
+tunnel:
+  upstream_child: strata
+  upstream_profile:                      # off without the block; {} = the digest alone
+    label: experts-12                    # your name for this configuration
+    args: [--n-cpu-moe, --ctx-size]      # start arguments of the child whose values are reported
+    run_files: ['D:\models\strata\run.yaml']   # content counts into the digest, never leaves the node
+```
+
+`args` takes up to 16 names (`-x` or `--name`); the agent reads their values from the child's `args` (`--name value` or
+`--name=value`, the last one counts; `""` = given without a value, `null` = not given). `run_files` takes up to 8 absolute
+paths of files of at most 1 MiB. The digest is an HMAC over the child's command, arguments, `env` and those files, keyed
+with a secret derived from the agent's identity: it changes with every change of the configuration, also when you forget
+the label, and reveals nothing. **The configuration does not load** when a label or value is longer than 64 characters,
+holds anything but `A-Z a-z 0-9 . _ , : + = * -` (a slash, backslash, space or quote: a path, URL or address) or a run of
+more than 24 letters and digits (a key or token), or when a listed name names a secret, path or address (`--api-key`,
+`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): that would leave the node. Leave such a name out and say what
+matters in the label. A flag without a value right before a positional argument would read that argument as its value;
+write it as `--flag=value` or after the positional arguments.
+
 **Standby Ollama during a game** (router 0.12.0, agent 0.23.0): while the server is held, the node has nothing to serve,
 not even a small `busy_ok` model such as the voice assistant's. With `tunnel.upstream_fallback` the agent starts an Ollama
 child in its place once the server has stopped and sends the tunnel's requests there:

@@ -68,7 +68,18 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   # upstream_child: strata                      # nur mit upstream_api: openai - das Kind, das den Server betreibt. Dann haelt
   #                                             #   der Router ihn an, wenn der Knoten busy wird (Spiel), und startet ihn
   #                                             #   wieder, wenn er frei ist oder eine Anfrage das Modell braucht.
-  # routes:                                    # optional: weitere lokale Dienste nach Pfad; ohne routes geht alles an upstream
+  # upstream_profile:                           # 0.40.0 (ADR-0172), nur mit upstream_child: welche Konfiguration der Server
+  #                                             #   hat, im Heartbeat; der Router zeigt sie je Knoten und als Header
+  #                                             #   X-Skirnir-Upstream-Profile an dessen Antworten. Ohne Block nichts; {} = nur Digest
+  #   label: experts-12                         #   eigener Name, bis 64 Zeichen aus A-Z a-z 0-9 . _ , : + = * -
+  #   args: [--n-cpu-moe, --ctx-size]           #   Startargumente des Kindes, deren Werte gemeldet werden (bis 16); null = nicht
+  #                                             #   gesetzt. Namen mit key/token/secret/pass/auth/host/url/path/file/dir laedt
+  #                                             #   die Config nicht, ebenso Werte mit / \ Leerzeichen, Anfuehrungszeichen
+  #                                             #   oder mehr als 24 Buchstaben/Ziffern am Stueck (Pfad, Adresse, Schluessel)
+  #   run_files: ['D:\models\server\run.yaml']  #   absolute Pfade (bis 8, je hoechstens 1 MiB): ihr Inhalt zaehlt in den Digest,
+  #                                             #   verlaesst den Knoten aber nie. Digest = HMAC ueber Befehl, args, env und
+  #                                             #   diese Dateien mit einem Schluessel aus der Agent-Identitaet
+  # routes:                                   # optional: weitere lokale Dienste nach Pfad; ohne routes geht alles an upstream
   #   - name: rerank                            #   Schluessel im Heartbeat-Feld routes: {rerank: {up, reason}}
   #     path: /rerank                           #   exakter Pfadvergleich (ohne Query)
   #     methods: [POST]                         #   andere Methoden beantwortet der Agent mit 405
