@@ -68,7 +68,7 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   # upstream_child: strata                      # nur mit upstream_api: openai - das Kind, das den Server betreibt. Dann haelt
   #                                             #   der Router ihn an, wenn der Knoten busy wird (Spiel), und startet ihn
   #                                             #   wieder, wenn er frei ist oder eine Anfrage das Modell braucht.
-  # upstream_profile:                           # 0.40.0 (ADR-0170), nur mit upstream_child: welche Konfiguration der Server
+  # upstream_profile:                           # 0.40.0 (ADR-0172), nur mit upstream_child: welche Konfiguration der Server
   #                                             #   hat, im Heartbeat; der Router zeigt sie je Knoten und als Header
   #                                             #   X-Skirnir-Upstream-Profile an dessen Antworten. Ohne Block nichts; {} = nur Digest
   #   label: experts-12                         #   eigener Name, bis 64 Zeichen aus A-Z a-z 0-9 . _ , : + = * -

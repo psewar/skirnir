@@ -1093,7 +1093,7 @@ function viewNode(name) {
         [t('Schlaf'), n.power === 'asleep' ? t('schläft seit {t} (vom Agenten gemeldet)', { t: when(n.power_since) }) : n.power || '–'],
         [t('Messruhe'), n.quiet ? t('Messruhe bis {u} ({r}): kein Entladen, kein Vorwärmen', { u: when(n.quiet.until), r: n.quiet.reason || '' }) : '–'],
         [t('Verbindung'), [n.tunnel ? t('Tunnel') : 'HTTP', n.tls ? ' · TLS' : '', ' · Ollama ' + (n.ollama_source || '?'), n.heartbeat_age_s != null ? ' · ' + t('Heartbeat {a}', { a: ago(n.heartbeat_age_s) }) : '']],
-        // the declared configuration of the node's OpenAI-compatible server (ADR-0170): label, listed start arguments
+        // the declared configuration of the node's OpenAI-compatible server (ADR-0172): label, listed start arguments
         // (null = not given, '' = given without a value) and the keyed digest; null = the agent reports none
         n.upstream_profile ? [t('Server-Profil'), [n.upstream_profile.label || null,
           ...Object.entries(n.upstream_profile.args || {}).map(([k, v]) => v === null ? `${k} ${t('nicht gesetzt')}` : v === '' ? k : `${k}=${v}`),

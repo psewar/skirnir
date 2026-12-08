@@ -473,7 +473,7 @@ class FakeAgentEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(node.gpu_present)
 
     async def test_an_upstream_profile_passes_the_strict_relay_and_reaches_the_node(self):
-        # agent 0.40.0 (ADR-0170): the declared profile of the OpenAI-compatible server, checked against the schema in
+        # agent 0.40.0 (ADR-0172): the declared profile of the OpenAI-compatible server, checked against the schema in
         # the relay and kept by the router as reported
         profile = {"label": "experts-12", "args": {"--cache-type-k": None, "--flash-attn": "", "--n-cpu-moe": "12"},
                    "digest": "3f2a9c1b7d4e5f60"}

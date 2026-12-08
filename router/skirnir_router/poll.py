@@ -845,7 +845,7 @@ def note_ollama_env(node, b):
     return [] if len(kept) == len(env) else ["ollama_env"]
 
 
-# ADR-0170: the declared profile of a node's OpenAI-compatible server, as an agent (>= 0.40.0) reports it. The agent
+# ADR-0172: the declared profile of a node's OpenAI-compatible server, as an agent (>= 0.40.0) reports it. The agent
 # refuses at load what looks like a secret, a path or an address; the router checks the same rules again (heartbeat schema
 # $defs/upstream_profile) and keeps only what follows them.
 PROFILE_MAX_VALUE_LEN = 64
@@ -863,13 +863,13 @@ PROFILE_FIELDS = ("label", "args", "digest")
 
 
 def profile_value_ok(v):
-    """A label or argument value that may be shown (ADR-0170): a short string of setting characters, nothing secret-shaped."""
+    """A label or argument value that may be shown (ADR-0172): a short string of setting characters, nothing secret-shaped."""
     return (isinstance(v, str) and len(v) <= PROFILE_MAX_VALUE_LEN and PROFILE_VALUE_RE.fullmatch(v) is not None
             and PROFILE_SECRET_RUN_RE.search(v) is None)
 
 
 def profile_name_ok(name):
-    """A start argument's name the agent may list (ADR-0170): -x or --name, not naming a secret, a path or an address."""
+    """A start argument's name the agent may list (ADR-0172): -x or --name, not naming a secret, a path or an address."""
     if not (isinstance(name, str) and len(name) <= PROFILE_MAX_NAME_LEN and PROFILE_NAME_RE.fullmatch(name)):
         return False
     lower = name.lower()
@@ -879,7 +879,7 @@ def profile_name_ok(name):
 
 
 def note_upstream_profile(node, b):
-    """Agent >= 0.40.0 (ADR-0170): the configuration the node's OpenAI-compatible server was last started with, as far
+    """Agent >= 0.40.0 (ADR-0172): the configuration the node's OpenAI-compatible server was last started with, as far
     as the operator declared it: {"label", "args": {name: value or None}, "digest"}, each part absent when not reported.
     Absent block = the agent reports none (older agent, no tunnel.upstream_profile, server not started yet):
     node.upstream_profile None. A part that breaks the agent's rules (a secret-looking, overlong, non-printable or
@@ -1009,7 +1009,7 @@ def apply_heartbeat(node, b, now):
     facts, dropped = plausible_gpu_facts(b)   # ADR-0137: only numbers within range and consistent with the total
     dropped += note_ollama_runners(node, b)   # Agent >= 0.37.0 (ADR-0148): Ollama's runner processes and their memory
     dropped += note_ollama_env(node, b)       # Agent >= 0.39.0 (ADR-0162): runtime settings of its Ollama child
-    dropped += note_upstream_profile(node, b)  # Agent >= 0.40.0 (ADR-0170): declared profile of its OpenAI-compatible server
+    dropped += note_upstream_profile(node, b)  # Agent >= 0.40.0 (ADR-0172): declared profile of its OpenAI-compatible server
     note_env_posture(node)
     node.implausible_fields = dropped
     if dropped and now - node.implausible_logged >= IMPLAUSIBLE_LOG_EVERY_S:

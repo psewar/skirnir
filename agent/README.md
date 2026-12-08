@@ -115,7 +115,7 @@ Was der Router damit macht (busy-Grund `game`, Speicherdruck): siehe README, Abs
 
 ## Server-Profil melden (0.40.0, optional, Standard aus)
 
-Mit `tunnel.upstream_profile` (nur zusammen mit `tunnel.upstream_child`, ADR-0170, `upstreamprofile.go`) traegt der
+Mit `tunnel.upstream_profile` (nur zusammen mit `tunnel.upstream_child`, ADR-0172, `upstreamprofile.go`) traegt der
 Heartbeat ab dem ersten Start des OpenAI-kompatiblen Servers `upstream_profile: {label, args, digest}`: das Label aus der
 Config, die Werte der unter `args` aufgefuehrten Startargumente aus `children[].args` (`null` = nicht gesetzt, `""` =
 Schalter gesetzt) und einen Digest (16 Hex-Zeichen, HMAC-SHA-256 ueber Befehl, Argumente, `env` und die `run_files`, Schluessel

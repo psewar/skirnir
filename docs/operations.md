@@ -186,7 +186,7 @@ On a node with an OpenAI-compatible server the same view has `upstream_profile` 
 configuration the server was started with as far as the agent's `tunnel.upstream_profile` declares it (label, listed start
 arguments, digest; `null` = nothing declared or not started yet), and the server's answers carry it as
 `X-Skirnir-Upstream-Profile`, so measurements of two configurations can be told apart
-([ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)).
+([ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)).
 `sensor.skirnir_node_<node>_gen_tps` and `_prompt_tps` carry the generation and prompt rate (tok/s) of the last warm request on
 the node, with the model as attribute; a reply under 20 tokens or a prompt under 200 new tokens does not count, nor do
 benchmarks. New tokens are those Ollama did not serve from its prompt cache (`prompt_eval_cached_count`, router 0.34.1,

@@ -177,11 +177,11 @@ nicht tragen. Eine Anfrage mit einem `think`-Wert trägt `X-Skirnir-Think`, den 
 ([Denkstufen](#denkstufen), Router 0.53.0). Ist für die Rolle das
 [Wiederholen einer Antwort](configuration.de.md#rollen-und-stufen) an (Router 0.55.0,
 [ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md)), trägt eine Antwort, die der Router als
-gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), und die
+gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`, seit Router 0.56.0 `format_invalid`), und die
 Antwort einer Wiederholung auf einer späteren Stufe trägt `X-Skirnir-Retry: <code>` mit dem Code der ersetzten Antwort;
 `-Model` und `-Tier` sind dann die der Wiederholung. Eine Antwort des OpenAI-kompatiblen Servers eines Knotens, dessen
 Agent ein Profil angibt (`tunnel.upstream_profile`, Agent 0.40.0, Router 0.57.0,
-[ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)), trägt `X-Skirnir-Upstream-Profile`, die Konfiguration, mit der
+[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)), trägt `X-Skirnir-Upstream-Profile`, die Konfiguration, mit der
 der Server gestartet ist, als kompaktes JSON, zum Beispiel `{"args":{"--n-cpu-moe":"12"},"digest":"3f2a9c1b7d4e5f60","label":"experts-12"}`: das Label des Betreibers, die Werte
 aufgeführter Startargumente (eine Zahl, eines der vom Betreiber aufgeführten Wörter, `""` = ein Schalter ist gesetzt,
 `null` = nicht angegeben) und einen Digest, der sich mit jeder

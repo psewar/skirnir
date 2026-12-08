@@ -41,6 +41,13 @@ Katalog (`vram_real_gib`), bei 8k, 32k, jedem Kontext, mit dem eine Rolle es lä
 vorübergehende Rolle. Die Antwort nennt die Kontexte. Ein Knoten ohne GPU-Werte wird nur über `/api/ps` bei 8k und 32k
 gemessen; mit `contexts` wird er abgelehnt (409).
 
+Messung und Benchmark sprechen die API von Ollama. Sie laufen darum nur dort, wo ein Knoten das Modell mit Ollama
+bedient ([ADR-0170](adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md), Router 0.55.1).
+Ein Modell, das nur ein OpenAI-kompatibler Server hat, wird mit **409** und `reason: "openai_upstream"` abgelehnt, die
+Namen stehen in `nodes`. Das geschieht, bevor etwas entladen wird. Es gilt auch für die Modelle des angehaltenen Servers,
+solange das Standby-Ollama bedient. Hat auch ein Ollama-Knoten das Modell, läuft die Messung dort, auch wenn ein
+Server-Knoten die grössere Karte hat.
+
 **Rollen** (`GET /admin/roles`, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)): `{version, roles}`, wobei `roles` die Form von `roles` in
 `GET /admin/config` hat, beschränkt auf `exposed_as` und je Stufe in Reihenfolge `model`, `num_ctx` und bei einer
 Cloud-Stufe `cloud`. Keine Prompts oder anderen Einstellungen; ein Werkzeug, das die Rollen aus `/admin/config` liest,
@@ -162,7 +169,7 @@ Anfrage wartet, bis das Modell geladen ist, höchstens drei Minuten. Der Agent m
 Meldung. Ohne `upstream_child` behält ein busy Knoten sein Modell und wird nur übersprungen.
 
 **Welche Konfiguration der Server fährt** (Agent 0.40.0, Router 0.57.0,
-[ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): Derselbe Server kann mit einem Experten-Budget oder mit allen
+[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): Derselbe Server kann mit einem Experten-Budget oder mit allen
 Experten laufen, mit anderem Kontext oder Cache-Typ, und keine Antwort sagt, womit. Mit `tunnel.upstream_profile` meldet der
 Agent, was Sie angeben, und jede Antwort des Servers trägt es als `X-Skirnir-Upstream-Profile` ([Clients](clients.de.md)):
 

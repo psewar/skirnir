@@ -171,10 +171,10 @@ first answer of a cold load and a stream already opened for keep-alive pings can
 carries `X-Skirnir-Think`, the value the serving model got ([reasoning levels](#reasoning-levels), router 0.53.0). With the
 [answer retry](configuration.md#roles-and-tiers) on for the role (router 0.55.0,
 [ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md)), an answer the router judged failed carries
-`X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), and the answer of a retry on a later tier
+`X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`, since router 0.56.0 `format_invalid`), and the answer of a retry on a later tier
 carries `X-Skirnir-Retry: <code>` with the code of the answer it replaced; `-Model` and `-Tier` are then the retry's.
 An answer of a node's OpenAI-compatible server whose agent declares a profile (`tunnel.upstream_profile`, agent 0.40.0,
-router 0.57.0, [ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)) carries `X-Skirnir-Upstream-Profile`, the configuration the server was
+router 0.57.0, [ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)) carries `X-Skirnir-Upstream-Profile`, the configuration the server was
 started with as compact JSON, for example `{"args":{"--n-cpu-moe":"12"},"digest":"3f2a9c1b7d4e5f60","label":"experts-12"}`: the operator's label, the
 values of listed start arguments (a number, one of the operator's listed words, `""` = a flag is given, `null` = not
 given) and a digest that changes with every
