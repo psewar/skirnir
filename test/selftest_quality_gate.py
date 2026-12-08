@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (router 0.61.0, ADR-0170): the Ollama update quality gate.
+"""Self-test (router 0.61.0, ADR-0176): the Ollama update quality gate.
 
 The spill gate (ADR-0159) holds a rollout when a model needs more system RAM under a new Ollama version; this gate holds
 it when a model answers the operator's probes worse. Checked here:

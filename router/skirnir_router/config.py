@@ -63,7 +63,7 @@ def load_yaml(path, default=None):
 _TIER = {"model": None, "num_ctx": None, "busy_ok": None}
 # Text a role appends to the system message of its chat request when exactly that model serves it (ADR-0094).
 SYSTEM_APPEND_MAX_CHARS = 8000
-QUALITY_WINDOW_MARGIN_MIN = 10   # ADR-0170: the night window holds the canary's baseline (2 passes) plus this margin
+QUALITY_WINDOW_MARGIN_MIN = 10   # ADR-0176: the night window holds the canary's baseline (2 passes) plus this margin
 # The warm benchmark's prompt (router.benchmark.prompt, perf.bench_model). The default is the prompt every earlier
 # measurement used, so they stay comparable; generation speed depends on the language of prompt and answer (tokenizers
 # split languages into differently many tokens), so compare tok/s only between runs with the same prompt.
@@ -144,6 +144,9 @@ SCHEMA = {
         # since 0.55.0 (ADR-0169): a failed answer (empty, only thinking, lost tool call) is retried once on a later tier;
         # per role answer_retry
         "answer_retry": None,
+        # since 0.60.0 (ADR-0175): without routing.session_id a keyed hash of the conversation's start keeps it on its warm
+        # node; per role prefix_affinity
+        "prefix_affinity": None,
     },
     "models": {"*": {"weights_gib": None, "kv_gib_per_1k": None, "capabilities": None, "source": None, "note": None, "measured_at": None,
                      "measured_on": None, "vram_gib_8k": None, "vram_gib_32k": None, "partial_offload": None,
@@ -167,7 +170,7 @@ SCHEMA = {
                     "waker": None}},
     "roles": {"*": {"exposed_as": None, "tiers": [_TIER], "latency_first": None, "priority": None, "canary": _CANARY, "shadow": _CANARY,
                     "options": dict.fromkeys(ROLE_OPTIONS), "system_append": None, "context_fit": None,
-                    "answer_retry": None}},
+                    "answer_retry": None, "prefix_affinity": None}},
     # Decision Engine (2026-09-16): Auto-role, whose role selects a chain of engines (decision/__init__.py)
     "decision_engine": {"enabled": None, "role": None, "options": None, "default": None, "chain": None, "context_chars": None,
                         "policy": {"min_top_probability": None, "min_margin": None, "max_entropy_ratio": None},
@@ -656,7 +659,7 @@ class Config:
         self.wol_broadcasts = list(w.get("broadcast_addresses", ["255.255.255.255"]))
 
     def _parse_quality_gate(self, ou):
-        """ADR-0170: the Ollama update quality gate's keys into self.ollama_update (`quality`: the loaded probe set or
+        """ADR-0176: the Ollama update quality gate's keys into self.ollama_update (`quality`: the loaded probe set or
         None = off), or a Problem. A relative probe path is relative to the configuration file."""
         where = "modes.ollama_update"
         min_lost = ou.get("quality_min_lost", _d(f"{where}.quality_min_lost"))
@@ -682,7 +685,7 @@ class Config:
         return None
 
     def _quality_window_fits(self):
-        """ADR-0170: the canary's A/A baseline (two passes) must fit into the night window, else the canary would never
+        """ADR-0176: the canary's A/A baseline (two passes) must fit into the night window, else the canary would never
         be updated and nothing would say why. None when it fits (or there is no gate or no window), else a Problem."""
         ou = self.ollama_update
         start, end = ou["window_start"], ou["window_end"]
@@ -739,6 +742,11 @@ class Config:
         self.answer_retry = m.get("answer_retry", _d("modes.answer_retry"))
         if not isinstance(self.answer_retry, bool):
             return invalid("modes.answer_retry: true or false expected")
+        # Prefix affinity (0.60.0, ADR-0175): a request without routing.session_id stays on the node whose prompt cache holds
+        # its conversation's start (keyed hash, scoped by client). Off by default; per role prefix_affinity.
+        self.prefix_affinity = m.get("prefix_affinity", _d("modes.prefix_affinity"))
+        if not isinstance(self.prefix_affinity, bool):
+            return invalid("modes.prefix_affinity: true or false expected")
         # Prewarming of rank-1 models so the list doesn't stay stuck on the small model after busy
         pw = m.get("prewarm") or {}
         self.prewarm_on_free = bool(pw.get("on_free", _d("modes.prewarm.on_free")))
@@ -906,11 +914,15 @@ class Config:
             retry = r.get("answer_retry")   # None = global modes.answer_retry (ADR-0169)
             if retry is not None and not isinstance(retry, bool):
                 return invalid(f"roles.{rname}.answer_retry: true, false or empty (global modes.answer_retry) expected")
+            prefix = r.get("prefix_affinity")   # None = global modes.prefix_affinity (ADR-0175)
+            if prefix is not None and not isinstance(prefix, bool):
+                return invalid(f"roles.{rname}.prefix_affinity: true, false or empty (global modes.prefix_affinity) expected")
             role = {"name": rname, "exposed": exposed, "tiers": tiers,
                     "latency_first": self.warm_first if lf is None else bool(lf),
                     "latency_first_override": lf, "priority": prio, "options": options, "system_append": append,
                     "context_fit": self.context_fit["enabled"] if fit is None else fit, "context_fit_override": fit,
-                    "answer_retry": self.answer_retry if retry is None else retry, "answer_retry_override": retry}
+                    "answer_retry": self.answer_retry if retry is None else retry, "answer_retry_override": retry,
+                    "prefix_affinity": self.prefix_affinity if prefix is None else prefix, "prefix_affinity_override": prefix}
             for kind in ("canary", "shadow"):   # Stage 6: Measure candidate model with real traffic
                 spec = r.get(kind)
                 if spec:
@@ -1147,4 +1159,6 @@ def roles_as_config():
                         "context_fit": r.get("context_fit_override"), "context_fit_effective": bool(r.get("context_fit")),
                         "answer_retry": r.get("answer_retry_override"),
                         "answer_retry_effective": bool(r.get("answer_retry")),
+                        "prefix_affinity": r.get("prefix_affinity_override"),
+                        "prefix_affinity_effective": bool(r.get("prefix_affinity")),
                         "tiers": [dict(t) for t in r["tiers"]]} for r in state.CFG.roles.values()}

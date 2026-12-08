@@ -1,4 +1,4 @@
-"""The probe set of the Ollama update quality gate (router 0.61.0, ADR-0170 on this branch): load and check the operator's
+"""The probe set of the Ollama update quality gate (router 0.61.0, ADR-0176 on this branch): load and check the operator's
 file, build each probe's request, and judge the answer with a fixed outcome code.
 
 No state, no network: config.py loads the file with `load` (a bad file refuses the configuration), quality_gate.py runs

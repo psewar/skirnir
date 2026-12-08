@@ -29,6 +29,8 @@ type Supervisor struct {
 
 	exposure func(ChildSpec) (*ChildExposure, error) // childExposure; replaceable in tests
 	launch   func(ChildSpec) (*childLaunch, error)   // prepareChildLaunch (ADR-0088); replaceable in tests
+
+	profile *upstreamProfiler // tunnel.upstream_profile (ADR-0172); nil = not configured. Set before Run.
 }
 
 type childState struct {
@@ -55,6 +57,9 @@ type childState struct {
 	// ollamaEnv (0.39.0, ADR-0162): the allowlisted Ollama settings of an Ollama child's last start; nil before its first
 	// start and for every other child. Kept while the child is held or restarting: its next start uses the same settings.
 	ollamaEnv *OllamaEnv
+	// upstreamProfile (0.40.0, ADR-0172): the profile of the upstream child's last start; nil before its first start and
+	// for every other child. Kept while it is held.
+	upstreamProfile *UpstreamProfile
 }
 
 var restartBackoff = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second, 60 * time.Second}
@@ -154,6 +159,16 @@ func (s *Supervisor) runOnce(ctx context.Context, sp ChildSpec, st *childState, 
 	cmd.Env = append(append([]string(nil), l.env...), sp.Env...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = l.attr
+	// ADR-0172: what this start of the upstream server is given, read before the start (the run files as the server
+	// will read them), so reading them never delays attaching the new process to its job object below
+	var profile *UpstreamProfile
+	if s.profile != nil && sp.Name == s.profile.child {
+		p, problem := s.profile.at(sp)
+		if problem != "" {
+			s.log.Warnf("supervisor: %s: upstream profile without digest: %s", sp.Name, problem)
+		}
+		profile = &p
+	}
 	err := cmd.Start()
 	l.release() // the new process holds its own copy of the token
 	if err != nil {
@@ -177,6 +192,9 @@ func (s *Supervisor) runOnce(ctx context.Context, sp ChildSpec, st *childState, 
 		}
 		e := ollamaEnvOf(env, runtime.GOOS == "windows")
 		st.ollamaEnv = &e
+	}
+	if profile != nil {
+		st.upstreamProfile = profile
 	}
 	s.mu.Unlock()
 	s.log.Infof("supervisor: %s started (PID %d) as %s: %s %v", sp.Name, cmd.Process.Pid, l.runAs, sp.Cmd, sp.Args)

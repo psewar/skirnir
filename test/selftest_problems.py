@@ -81,7 +81,7 @@ def scenario(now):
         "d" * 64: {"name": "upd-spill", "state": "approved", "update": {}, "ollama_version": "0.40.21",   # ADR-0159
                    "ollama_spill": {"version": "0.40.21", "models": {"synth-model:27b": {"last": 5.0, "max": 5.0}}},
                    "ollama_spill_baseline": {"version": "0.40.13", "models": {"synth-model:27b": {"last": 0.0, "max": 0.0}}},
-                   "ollama_quality": QUALITY_DONE},   # ADR-0170
+                   "ollama_quality": QUALITY_DONE},   # ADR-0176
     }, save=lambda: None)
     state.CLOUD = {name: provider(name, spec) for name, spec in (("synth-cloud", {"budget_month_chf": 10.0, "warn_at_percent": 80}),
                                                                  ("synth-spent", {"budget_month_chf": 5.0}), ("synth-free", {}))}

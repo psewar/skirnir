@@ -48,7 +48,9 @@ und [Anleitung für PR-Review/CI](design/continuous-security-review.md). Jeder P
 - **Cloud als Stufe.** OpenAI, Anthropic und weitere OpenAI-kompatible Anbieter (zum Beispiel Mistral) können als letzte (oder
   erste) Stufe in Rollen liegen, mit Datenklassen, Credential-Scan, Monatsbudget und Egress-Allowlist. Standardmäßig geht nichts
   in die Cloud.
-- **Client-Identitäten** auf dem Inferenz-Port (Bearer, Basic, Quell-IP), Rollen- und Modellsperren, Rate Limit, Audit-Log.
+- **Client-Identitäten** auf dem Inferenz-Port (Bearer, Basic, Quell-IP), Rollen- und Modellsperren, Rate Limit, Audit-Log;
+  befristete Freigaben konkreter Modelle für ein Messfenster, zusammen mit der Messruhe der Knoten
+  ([docs/configuration.de.md](docs/configuration.de.md#befristete-freigaben-für-ein-messfenster)).
 - **Beobachtbar:** Prometheus-Endpunkt mit Problemen als alarmierbaren Metriken, Nutzung je Tag und Client,
   Entscheidungsprotokoll, Home-Assistant-Gerät per MQTT-Discovery, Web-UI mit einer Startseite dessen, was
   Aufmerksamkeit braucht, einem Link für jeden Knoten, Client, jede Rolle und jedes Problem, Live-Grafiken, Katalog,
@@ -158,7 +160,8 @@ Tab *Clients*). Weitere Clients: [docs/clients.de.md](docs/clients.de.md).
   Wiederholen einer Antwort fragt er bei einer leeren Antwort oder einem verlorenen Tool-Call einmal das Modell einer
   späteren Stufe. [Konfiguration](docs/configuration.de.md#rollen-und-stufen).
 - **Der Client beschreibt, der Router entscheidet.** Ein optionaler `routing`-Block nennt Pflicht-Fähigkeiten, Mindestkontext,
-  Priorität, Sitzung und Datenklasse; der Router wählt Knoten, Modell und Stufe. [Clients](docs/clients.de.md#der-routing-block).
+  Priorität, Sitzung und Datenklasse; der Router wählt Knoten, Modell und Stufe. Ohne Sitzung kann die Präfix-Affinität
+  einen Chat auf dem warmen Knoten halten, der seinen Anfang hält. [Clients](docs/clients.de.md#der-routing-block).
 - **Busy-Erkennung und Spielmodus.** Ein Spiel oder andere fremde GPU-Last macht einen Knoten `busy`: Dort laufen nur
   `busy_ok`-Stufen, große Modelle werden entladen und danach wieder vorgewärmt. [Konfiguration](docs/configuration.de.md#rollen-und-stufen).
 - **Cloud als Stufe.** Ein Cloud-Modell ist nur eine weitere Stufe einer Rolle, geschützt durch Datenklassen, Credential-Scan,

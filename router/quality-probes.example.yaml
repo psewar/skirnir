@@ -1,4 +1,4 @@
-# Probe set of the Ollama update quality gate (ADR-0170). Copy it next to config.yaml, replace the models and probes with
+# Probe set of the Ollama update quality gate (ADR-0176). Copy it next to config.yaml, replace the models and probes with
 # your own, and set modes.ollama_update.quality_probes to its name. The canary answers every probe twice under its
 # running Ollama version before the update and once under the new version; a model that fails quality_min_lost probes
 # more than before holds the rollout.

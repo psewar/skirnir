@@ -57,7 +57,8 @@ TLS and login at `http://127.0.0.1:21435/`.
 
 To quiet a single node for a measurement (no unloading or prewarming until a given time): `POST /admin/nodes/{fp}/quiet`,
 ended early with `DELETE` ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md); endpoints in
-[reference.md](reference.md#interfaces)).
+[reference.md](reference.md#interfaces)). When a client measures through the router, one call grants it the measured models until the same time and quiets
+the nodes with it: [temporary grants](configuration.md#temporary-grants-for-a-measuring-window) ([ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)).
 
 ### Unloading a node before a large job
 
@@ -184,6 +185,11 @@ since agent 0.39.0: `ollama_env`, the `OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TY
 and `posture`, where `ollama_parallel_large_context` says that more than one parallel slot meets a role tier with a large
 `num_ctx` on that node; Ollama then reserves the KV cache once per slot. The router logs that finding once when it appears
 and once when it is gone ([ADR-0162](adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).
+On a node with an OpenAI-compatible server the same view has `upstream_profile` since agent 0.40.0 (router 0.57.0): the
+configuration the server was started with as far as the agent's `tunnel.upstream_profile` declares it (label, listed start
+arguments, digest; `null` = nothing declared or not started yet), and the server's answers carry it as
+`X-Skirnir-Upstream-Profile`, so measurements of two configurations can be told apart
+([ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)).
 `sensor.skirnir_node_<node>_gen_tps` and `_prompt_tps` carry the generation and prompt rate (tok/s) of the last warm request on
 the node, with the model as attribute; a reply under 20 tokens or a prompt under 200 new tokens does not count, nor do
 benchmarks. New tokens are those Ollama did not serve from its prompt cache (`prompt_eval_cached_count`, router 0.34.1,
@@ -283,7 +289,7 @@ version do not count. The hold clears when the model loads again without the ext
 `OLLAMA_NUM_PARALLEL`) or a newer release appears. To accept the extra RAM, update the other nodes with their button or
 set `spill_gate_gib: 0` (off, as before router 0.49.0). The router does not roll Ollama back by itself.
 
-**Quality gate** (router 0.61.0, ADR-0170, off by default): the spill gate notices a model that became slower; this
+**Quality gate** (router 0.61.0, ADR-0176, off by default): the spill gate notices a model that became slower; this
 gate notices one that answers worse, for example a tool call that a new Ollama version silently loses. Set
 `modes.ollama_update.quality_probes` to a probe file next to `config.yaml` (template: `quality-probes.example.yaml` in
 the router's folder); it needs a canary. Each probe names a model, says whether it thinks, and has a known result: a
@@ -408,6 +414,7 @@ Files in the state folder:
 | `events.jsonl` | the event and decision log the web UI shows | history only |
 | `requests.jsonl` | decision observation (`decision_engine.observe_all`) | observation data only |
 | `ollama-latest.json` | last known Ollama release | nothing, it is fetched again |
+| `temporary_grants.json` | the temporary client grants running now, only so their end reaches the audit log after a crash (ADR-0173) | nothing: grants are never restored from it; only that end entry is missing |
 
 The opt-in decision capture writes to its own path (`decision_engine.capture.path`, default
 `/var/lib/skirnir-router/decisions.jsonl`), inside the state folder by default.

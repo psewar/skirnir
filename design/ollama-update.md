@@ -4,7 +4,7 @@
 > child, updated through the router), [ADR-0073](../docs/adr/0073-close-router-paths-to-host-privileges.md) (no
 > downgrades), [ADR-0117](../docs/adr/0117-waking-nodes-and-fetching-ollama-releases-go-through-replaceable-sources.md) and
 > [ADR-0124](../docs/adr/0124-wake-webhooks-and-release-documents-follow-the-cloud-transport-rules.md) (release source), [ADR-0159](../docs/adr/0159-a-new-ram-spill-after-an-ollama-version-change-holds-the-rollout.md)
-> (spill gate), [ADR-0170](../docs/adr/0170-an-ollama-update-holds-when-the-canary-answers-its-probes-worse.md) (quality gate). Operator view: [docs/operations.md](../docs/operations.md#ollama-updates).
+> (spill gate), [ADR-0176](../docs/adr/0176-an-ollama-update-holds-when-the-canary-answers-its-probes-worse.md) (quality gate). Operator view: [docs/operations.md](../docs/operations.md#ollama-updates).
 
 Code: `router/skirnir_router/ollamaupdate.py`; the agent side is `agent/ollamaupdate.go`.
 
@@ -62,7 +62,7 @@ Properties:
   `OLLAMA_NUM_PARALLEL` and related settings, is in the node view since agent 0.39.0
   ([ADR-0162](../docs/adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).
 
-## Quality gate (ADR-0170)
+## Quality gate (ADR-0176)
 
 Code: `quality_probes.py` (the probe file: load, filler, request body, `judge`) and `quality_gate.py` (passes, comparison,
 gate checks, override); `ollamaupdate.py` calls it. Off while `modes.ollama_update.quality` (the loaded probe set) is

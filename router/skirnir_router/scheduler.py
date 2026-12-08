@@ -169,6 +169,51 @@ def choose(role, tiers, client_ctx, now, exclude=(), req=None):
     """Returns (tier_index, tier, ctx, node) or None. `req` (request.Routing) filters tiers by requirements,
     prefers tiers with desired capabilities and keeps a session on its warm node. Changes no node; a request path runs
     probe_breakers() with the same arguments first (ADR-0108). Writes only the routing record of `req`."""
+    per_tier = _per_tier(tiers, client_ctx, now, exclude, req)
+    pick = _pick(role, per_tier, now, req)
+    if pick is not None and req is not None and req.prefix_key is not None:
+        pick = _prefix_node(pick, per_tier, req)
+    return pick
+
+
+def _serves_without_reload(node, t, ctx):
+    """The node's loaded copy of the tier's model takes `ctx` as it is: proxy._backend_body keeps a larger loaded context
+    up to the tier's num_ctx, anything else makes Ollama load the model again. An unknown context counts as fitting."""
+    lc = node.loaded_context(t["model"])
+    return not lc or ctx <= lc <= t["num_ctx"]
+
+
+def _steered_away(node, model):
+    """The selection's own signals against the node (as in score): the GPU guard reports high load or throttling, the
+    breaker probes, or the model failed there recently. The conversation's cache does not outweigh them."""
+    gg = state.CFG.gpu_guard
+    return ((gg["enabled"] and node.guard_policy and node.guard_state() in ("high_load", "throttled"))
+            or node.breaker == "half_open" or perf.error_rate(model, node.name) > 0)
+
+
+def _prefix_node(pick, per_tier, req):
+    """ADR-0175: the node of a derived (prefix) affinity serves the tier the selection chose, when it holds that tier's
+    model warm with a context the request can use without a reload, is a candidate for it, has a free slot, and none of
+    the selection's signals (GPU guard, breaker probe, recent errors) speaks against it. The tier stays the one the role's
+    order and its rules (warm first, context fit, requirements, the answer retry's blocked tiers) chose; a busy warm node
+    never makes the request wait - then the selection's own node serves."""
+    i, t, ctx, _node = pick
+    if t.get("cloud"):
+        return pick
+    aff = request_mod.prefix_affinity(req.prefix_key)
+    if aff is None or aff["model"] != t["model"]:
+        return pick
+    cands = next(c for j, _t, _ctx, c in per_tier if j == i)
+    warm = next((c for c in cands if c.name == aff["node"]), None)
+    if (warm is None or not warm.is_loaded(t["model"]) or admission.saturated(warm, t["model"])
+            or not _serves_without_reload(warm, t, ctx) or _steered_away(warm, t["model"])):
+        return pick
+    req.reason = "affinity"
+    return i, t, ctx, warm
+
+
+def _per_tier(tiers, client_ctx, now, exclude, req):
+    """[(tier_index, tier, ctx, candidates)] of the tiers the request may use; records the others in req.skipped."""
     per_tier = []
     if req is not None:
         req.skipped = []
@@ -185,6 +230,12 @@ def choose(role, tiers, client_ctx, now, exclude=(), req=None):
                 continue
         ctx, cands = candidates_for(t, client_ctx, now, exclude)
         per_tier.append((i, t, ctx, cands))
+    return per_tier
+
+
+def _pick(role, per_tier, now, req):
+    """The selection proper over the usable tiers: canary, preferred capabilities, session affinity, interactive
+    fallback, warm first, rank. (tier_index, tier, ctx, node) or None."""
     if req is not None and req.canary:
         # Stage 6: triggered canary tier gets traffic even cold - otherwise a candidate model next to a
         # warm primary model would never see a request. If no node can serve it, proceed normally.
@@ -288,12 +339,13 @@ MODEL_MISSING = "model_missing"       # no node has the model
 ATTEMPT_FAILED = "attempt_failed"     # Node was candidate, attempt failed (tried)
 MEMORY_PRESSURE = "memory_pressure"   # Agent >= 0.17.0: RAM tight, router does not load cold there
 SERVER_BUSY = "server_busy"           # 0.16.4: switching to the standby would break off answers of the OpenAI server
+SERVER_STARTING = "server_starting"   # 0.59.0 (ADR-0174): the switch to the standby waits until the OpenAI server answered
 CONTEXT_TOO_LARGE = context_check.TOO_LARGE   # 0.50.0 (ADR-0160): the tier's context cannot hold prompt + answer reserve
 NO_NODE = "no_node"
 
 # When a client should retry (Retry-After). No entry: waiting does not help.
 RETRY_AFTER_S = {GPU_BUSY: 30, NODE_DRAINING: 60, NODE_FAILING: 30, VRAM_FULL: 10, ATTEMPT_FAILED: 10, NODE_OFFLINE: 60,
-                 MEMORY_PRESSURE: 60, SERVER_BUSY: 30}
+                 MEMORY_PRESSURE: 60, SERVER_BUSY: 30, SERVER_STARTING: 30}
 
 
 def server_busy(node, tier, waited_s):
@@ -302,6 +354,15 @@ def server_busy(node, tier, waited_s):
     b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_BUSY,
          "inflight": node.server_inflight(), "waited_s": round(waited_s)}
     return {"code": SERVER_BUSY, "retry_after_s": RETRY_AFTER_S[SERVER_BUSY], "blockers": [b], "detail": _detail(SERVER_BUSY, [b])}
+
+
+def server_starting(node, tier, waited_s):
+    """0.59.0 (ADR-0174): verdict for a request whose switch to the standby waited in vain for the node's OpenAI server to
+    answer after its start (proxy.switch_wait); same shape as server_busy."""
+    b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_STARTING,
+         "waited_s": round(waited_s)}
+    return {"code": SERVER_STARTING, "retry_after_s": RETRY_AFTER_S[SERVER_STARTING], "blockers": [b],
+            "detail": _detail(SERVER_STARTING, [b])}
 
 
 def assess(n, t, ctx, now):
@@ -467,6 +528,9 @@ def _detail(code, bl):
     if code == SERVER_BUSY and b is not None:
         return (f"{b['node']} answers {b['inflight']} request(s) on its OpenAI-compatible server; switching to the standby "
                 f"would break them off (waited {b['waited_s']} s)")
+    if code == SERVER_STARTING and b is not None:
+        return (f"{b['node']} is starting its OpenAI-compatible server; switching to the standby waits until the server "
+                f"answers (waited {b['waited_s']} s)")
     if code == CONTEXT_TOO_LARGE and b is not None:
         return _too_small([x for x in bl if x["code"] == CONTEXT_TOO_LARGE]) + "; no tier with enough context can serve now"
     if code == MODEL_MISSING:

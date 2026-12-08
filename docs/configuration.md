@@ -69,6 +69,38 @@ every role and with cloud tiers allowed; narrow it in its card in the Clients ta
 client from `config.yaml`. The **Try** button uses the
 internal identity `skirnir-ui`, which is only valid from localhost.
 
+### Temporary grants for a measuring window
+
+A client that measures candidate models for a few hours (a model test bench at night) does not need them in its
+permanent `models`. One admin call on the control port grants the named concrete models until a given time and quiets
+the measured nodes for the same window (since router 0.58.0, [ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)):
+
+```
+POST /admin/clients/<name>/temporary-grant
+{"models": ["candidate-a:7b", "candidate-b:14b"], "until": <epoch seconds>, "reason": "night run 7", "quiet": ["<node fingerprint>"]}
+```
+
+- `models`: 1 to 200 concrete model names, added to the client's permanent `models` while the grant runs; the listings
+  show them too. Refused: `true`, an empty list, a role, a cloud catalogue model, and every other field. Roles, cloud
+  permission, cloud budget, data class and limits stay as configured, and a concrete name is always served by a local
+  node, so the grant never reaches a cloud tier.
+- `until` (at most 12 h ahead) and a non-empty `reason` as for the quiet of a node
+  ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md)); `quiet` (optional) lists up to 16 node fingerprints
+  that are quiet until the same time with the same reason. A quiet is never shortened: a node already quiet for longer
+  (another grant, a measurement) keeps its end, which the answer shows; a replaced grant keeps naming its nodes that
+  are still quiet.
+- Everything is checked first; on a refusal nothing changes: 404 unknown client or node, 409 a client with
+  `inference: false`, `expose_concrete_models` off or a node not approved and active, 400 for the body, 503 when the
+  state folder cannot record the grant. A second call replaces the grant and keeps its start (`extended: true`); the
+  answer names models the client already has permanently (`already_permanent`).
+- It ends by itself at `until` (an expired grant authorizes nothing, and the end is written within a second), with
+  `DELETE /admin/clients/<name>/temporary-grant` (never refused; the quiet keeps its own end and is listed in
+  `quiet_still`), when the client is removed, and with a router restart: it is not restored.
+- Start and end are entries in the audit log and the decision journal: `temporary_grant` and `temporary_grant_end` with
+  `why` (`expired`, `revoked`, `client_removed`, `router_restart`). `/admin/state` shows the running grant under
+  `client_auth.clients.<name>.temporary_grant`, the client card in the web UI with its end time. The record
+  `temporary_grants.json` in the state folder only makes sure the end is written after a crash.
+
 ## Roles and tiers
 
 ```yaml
@@ -154,7 +186,14 @@ roles:
   on any node (also the one that answered, which is healthy). Nothing is woken for a retry; waiting for a slot or a
   loading model stays within the request's admission deadline. The client gets the retry's answer, also when it fails
   too (there is no second retry). If no later tier can serve, or the retry ends in an error status, the first answer goes
-  back. Codes: `empty`, `thinking_only`, `toolcall_lost` (Ollama nodes with the tool call rescue on). Not judged:
+  back. Codes: `empty`, `thinking_only`, `toolcall_lost` (Ollama nodes with the tool call rescue on), and since router
+  0.56.0 `format_invalid` ([ADR-0171](adr/0171-a-structured-answer-is-checked-against-its-format.md)):
+  * the request asked for JSON: `format: "json"`, a JSON Schema in `format`, or `response_format` on `/v1`;
+  * the text is not JSON, or it breaks a rule of the schema: `type`, `enum`, `const`, `required`, `properties`,
+    `additionalProperties`, `items`, the length and count bounds, `minimum`/`maximum`, `anyOf`/`oneOf`/`allOf`;
+  * rules the router does not know, such as `pattern`, `format` or `$ref`, never fail an answer.
+
+  Not judged:
   streamed answers, requests for a concrete model, requests with memory retain or a managed session (their answer is
   persisted), embeddings, Ollama's load and unload calls and `num_predict: 0`.
 
@@ -173,6 +212,38 @@ roles:
   result `retried`, `bad_again` (the retry failed too), `no_tier` or `retry_failed` (first answer returned). A failed
   answer costs up to twice the time and tokens, and on a cloud tier money; a model that legitimately says nothing is
   retried too.
+- **Prefix affinity** (router 0.60.0, [ADR-0175](adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md),
+  off by default). A node's prompt cache holds the start of the conversations it served, so the next turn on the same
+  node does not compute the system prompt and history again. A client that sends `routing.session_id` stays on that node
+  ([clients.md](clients.md#the-routing-block)); most agent clients and SDKs send no session id. With prefix affinity on,
+  the router recognises a chat by its start, the messages up to and including the first user message, and keeps it on
+  the node that served it: when the tier the selection chose has the same model, that node is a candidate for it, holds
+  the model warm at a context the request can use without a reload, has a free slot and is not steered away from by the
+  selection (GPU guard high load or throttling, a breaker probe, recent errors), it serves. The tier stays the one the role's order and its rules choose, and a
+  request never waits for a busy warm node; then the selection's own node serves. A changed system prompt or first
+  message is a new conversation. An explicit `session_id` wins.
+
+  Only a keyed hash is kept: HMAC-SHA256 under a random key made at start and held only in memory, over the client's
+  identity and those messages. No content is stored, and the hash appears in no log, header, body, journal entry or
+  metric. Entries expire like session affinity (`router.session_affinity_ttl_s`, 30 min); a restart forgets them. Only
+  requests with a client identity take part (one anonymous caller cannot be kept apart from another). Each client has
+  its own table of at most 1,000 entries (least recently used first out), so one client can neither steer nor probe
+  another's entries, nor push them out with many conversations of its own. Not covered: `/api/generate`, embeddings, concrete models, managed sessions; a cloud tier and the answer
+  retry's attempt are not remembered.
+
+  ```yaml
+  modes:
+    prefix_affinity: false              # global; also in the web UI
+  roles:
+    code:
+      prefix_affinity: true             # per role; empty = the global value
+  ```
+
+  The `routing` block and the journal's `route` entry say `affinity: "prefix"` when the router derived the affinity, and
+  `reason: affinity` when the remembered node served. `/admin/state` shows the number of entries (`prefix_affinities`),
+  `/metrics` the gauge `skirnir_prefix_affinities`. With one or two GPU nodes the gain is small: it pays off where several
+  nodes hold the same model warm for agents with long prompts. A client identity shared by several people is one scope;
+  give them their own identities.
 - **Benchmark.** The UI button **Benchmark** measures generation and prompt speed of a loaded model (one warm-up, two runs,
   200 tokens, temperature 0) with `router.benchmark.prompt` (router 0.37.0,
   [ADR-0106](adr/0106-language-dependent-defaults-live-in-the-configuration.md)). The default is the German prompt of all

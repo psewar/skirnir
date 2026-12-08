@@ -21,7 +21,7 @@ Flow
      running Ollama version (`ollama_spill`); at a version change that record becomes the baseline (`ollama_spill_baseline`).
      A model that now spills at least `spill_gate_gib` more than under the previous version is a regression: the canary
      is not clean, the rollout of that version holds, and problem `ollama_update_spill` names node, model and GiB.
-  6. Quality gate (router 0.61.0, ADR-0170, quality_gate.py): with `quality_probes` set, the canary answers the operator's
+  6. Quality gate (router 0.61.0, ADR-0176, quality_gate.py): with `quality_probes` set, the canary answers the operator's
      probe set twice under its running version before it is updated and once under the new one; a model that lost at
      least `quality_min_lost` probes more than it gained holds the rollout (problem `ollama_update_quality`).
 """
@@ -535,7 +535,7 @@ def problems(now=None):
                 out.append(problems_mod.make("ollama_update_spill", node=e["name"], subject=r["model"], model=r["model"],
                                              gib=r["gib"], baseline_gib=r["baseline_gib"], version=r["version"],
                                              baseline_version=r["baseline_version"], holds_rollout=holds_rollout(e)))
-    if _cfg().get("enabled"):   # ADR-0170: the canary answers worse under the new version, or its check is unclear
+    if _cfg().get("enabled"):   # ADR-0176: the canary answers worse under the new version, or its check is unclear
         out += quality_gate.problems(_cfg(), canary_name(_cfg()), LATEST.get("version"), current_version)
     hold = rollout_hold(LATEST.get("version")) if _cfg().get("enabled") else {}
     if hold:   # one record for the rollout's state; the evidence is in the ollama_update_spill records above
@@ -668,7 +668,7 @@ def canary_clean(cfg, version, now):
         return False
     if spill_regression(e, cfg):
         return False
-    if not quality_gate.clean(e, cfg, version):   # ADR-0170: no result yet, unclear, or a model answers worse
+    if not quality_gate.clean(e, cfg, version):   # ADR-0176: no result yet, unclear, or a model answers worse
         return False
     since = time.mktime(time.strptime(e["ollama_version_since"], "%Y-%m-%dT%H:%M:%S"))
     return now - since >= float(cfg.get("canary_clean_h", 24)) * 3600
@@ -706,7 +706,7 @@ async def rollout_once(now=None):
     canary = canary_name(cfg)
     entry, _node = quality_gate.canary_entry(canary)
     if entry is not None and quality_gate.hold(entry, cfg, version):
-        return   # ADR-0170: the canary answers worse under this version; no other node gets it until an override
+        return   # ADR-0176: the canary answers worse under this version; no other node gets it until an override
     if await quality_gate.step(cfg, canary, version, current_version, _local(cfg, now), now,
                                updating=lambda node: update_running(node, now)):
         return   # a probe pass ran on the canary this round
@@ -724,7 +724,7 @@ async def rollout_once(now=None):
             continue
         is_canary = e["name"] == canary_name(cfg)
         if is_canary and not quality_gate.baseline_ready(e, cfg, cur):
-            continue   # ADR-0170: the canary is updated only after its baseline under the running version
+            continue   # ADR-0176: the canary is updated only after its baseline under the running version
         if not is_canary and canary_name(cfg) and not canary_clean(cfg, version, now):
             continue
         node = state.NODES.get(e["name"])
@@ -766,7 +766,7 @@ def status_view(now=None):
 
 
 def quality_status(cfg):
-    """The quality gate's settings and the canary's facts (ADR-0170), without prompts or answers."""
+    """The quality gate's settings and the canary's facts (ADR-0176), without prompts or answers."""
     probes, min_lost, budget = quality_gate.settings(cfg)
     if probes is None:
         return {"enabled": False}
@@ -776,7 +776,7 @@ def quality_status(cfg):
 
 
 async def handle_quality_override(request):
-    """POST /admin/ollama-update/quality/override {version, reason} (ADR-0170)."""
+    """POST /admin/ollama-update/quality/override {version, reason} (ADR-0176)."""
     return await quality_gate.handle_override(request, _cfg(), canary_name(_cfg()), current_version)
 
 

@@ -1,4 +1,4 @@
-"""Quality gate for Ollama updates (router 0.61.0, ADR-0170 on this branch).
+"""Quality gate for Ollama updates (router 0.61.0, ADR-0176 on this branch).
 
 The spill gate (ADR-0159) notices a model that needs more system RAM under a new Ollama version; this gate notices one that
 answers worse. With `modes.ollama_update.quality_probes` set, the router runs the operator's probe set
@@ -419,7 +419,7 @@ def parse_override(body, version_known):
 
 
 async def handle_override(request, cfg, canary, current):
-    """POST /admin/ollama-update/quality/override {version, reason}: let a held or unclear version go on (ADR-0170)."""
+    """POST /admin/ollama-update/quality/override {version, reason}: let a held or unclear version go on (ADR-0176)."""
     e, _node = canary_entry(canary)
     if not enabled(cfg) or e is None:
         return web.json_response({"error": "the quality gate is off or there is no canary"}, status=409)

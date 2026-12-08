@@ -64,6 +64,7 @@ nach dem Ende                          free -> einmal prewarm (Grund quiet_end);
 ```
 Der Zustand steht in `/admin/state` (`nodes.<name>.quiet`) und im Journal (`quiet`, `quiet_end`); er lebt nur im
 Speicher, ein Router-Neustart beendet ihn.
+Misst ein Client über den Router, startet die befristete Freigabe (unten, ADR-0173) die Messruhe mit demselben `until`.
 
 Entladen mit Freigabe-Nachweis (Router 0.44.0, Agent 0.37.0, ADR-0148/0149, `router/skirnir_router/unload.py`): Der
 Agent meldet im Heartbeat `ollama_runners: {count, private_mib}`, die Runner-Prozesse im Prozessbaum seines Ollama-Kinds;
@@ -104,6 +105,21 @@ ollama_env              heartbeat: OLLAMA_NUM_PARALLEL, _KV_CACHE_TYPE, _FLASH_A
                         of the child that serves the node, as it started; absent = unknown, {} = none set
 node_findings           NUM_PARALLEL > 1 and a local tier's model on the node with num_ctx >= 32768
                         -> posture ollama_parallel_large_context (info, risk performance), logged once per change
+```
+
+Profile of an OpenAI-compatible server (router 0.57.0, agent 0.40.0,
+[ADR-0172](../docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)):
+```
+upstream_profile        heartbeat: {label, args {name: value | null}, digest} as declared in the agent's
+                        tunnel.upstream_profile (each value a number, a listed word or "" for a flag, as the
+                        agent's declaration says), from the upstream child's last start; absent = None (unknown)
+note_upstream_profile   keeps label, each argument and digest only when they follow the agent's rules (value <= 64
+                        chars of [A-Za-z0-9._,:+=*-], no run of 25+ letters/digits; name -x/--name <= 48 chars, not
+                        naming a secret, path or address; <= 16 args; digest 16 hex); else upstream_profile in
+                        implausible_fields
+X-Skirnir-Upstream-Profile  compact JSON (sorted keys) of node.upstream_profile on answers of the node's
+                        OpenAI-compatible server (_via_openai_node), the same object as routing.upstream_profile;
+                        none on the standby Ollama, on Ollama nodes or when the profile is None or {}
 ```
 
 ## 2. Auswahl pro Anfrage
@@ -254,6 +270,79 @@ context fit on it should only fire near the boundary, where the estimate's error
 estimate) decides. `test/selftest_context_tiers.py` covers selection, refusal, explanation, images, cloud tiers and the
 configuration.
 
+### Temporary client grants for a measuring window (router 0.58.0, ADR-0173)
+
+The concrete-model check of a request (`auth.client_grant`, also behind every listing) takes the client's permanent
+`models` and, while one runs, its temporary grant (`grants.py`):
+
+```
+allowed(client, model, now) = model_granted(model, permanent models)
+                              or (grant(client) exists and now < grant.until and model_granted(model, grant.models))
+```
+
+The second line compares the time itself, so a grant authorizes nothing after `until` even before the tick
+(`grants.expire`, every second) writes its end. Roles are not part of a grant, and a concrete name always resolves to one
+local tier (`scheduler.resolve_tiers`), so the cloud checks (`cloud.request_block_reason`) never see a request that only a
+temporary grant allowed.
+
+```
+POST /admin/clients/{name}/temporary-grant {models, until, reason, quiet: [fp]}
+  check   client configured (404), not inference: false (409), expose_concrete_models on (409),
+          body: only these fields, until/reason as the quiet, models a list of concrete local names (400),
+          each fp approved and active (404/409)
+  record  temporary_grants.json with the new grant; not writable -> 503, nothing changed
+  act     grant (replaces a running one, keeps since), audit + journal temporary_grant,
+          quiet.start(node, until, reason) for each fp
+end       until passed (tick) -> expired; DELETE -> revoked (never refused, quiet left to its own end);
+          client gone (tick) -> client_removed; each: audit + journal temporary_grant_end, record rewritten
+start     grants.end_after_restart(): each grant in the record -> temporary_grant_end why router_restart, record emptied;
+          nothing is restored
+```
+
+`test/selftest_temporary_grants.py` covers the accepted call, every refusal, the combination with the permanent
+setting, the ends and a restart in a new process.
+
+### Prefix affinity without a session id (router 0.60.0, ADR-0175)
+
+Off by default (`modes.prefix_affinity`, per role `prefix_affinity`). Until then only `routing.session_id` kept a
+conversation on the node whose prompt cache holds its start. Why, and the options left out: [ADR-0175](../docs/adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md).
+
+```
+_prepare(request):                                   # after role and grant, before managed session and recall
+    req.prefix_key = request.prefix_key(body, path, role, client, req)
+        None when: role.prefix_affinity off (concrete models: no role, no switch), routing.session_id, managed session,
+                   no client identity, path not /api/chat, messages not a list, no message with role user
+        else PrefixKey(client, HMAC-SHA256(process key, JSON [client, messages[:first user + 1]], keys sorted, ASCII))
+             process key: 32 random bytes at start, memory only; the key's repr leaves the hash out
+
+choose(role, tiers, ...):
+    per_tier = _per_tier(...)                        # tier_blocked, context fit -> skipped (unchanged)
+    pick = _pick(role, per_tier, ...)                # canary, prefer, session affinity, interactive, warm first, rank
+    if req.prefix_key: pick = _prefix_node(pick, per_tier, req)
+
+_prefix_node((i, tier, ctx, node), per_tier, req):
+    aff = PREFIX_AFFINITY[key.client][key.digest] if not older than router.session_affinity_ttl_s (expired: dropped)
+    keep the pick when: tier is cloud, no aff, aff.model != tier.model,
+                        aff.node not among tier i's candidates (offline, draining, breaker, already tried),
+                        model not loaded there, or admission.saturated(aff.node, model)   # never wait for the cache
+                        or loaded at a context the request cannot use as it is (reload)  # the cache would be lost
+                        or GPU guard high_load/throttled, breaker half_open, recent errors # the selection's own signals
+    else (i, tier, ctx, aff.node), req.reason = affinity                               # same tier, other node
+
+_Relay._begin():                                     # the node that starts serving
+    remember_prefix(key, node, model) unless the node is a cloud provider or req.retry (the answer retry's attempt)
+        PREFIX_AFFINITY: client -> {digest -> {node, model, t}}, each table ordered oldest first; an update moves to
+        the end; above 1000 entries the client's oldest go (one client never pushes out another's); expired entries
+        at the front of every client's table are dropped, and a table left empty
+    info.affinity = "prefix", route event affinity: "prefix"   # whenever a key was derived; never the key
+```
+
+Session affinity (`routing.session_id`) is unchanged: it is checked inside `_pick` and may follow its model to a later
+tier and wait at a busy warm node; a request with a session id derives no prefix key. `/admin/state` has
+`prefix_affinities` (count), `/metrics` the gauge `skirnir_prefix_affinities`. `test/selftest_prefix_affinity.py` covers
+the key, the table, the selection, the request path, the absence of content and hash in every output, and the
+configuration.
+
 ## 3. Weiterleitung
 
 ```
@@ -325,6 +414,9 @@ _Relay._answered(j):                               # not streamed: Ollama node, 
                    a tool call in tool_calls, or text after trimming
         toolcall_lost   when the tool call rescue judged the text a call it could not extract (Ollama nodes)
         thinking_only   when there is a thinking trace, else empty
+        format_invalid  (0.56.0, ADR-0171) text present, format asks for JSON ("json" or a schema) and
+                        schema_check.verdict is mismatch: not JSON, or a known rule broken; unknown rules and a walk
+                        past its bounds (depth 32, 10,000 steps, 4 Mi characters) are not judged
     code -> info.answer_check, header X-Skirnir-Answer-Check
     first attempt (req.retry None) and code -> answer_check.Retry(code, response)   # outcome stays ok, breaker untouched
 
@@ -341,6 +433,39 @@ _route_inner loop:
     None (node error before the first byte)                   -> next candidate among the tiers left, as always
     journal answer_retry {reason, tier, model, node, result, retry_tier, retry_model, retry_node}
     metric skirnir_answer_retry_total{role, reason, result}
+```
+
+### Holding an OpenAI-compatible server (router 0.59.0, ADR-0174)
+
+A hold stops the node's OpenAI-compatible server so that its standby Ollama serves. While the server is held, the
+agent keeps listing the models it last saw the server answer with. A role's tier and a concrete name both find the node
+through that list and release the server (`releases_server_for`, `ensure_loaded`). A hold therefore waits for two
+things: answers running on the server, which the hold would break off (ADR-0036), and a server that is still starting
+and whose models the agent has not listed yet (ADR-0174). A start after a release keeps the models listed and is not
+waited for. Why: [ADR-0174](../docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md).
+
+```
+openai_node.hold_waits_for(node):
+    upstream_state starting and no model with digest openai:<id> listed (models_unknown) -> starting
+    node.server_inflight() > 0               -> answering      # requests waiting to switch do not count
+    else                                     -> None
+
+openai_node.order(node, "hold", reason):     # every hold goes through here: standby switch, busy safety net, window
+    agent cannot release or no tunnel        -> False
+    models_unknown(node)                     -> False, log "no upstream-hold while the server is starting ..."
+    else send {"t": "upstream-hold"}, journal upstream_hold
+
+_route_inner, before dispatching a pick that needs Node.standby_switch(model):
+    proxy.switch_wait(node, tier, admission deadline, role, request id):
+        hold_waits_for None                  -> go ahead
+        journal wait_server_start (starting) or wait_server_gap (answering, with inflight)
+        wait_until_holdable(node, deadline) True -> go ahead
+        deadline or offline, still starting  -> 503 server_starting, Retry-After 30, blockers [{node, model, waited_s}]
+        else                                 -> 503 server_busy, Retry-After 30, blockers [{node, model, inflight, waited_s}]
+
+openai_node.ensure_standby(node, model, timeout):   # in the dispatch, after switch_wait
+    wait_until_holdable(node, now + timeout) False -> False (next candidate), no hold
+    order hold, then wait until the standby serves with the model listed
 ```
 
 Weitere Endpunkte:
@@ -398,6 +523,9 @@ Heute misst der Router selbst (`POST /admin/measure`, seit 0.3.5 mit den GPU-Wer
 `size_vram`): je Kontext alles entladen, laden, den echten Zuwachs lesen, bei 8k, 32k, jedem Kontext einer Rolle und seit
 0.43.1 den angefragten `contexts` ([ADR-0146](../docs/adr/0146-a-measurement-takes-the-contexts-the-caller-names.md)),
 damit ein Kandidat ohne vorübergehende Rolle dort gemessen wird, wo er liefe. Ergebnis im Katalog: `vram_real_gib` je Kontext.
+Gemessen und gebencht wird nur, wo ein Knoten das Modell mit Ollama bedient (`perf._free_node_for` überspringt
+`serves_openai`). Ein Modell, das nur ein OpenAI-kompatibler Server hat, lehnen beide Endpunkte vorab mit 409 und
+`reason: openai_upstream` ab (0.55.1, [ADR-0170](../docs/adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md)).
 Vorbedingung auf allen Knoten identisch: OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_FLASH_ATTENTION=1
 (seit Agent 0.39.0 in `/admin/state` → `ollama_env` sichtbar, ADR-0162).
 Wenn `size_vram` kleiner als `size` ist, läuft Partial-Offload -> Tier passt NICHT, auch

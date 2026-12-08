@@ -47,7 +47,9 @@ optional model reviews are advisory and require an explicitly configured endpoin
 - **Cloud as a tier.** OpenAI, Anthropic and other OpenAI-compatible providers (for example Mistral) can sit as the last (or
   first) tier of a role, with data classes, credential scan, monthly budget and an egress allowlist. By default nothing goes to
   the cloud.
-- **Client identities** on the inference port (Bearer, Basic, source IP), role and model locks, rate limit, audit log.
+- **Client identities** on the inference port (Bearer, Basic, source IP), role and model locks, rate limit, audit log;
+  temporary grants of concrete models for a measuring window, together with the quiet of the nodes
+  ([docs/configuration.md](docs/configuration.md#temporary-grants-for-a-measuring-window)).
 - **Observable:** Prometheus endpoint with problems as alertable metrics, usage per day and client, decision log, Home
   Assistant device via MQTT discovery, web UI with a start page of what needs attention, a link for every node, client,
   role and problem, live charts, catalogue, role editor, playground and load test.
@@ -154,7 +156,8 @@ clients: [docs/clients.md](docs/clients.md).
   too small for the prompt instead of letting Ollama cut it. With the answer retry on, an empty answer or a lost tool call
   is asked once more of a later tier's model. [Configuration](docs/configuration.md#roles-and-tiers).
 - **The client describes, the router decides.** An optional `routing` block names required capabilities, minimum context,
-  priority, session and data class; the router chooses node, model and tier. [Clients](docs/clients.md#the-routing-block).
+  priority, session and data class; the router chooses node, model and tier. Without a session, prefix affinity can keep a
+  chat on the warm node that holds its start. [Clients](docs/clients.md#the-routing-block).
 - **Busy detection and game mode.** A game or other foreign GPU load makes a node `busy`: only `busy_ok` tiers run there,
   large models are unloaded and prewarmed again afterwards. [Configuration](docs/configuration.md#roles-and-tiers).
 - **Cloud as a tier.** A cloud model is just another tier of a role, guarded by data classes, a credential scan, a budget and

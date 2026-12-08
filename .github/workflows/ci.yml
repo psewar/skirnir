@@ -88,14 +88,17 @@ jobs:
       - run: python test/selftest_quality_gate.py
       - run: python test/selftest_game_prewarm.py
       - run: python test/selftest_quiet.py
+      - run: python test/selftest_temporary_grants.py
       - run: python test/selftest_ollama_runners.py
       - run: python test/selftest_ollama_offload.py
       - run: python test/selftest_ollama_env.py
+      - run: python test/selftest_upstream_profile.py
       - run: python test/selftest_power.py
       - run: python test/selftest_standby_switch.py
       - run: python test/selftest_upstream_window.py
       - run: python test/selftest_server_while_standby.py
       - run: python test/selftest_switch_waits_for_gap.py
+      - run: python test/selftest_hold_waits_for_server_start.py
       - run: python test/selftest_upstream_blocked.py
       - run: python test/selftest_cloud_errors.py
       - run: python test/selftest_cloud_transport.py
@@ -138,6 +141,7 @@ jobs:
       - run: python test/selftest_cloud_reasoning.py
       - run: python test/selftest_reasoning_levels.py
       - run: python test/selftest_answer_retry.py
+      - run: python test/selftest_prefix_affinity.py
       - run: python test/selftest_privacy_check.py
       - run: python test/selftest_locale_neutral.py
       - run: python test/selftest_ui_client_settings.py
