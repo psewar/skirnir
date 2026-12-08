@@ -33,7 +33,7 @@ Zehn Bereiche in der Kopfleiste, mit einem Zähler, wo etwas Aufmerksamkeit brau
 - **Clients** (`#clients`, `#client/<name>`): eine Tabelle zum Vergleichen der Clients (Identität, Rollen, Datenklasse,
   Cloud, Grenzen, Anfragen, zuletzt gesehen); in der Ansicht eines Clients wird sein Secret erzeugt und rotiert,
   und seine Quell-IPs, Rollen und Grenzen werden dort bearbeitet
-  ([ADR-0177](adr/0177-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md)).
+  ([ADR-0178](adr/0178-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md)).
 - **Modelle** (`#models`, `#model/<name>`): Katalog mit Gewichten, Kontext-Kosten, VRAM-Bedarf, Tempo, Fähigkeiten,
   Messen und Benchmark; Cloud-Modelle mit Preisen.
 - **Cloud** (`#cloud`): Anbieter, Ausgaben gegen Budget, Breaker, Obergrenzen der Datenklassen.

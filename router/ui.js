@@ -1341,7 +1341,7 @@ function viewTry() {
   ];
 }
 
-// ---- clients: a table to compare them, the client view to edit one (ADR-0177) ----
+// ---- clients: a table to compare them, the client view to edit one (ADR-0178) ----
 const NEW_TOKENS = {};   // client -> secret shown once (only in this page's memory)
 const isClientPath = p => p.startsWith('router.client_auth.clients.');
 const clientPrefix = name => `router.client_auth.clients.${name}.`;

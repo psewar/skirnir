@@ -4,7 +4,7 @@
 > [ADR-0163](../docs/adr/0163-the-control-ui-is-a-start-page-with-deep-links.md) (start page and deep links),
 > [ADR-0164](../docs/adr/0164-the-control-ui-builds-its-markup-from-dom-nodes.md) (markup from DOM nodes, TM-03),
 > [ADR-0165](../docs/adr/0165-the-control-ui-saves-configuration-changes-from-one-bar.md) (one save bar, confirmation
-> in the page), [ADR-0177](../docs/adr/0177-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md) (client
+> in the page), [ADR-0178](../docs/adr/0178-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md) (client
 > table, client view). Earlier and still valid: [ADR-0128](../docs/adr/0128-the-control-ui-runs-no-inline-script.md) and
 > [ADR-0130](../docs/adr/0130-the-control-ui-uses-no-inline-style.md) (no inline script or style),
 > [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md) and
@@ -141,7 +141,7 @@ and build details (→ *System*), anything editable.
 * **Roles** (`#roles`, `#role/<name>` opens the roles editor scrolled to that role and marks it); the hint that clients
   see each role as `<role>:latest` sits in the section's intro. **Try it** (`#try`) keeps role or model, num_ctx,
   execution, data class, priority, think, and the load test below it.
-* **Clients** (`#clients`): the form for a new client and a table with one row per client to compare them (ADR-0177):
+* **Clients** (`#clients`): the form for a new client and a table with one row per client to compare them (ADR-0178):
   client (name, source, note, ● for unsaved changes), identity, roles (model grant, temporary grant ⏳), data class,
   cloud (monthly budget), limits, requests (forbidden, rate-limited), last seen. The table only shows; it shows what
   the router uses now (set in `config.yaml` or the UI, else the schema default), and an empty value whose meaning

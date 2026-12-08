@@ -3,55 +3,94 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "c0a68d5302dd77724f6fdd620fb100547303486b",
- "change_digest": "8fb234b22853b4f402b830ea38850c3beb1b88c8fa6e52fb787fc06c88fe8242",
+ "change_digest": "6f689f44068f24fcfbca0ebdd0193cc982953e1bb221266dbcb40e40799dede0",
+ "summary": "Router 0.63.0 (minor instead of patch, decided by the maintainer: values that loaded before and are refused now make it breaking): every number of the configuration file goes through values.number before it is converted (check first, no try), so text, booleans, null, infinity, NaN, integers beyond the float range and fractions for counts are refused with a Problem 400 naming the key instead of a ValueError/TypeError/OverflowError traceback from Config.load (router.py --check, start, reload). Covers config.py's plain router.* numbers, router.limits/anthropic/wol, every number of modes, decision_engine.policy, a client's requests_per_minute, a cloud provider's budget_month/warn_at_percent/timeout_s/max_inflight and a model's weights_gib/kv_gib_per_1k/max_parallel and its price_per_m.input/output, and mqtt.port/interval_s (the last groups were converted only in a request or when MQTT started). values.number now refuses an integer beyond the float range also with integer=True (admin API, settings, node policy). No new range: the web UI's ranges stay UI-only (ADR-0177, proposed). The new messages name the key and a fixed reason, never the value, so a secret pasted into a number key does not reach the log or the --check output (TM-15). Traced the callers: Config.load/reload (start, SIGHUP, --check, deploy.py's pre-restart check), settings.apply over roles.yaml (UI values are coerced by the same values.number first, so a UI-written override still loads), the admin catalogue and client paths (same helper) and perf.py's measured catalogue entries (floats). Re-reviewed after the version change (only the version string, its mentions and the changelog/ADR wording changed). No new route, configuration key, protocol field, dependency or CI step.",
  "reviewed_paths": [
-  "CHANGELOG.md",
-  "design/control-ui.md",
-  "docs/adr/0177-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md",
-  "docs/adr/README.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/operations.de.md",
-  "docs/operations.md",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/values.py",
   "router/skirnir_router/common.py",
-  "router/ui.css",
-  "router/ui.js",
-  "test/selftest_browser.py",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [
-  "TM-03"
+  "router/skirnir_router/settings.py",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/registry.py",
+  "router/skirnir_router/cloud.py",
+  "router/skirnir_router/auth.py",
+  "router/skirnir_router/cost_keys.py",
+  "router/router.py",
+  "router/skirnir_router/ha.py",
+  "router/skirnir_router/perf.py",
+  "router/skirnir_router/scheduler.py",
+  "router/skirnir_router/admission.py",
+  "deploy/deploy.py",
+  "test/selftest_config_load.py",
+  "test/test-config.yaml",
+  "router/config.example.yaml",
+  "router/config.minimal.yaml",
+  "router/iis/config.iis.yaml",
+  "docs/adr/0177-configuration-numbers-are-checked-for-their-kind-not-held-to-the-web-ui-ranges.md",
+  "docs/adr/README.md",
+  "docs/configuration.md",
+  "docs/configuration.de.md",
+  "CHANGELOG.md"
  ],
  "boundaries": [
-  "B2"
+  "B2",
+  "B6",
+  "B9"
  ],
- "summary": "Control UI only (router 0.62.2, ADR-0177 proposed): the Clients section shows a read-only table instead of one card per client, and #client/<name> gets its own view with the secret box, the renew and delete buttons and the client's setting editors. Changed: router/ui.js (clients block, VIEW_FN, translations), router/ui.css (table and phone layout, .nowrap), test/selftest_browser.py, VERSION, CHANGELOG, ADR-0177 and its index, design and operator docs in English and German. No server-side path changes: admin.py, app.py, browser_headers.py, auth, CSRF and the admin API are untouched; the only Python change is VERSION. Inspected surface (B2, TM-03): (1) XSS: the new code builds every element with h(); client names, notes, identity text, roles, data class, temporary grant reason and model names, router help texts and statistics become text nodes or attribute values (title, data-label, data-sec); data-label holds only the column names from code and the translation table; CSS content:attr(data-label) renders text and cannot run script. No parser sink, no new attribute name from data, no new link form: client links use link(['client', name]) and the decisions link href() with URLSearchParams, both encoded. A note with markup typed into the form rendered as text in the browser. (2) Actions: the same named actions as before (addClient, rotateToken, delClient, copyToken, setChange via settingRow, field); the dispatcher and Object.hasOwn(ACTIONS, name) are unchanged; renew and delete still ask in the page's dialog. (3) Requests: no new request; the client view uses the same endpoints and X-Skirnir-UI header as the cards did. (4) Routing: the client name from the fragment is only looked up with Object.hasOwn(CFG.clients, name) and shown as text; an unknown name shows a not-found line. (5) The refresh matches rows by a Map of data-sec keys, no selector is built from a name. (6) CSP unchanged; no inline script or style, no external origin. Public data: tests and docs use synthetic names only; the browser check ran against the synthetic local dev router (loopback, test clients).",
- "findings": [],
+ "risk_ids": [
+  "TM-08",
+  "TM-15"
+ ],
+ "findings": [
+  {
+   "id": "SR-CFGNUM-01",
+   "disposition": "fixed",
+   "evidence": "operator configuration (B9): a plain number key of router or modes set to text, null or an integer of 400 digits stopped router.py --check, the start and a reload with ValueError, TypeError or OverflowError instead of the configuration message (run against main's code for request_timeout_s: abc, wol.cooldown_s: 10**400, decision_engine.policy). The previous review record (router 0.62.1) listed this as a limitation.",
+   "resolution": "_number/_numbers in config.py check each key with values.number before use and return its Problem; selftest_config_load.py tries 81 keys with every bad kind; router.py --check verified to print the message"
+  },
+  {
+   "id": "SR-CFGNUM-02",
+   "disposition": "fixed",
+   "evidence": "catalogue, cloud provider and MQTT numbers (B9 to B6, TM-08): models.<m>.weights_gib/kv_gib_per_1k/max_parallel/price_per_m, router.cloud.providers.<p>.budget_month/warn_at_percent/timeout_s/max_inflight and mqtt.port/interval_s were stored unchecked and converted in need_gib/real_gib/max_parallel, cloud.py and ha.py at use, so a bad value failed every request that may load that model or use that provider (500), and a provider's timeout_s: null raised TypeError in the cloud request. A bad price_per_m raised in cloud.request_cost after the provider had answered, so that request's cost was not booked and the provider and client budgets did not count it (TM-08 cost limit)",
+   "resolution": "checked at load; numeric text is stored as its number where cloud.py or ha.py takes int(); null keeps the meaning it had or the UI gives it (no budget, no price, timeout = request_timeout_s, no max_parallel limit). The provider's egress, data class and budget checks are unchanged: a provider with timeout_s: null now sends with the router's timeout instead of failing, under the same controls"
+  },
+  {
+   "id": "SR-CFGNUM-03",
+   "disposition": "fixed",
+   "evidence": "admin and settings input (B2): values.number(integer=True) returned an integer of any length; a client's requests_per_minute, a node policy's weight and max_inflight or a model's max_parallel of 10**400 were stored, and float arithmetic on them would raise later (TM-08 limits)",
+   "resolution": "values.number refuses an integer beyond the float range for both kinds; UI settings had ranges already and are unchanged"
+  }
+ ],
  "tests": [
   {
-   "command": "python test/selftest_browser.py",
+   "command": "python test/selftest_config_load.py",
    "result": "passed",
-   "evidence": "17 tests, among them the new test_clients_are_compared_in_a_table_and_edited_in_their_view and the unchanged DOM-node, action, route, request, dialog and translation rules."
+   "evidence": "22 PASS (85 number keys); with main's router code and the new test the run stops with ValueError from config._parse_decision (float('abc'))"
   },
   {
-   "command": "mutation run of selftest_browser.py against modified copies of ui.js and ui.css",
+   "command": "python <dump script> <old router tree> and <new router tree> on router/config.example.yaml, router/config.minimal.yaml, router/iis/config.iis.yaml, test/test-config.yaml",
    "result": "passed",
-   "evidence": "8 injected changes (client route back to the list, a setting editor in the list, a missing cell, a cell without data-label, no editors in the client view, header row kept at phone width, label not shown, .nowrap undefined) each made the self-test fail."
+   "evidence": "all parsed number attributes, types, providers, client limits and catalogue identical before and after"
   },
   {
-   "command": "manual check in a browser against the synthetic local dev router",
+   "command": "python router/router.py --check <example configuration with request_timeout_s: abc | wol.cooldown_s: 10**400 | a model's weights_gib: text> --pure",
    "result": "passed",
-   "evidence": "table and client view in light and dark, German and English, desktop and 375 px (no horizontal overflow); edit a setting (dot in the list, count in the save bar), save, create a client with a markup note (stayed text, view opened with the new secret), renew and delete with confirmation, unknown client, internal client; no console errors."
+   "evidence": "exit 2 with 'ERROR: <key>: number expected' / 'finite number expected'; main printed a ValueError traceback"
+  },
+  {
+   "command": "every 'run: python test/selftest_*|check_*|integration_*|benchmark_*' and 'router/router.py --check' command of .github/workflows/*.yml (121), except run_tests.py (run separately) and integration_live_memory.py (live backend)",
+   "result": "passed",
+   "evidence": "120 passed on the final staged code (router 0.63.0; Python 3.12, Windows); the one failure is 'check_public_changes.py --base \"$PUBLIC_CHANGES_BASE\"', which needs that CI variable; run without it (same scan against origin/main) it reports 0 findings. Among them check_adr_index, check_pinned_references, lock_requirements check, check_training_data, selftest_security, selftest_threat_review, selftest_install, selftest_release_source and the SQLite store integrations"
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "346 PASS, 0 FAIL."
+   "evidence": "0 failures, 346 PASS lines on router 0.63.0 (Windows, Python 3.12, loopback ports)"
   },
   {
-   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
+   "command": "ruff check . ; python test/check_control_flow.py ; python test/selftest_control_flow.py ; python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "117 of 117 self-tests and checks named in .github/workflows/*.yml passed locally on Windows (check_public_changes.py run separately)."
+   "evidence": "All checks passed; control flow ok: 0 legacy findings; ADR index ok: 177 ADRs"
   },
   {
    "command": "python test/check_public_changes.py",
@@ -65,8 +104,11 @@
   }
  ],
  "limitations": [
-  "The browser checks were manual; CI checks the client table rules statically from the source, not in a browser.",
-  "Copy to clipboard needs a real user gesture and was not exercised end to end in the pane.",
-  "Existing residual TM-03 risks (same-origin compromise, stolen admin credentials) are unchanged and out of scope."
+  "Not run against a real deployment's configuration; an operator configuration that used true/false, .inf/.nan or a fraction for a count no longer loads (marked breaking in the changelog, router 0.63.0, and in ADR-0177). deploy.py validates before it restarts anything, so such a configuration is refused before the running router is touched.",
+  "No new ranges: negative durations and sizes still load as before (ADR-0177 leaves a lower bound of 0 for its own decision).",
+  "Local runs used Python 3.12 on Windows; CI's container job runs the router self-tests on Python 3.15. The tests depend on no interpreter limit (10**400 has 401 digits, below the int string limit).",
+  "The PostgreSQL session-store integrations were skipped locally (no disposable database); the store code is unchanged.",
+  "Other catalogue fields read by other modules (reasoning levels, context_tokens, capabilities) keep their own checks (reasoning.check_entry and the admin API); not re-audited here beyond the numbers listed.",
+  "Rebased onto c0a68d5 (psewar/skirnir#248, release preparation: CHANGELOG links and this record only) before the first push; all runs listed here were repeated on router 0.63.0 at this digest."
  ]
 }

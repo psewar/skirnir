@@ -252,7 +252,7 @@ class UiTests(unittest.TestCase):
         self.assertIn("if (!VIEWS.includes(view)) view = 'overview';", parse, "an unknown route shows the start page")
 
     def test_clients_are_compared_in_a_table_and_edited_in_their_view(self):
-        # ADR-0177: #clients is a table with one row per client and no setting inputs; #client/<name> edits one client.
+        # ADR-0178: #clients is a table with one row per client and no setting inputs; #client/<name> edits one client.
         def body(name):
             m = re.search(r"\nfunction " + name + r"\([^)]*\) \{\n(.*?)\n\}\n", self.js, re.S)
             self.assertIsNotNone(m, f"instrument: {name}() found")
