@@ -27,6 +27,7 @@
     "memory": {"$ref": "#/$defs/memory", "x-since-agent": "0.17.0"},
     "ollama_runners": {"$ref": "#/$defs/ollama_runners", "x-since-agent": "0.37.0"},
     "ollama_env": {"$ref": "#/$defs/ollama_env", "x-since-agent": "0.39.0"},
+    "upstream_profile": {"$ref": "#/$defs/upstream_profile", "x-since-agent": "0.40.0"},
     "routes": {
       "type": "object",
       "description": "Health of the services behind configured tunnel routes (agent setting tunnel.routes), by route name. The router only sends a routed request (for example rerank) to a node whose route is up. Absent without routes.",
@@ -151,6 +152,20 @@
       },
       "additionalProperties": false
     },
+    "upstream_profile": {
+      "type": "object",
+      "description": "The configuration the node's OpenAI-compatible server (agent setting tunnel.upstream_child) was last started with, as far as the operator declared it in tunnel.upstream_profile (ADR-0172): a label, the values of listed start arguments and a keyed digest of the whole start configuration. Never the raw arguments, the environment or a run file. The agent refuses at load a declaration whose label, argument names or values look like a secret, a path or an address, so every value here follows the patterns below. Sent from the child's first start on, also while it is held; absent without tunnel.upstream_profile or before the first start. The router keeps only parts that follow these rules (the same name refusals as the agent, at most 16 arguments), shows the profile per node, in the routing block and as the header X-Skirnir-Upstream-Profile on the server's answers.",
+      "properties": {
+        "label": {"type": "string", "maxLength": 64, "pattern": "^(?!.*[A-Za-z0-9]{25})[A-Za-z0-9._,:+=*-]+$", "description": "The operator's name for the configuration (tunnel.upstream_profile.label). Absent when not set."},
+        "args": {
+          "type": "object",
+          "description": "Values of the listed start arguments (tunnel.upstream_profile.args) in children[<upstream_child>].args, by name (-x or --name, at most 48 characters, never naming a secret, path or address). A string is the value (--name value or --name=value, the last occurrence), of the kind the agent's configuration declares for the name: a number, one of the operator's listed words, or an empty string for a flag that is given; null means it was not given (the server's default). The kinds stay in the agent; the router checks the shape below. At most 16 names. Absent when none are listed.",
+          "additionalProperties": {"type": ["string", "null"], "maxLength": 64, "pattern": "^(?!.*[A-Za-z0-9]{25})[A-Za-z0-9._,:+=*-]*$", "description": "The value; no slash, backslash, space or quote, and no run of more than 24 letters and digits."}
+        },
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "First 16 hex characters of HMAC-SHA-256 over the child's command, arguments, children[].env entries and the path and SHA-256 of each listed run file, keyed with a key derived from the agent's identity: the same configuration on the same node gives the same digest, any change another one; it cannot be tested against guesses without the node's key. Compare digests per node. Absent when a run file could not be read at the start."}
+      },
+      "additionalProperties": false
+    },
     "route_health": {
       "type": "object",
       "description": "Health of one routed service. Only up true counts as up; an unknown reason counts as unhealthy.",
@@ -183,6 +198,7 @@
       "memory": {"ram_available_gib": 41.2, "ram_total_gib": 63.7, "commit_free_gib": 50.1, "commit_limit_gib": 80.0},
       "ollama_runners": {"count": 1, "private_mib": 3120},
       "ollama_env": {"OLLAMA_NUM_PARALLEL": "2", "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"},
+      "upstream_profile": {"label": "experts-12", "args": {"--n-cpu-moe": "12", "--flash-attn": "", "--cache-type-k": null}, "digest": "3f2a9c1b7d4e5f60"},
       "routes": {"rerank": {"up": true, "reason": ""}},
       "standby_models": ["example-model:8b"]
     }

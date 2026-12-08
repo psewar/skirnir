@@ -69,6 +69,38 @@ beginnt mit allen Rollen und erlaubten Cloud-Stufen; einschränken lässt er sic
 dieselben Felder zeigt wie bei einem Client aus der `config.yaml`. Der Knopf „Ausprobieren“
 nutzt die interne Identität `skirnir-ui`, die nur von localhost gilt.
 
+### Befristete Freigaben für ein Messfenster
+
+Ein Client, der für ein paar Stunden Kandidatenmodelle misst (ein Modell-Prüfstand in der Nacht), braucht sie nicht in
+seinen dauerhaften `models`. Ein Admin-Aufruf am Steuerport gibt ihm die genannten konkreten Modelle bis zu einer Zeit frei
+und stellt die gemessenen Knoten für dasselbe Fenster ruhig (seit Router 0.58.0, [ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)):
+
+```
+POST /admin/clients/<name>/temporary-grant
+{"models": ["candidate-a:7b", "candidate-b:14b"], "until": <Epoch-Sekunden>, "reason": "night run 7", "quiet": ["<Knoten-Fingerabdruck>"]}
+```
+
+- `models`: 1 bis 200 konkrete Modellnamen, die zu den dauerhaften `models` des Clients hinzukommen, solange die Freigabe
+  läuft; auch die Listen zeigen sie. Abgelehnt: `true`, eine leere Liste, eine Rolle, ein Cloud-Modell aus dem Katalog
+  und jedes andere Feld. Rollen, Cloud-Erlaubnis, Cloud-Budget, Datenklasse und Grenzen bleiben wie konfiguriert, und ein
+  konkreter Name wird immer von einem lokalen Knoten bedient, die Freigabe erreicht also nie eine Cloud-Stufe.
+- `until` (höchstens 12 h voraus) und ein nicht leerer `reason` wie bei der Messruhe eines Knotens
+  ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md)); `quiet` (optional) nennt bis zu 16
+  Knoten-Fingerabdrücke, die bis zur selben Zeit mit demselben Grund ruhig sind. Eine Messruhe wird nie verkürzt: Ein
+  Knoten, der schon länger ruhig ist (eine andere Freigabe, eine Messung), behält sein Ende, das die Antwort zeigt; eine
+  ersetzte Freigabe nennt ihre noch ruhigen Knoten weiter.
+- Alles wird vorher geprüft; bei einer Ablehnung ändert sich nichts: 404 unbekannter Client oder Knoten, 409 ein Client
+  mit `inference: false`, `expose_concrete_models` aus oder ein Knoten nicht freigegeben und aktiv, 400 für den Body, 503
+  wenn der Zustandsordner die Freigabe nicht festhalten kann. Ein zweiter Aufruf ersetzt die Freigabe und behält ihren
+  Beginn (`extended: true`); die Antwort nennt Modelle, die der Client schon dauerhaft hat (`already_permanent`).
+- Sie endet von selbst bei `until` (eine abgelaufene Freigabe erlaubt nichts mehr, das Ende wird binnen einer Sekunde
+  geschrieben), mit `DELETE /admin/clients/<name>/temporary-grant` (nie abgelehnt; die Messruhe behält ihr eigenes Ende und
+  steht in `quiet_still`), wenn der Client entfernt wird, und mit einem Neustart des Routers: Sie wird nicht wiederhergestellt.
+- Beginn und Ende sind Einträge im Audit-Log und im Entscheidungsjournal: `temporary_grant` und `temporary_grant_end` mit
+  `why` (`expired`, `revoked`, `client_removed`, `router_restart`). `/admin/state` zeigt die laufende Freigabe unter
+  `client_auth.clients.<name>.temporary_grant`, die Client-Karte der Web-UI mit ihrem Ende. Die Datei
+  `temporary_grants.json` im Zustandsordner sorgt nur dafür, dass das Ende auch nach einem Absturz geschrieben wird.
+
 ## Rollen und Stufen
 
 ```yaml
@@ -160,7 +192,13 @@ roles:
   Wartefrist der Anfrage. Der Client bekommt die Antwort der Wiederholung, auch wenn sie ebenfalls scheitert (eine zweite
   Wiederholung gibt es nicht). Kann keine spätere Stufe bedienen oder endet die Wiederholung mit einem Fehlerstatus,
   geht die erste Antwort zurück. Codes: `empty`, `thinking_only`, `toolcall_lost` (Ollama-Knoten mit eingeschalteter
-  Tool-Call-Rettung). Nicht beurteilt werden gestreamte Antworten, Anfragen an ein konkretes Modell, Anfragen mit
+  Tool-Call-Rettung) und seit Router 0.56.0 `format_invalid` ([ADR-0171](adr/0171-a-structured-answer-is-checked-against-its-format.md)):
+  * Die Anfrage verlangte JSON: `format: "json"`, ein JSON Schema in `format` oder `response_format` auf `/v1`.
+  * Der Text ist kein JSON oder bricht eine Regel des Schemas: `type`, `enum`, `const`, `required`, `properties`,
+    `additionalProperties`, `items`, die Längen- und Anzahlgrenzen, `minimum`/`maximum`, `anyOf`/`oneOf`/`allOf`.
+  * Regeln, die der Router nicht kennt, etwa `pattern`, `format` oder `$ref`, lassen eine Antwort nie scheitern.
+
+  Nicht beurteilt werden gestreamte Antworten, Anfragen an ein konkretes Modell, Anfragen mit
   Gedächtnis-Speicherung oder verwalteter Sitzung (ihre Antwort wird gespeichert), Embeddings, die Lade- und
   Entladeaufrufe von Ollama und `num_predict: 0`.
 

@@ -28,7 +28,7 @@ from aiohttp.test_utils import make_mocked_request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "router"))
-from skirnir_router import answer_check, cloud, config, memory, nodes, proxy, request, state  # noqa: E402
+from skirnir_router import answer_check, cloud, config, memory, nodes, proxy, request, schema_check, state  # noqa: E402
 from skirnir_router.common import ollama_error, openai_error  # noqa: E402
 from skirnir_router.openai_api import OpenAIChatShape  # noqa: E402
 from skirnir_router.outcome import failed  # noqa: E402
@@ -413,6 +413,80 @@ resp, body, calls, events = send({**chat(), "model": BIG}, {**GOOD, BIG: (200, c
 check("HTTP: a request for a concrete model is not retried, also with the global switch on",
       calls == [("gpu-a", BIG, "/api/chat")] and "X-Skirnir-Answer-Check" not in resp.headers, f"{calls} {resp.status}")
 state.CFG.answer_retry = False
+
+# --- 10) Structured answers (router 0.56.0, ADR-0171) --------------------------------------------------------------------
+SC = schema_check.verdict
+PERSON = {"type": "object", "required": ["name", "age"], "additionalProperties": False,
+          "properties": {"name": {"type": "string", "minLength": 1}, "age": {"type": "integer", "minimum": 0},
+                         "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+                         "kind": {"enum": ["a", "b"]}}}
+for text, want in (('{"name": "Ada", "age": 36}', "ok"), ('{"name": "Ada", "age": 36.0}', "ok"),
+                   ('{"name": "Ada", "age": 36, "tags": ["x"], "kind": "a"}', "ok"),
+                   ('{"name": "Ada"}', "mismatch"), ('{"name": "Ada", "age": "36"}', "mismatch"),
+                   ('{"name": "Ada", "age": 36.5}', "mismatch"), ('{"name": "Ada", "age": -1}', "mismatch"),
+                   ('{"name": "", "age": 1}', "mismatch"), ('{"name": "Ada", "age": 1, "extra": 1}', "mismatch"),
+                   ('{"name": "Ada", "age": 1, "tags": [1]}', "mismatch"),
+                   ('{"name": "Ada", "age": 1, "tags": ["a", "b", "c", "d"]}', "mismatch"),
+                   ('{"name": "Ada", "age": 1, "kind": "c"}', "mismatch"), ('{"name": "Ada", "age": true}', "mismatch"),
+                   ('[1, 2]', "mismatch"), ('Sure! {"name": "Ada", "age": 36}', "mismatch"),
+                   ('```json\n{"name": "Ada", "age": 36}\n```', "mismatch"), ('{"name": "Ada", "age": NaN}', "mismatch")):
+    check(f"schema: {text[:40]!r} -> {want}", SC(PERSON, text) == want, SC(PERSON, text))
+check("format json: any JSON is good, other text is not",
+      SC("json", '[1, "x"]') == "ok" and SC("json", '"plain"') == "ok" and SC("json", "plain") == "mismatch")
+for schema, text in (({"type": "string", "pattern": "^x"}, '"y"'), ({"type": "string", "format": "email"}, '"y"'),
+                     ({"$ref": "#/$defs/x", "$defs": {"x": {"type": "integer"}}}, '"y"'), ({"not": {"type": "string"}}, '"y"'),
+                     ({"type": "strange"}, '"y"'), ({"type": "string", "minLength": "3"}, '"y"'), (True, "1"),
+                     ({"oneOf": [{"type": "string"}, {"minLength": 1}]}, '"y"')):
+    check(f"not judged, so not failed: {json.dumps(schema)[:50]}", SC(schema, text) == "ok", SC(schema, text))
+check("schema false fails every value", SC({"properties": {"a": False}}, '{"a": 1}') == "mismatch")
+check("anyOf: failed only when no option holds", SC({"anyOf": [{"type": "string"}, {"type": "integer"}]}, "1") == "ok"
+      and SC({"anyOf": [{"type": "string"}, {"type": "integer"}]}, "1.5") == "mismatch")
+check("allOf: failed when one part fails", SC({"allOf": [{"type": "integer"}, {"maximum": 3}]}, "4") == "mismatch")
+check("const and enum compare JSON values (1 is 1.0, true is not 1)",
+      SC({"const": 1}, "1.0") == "ok" and SC({"enum": [1]}, "true") == "mismatch")
+deep = {"type": "array"}
+for _ in range(40):
+    deep = {"type": "array", "items": deep}
+check("too deep a schema is not judged (bounded walk)", SC(deep, "[" * 41 + "1" + "]" * 41) == "unknown")
+wide = {"anyOf": [{"anyOf": [{"anyOf": [{"type": "string"}] * 30}] * 30}] * 30}
+check("too many steps are not judged (bounded walk)", SC(wide, "1") == "unknown")
+check("an answer too long to parse is not judged", SC("json", " " * (schema_check.MAX_TEXT + 1)) == "unknown")
+check("a value nested deeper than the parser allows is no JSON (no crash)", SC("json", "[" * 100000) == "mismatch")
+SCHEMA_CHAT = chat(format=PERSON)
+check("verdict: a matching structured answer is good", V("/api/chat", SCHEMA_CHAT, chat_answer('{"name": "Ada", "age": 36}')) is None)
+check("verdict: a structured answer breaking the schema -> format_invalid",
+      V("/api/chat", SCHEMA_CHAT, chat_answer('{"name": "Ada"}')) == answer_check.FORMAT_INVALID)
+check("verdict: format json and prose -> format_invalid",
+      V("/api/generate", {**GEN, "format": "json"}, generate_answer("Here you go")) == answer_check.FORMAT_INVALID)
+check("verdict: empty stays empty with a format", V("/api/chat", SCHEMA_CHAT, chat_answer("")) == answer_check.EMPTY)
+check("verdict: without format prose is good", V("/api/chat", CHAT, chat_answer("Here you go")) is None)
+check("verdict: an unknown format value is not judged", V("/api/chat", chat(format="yaml"), chat_answer("a: 1")) is None)
+use_role(tiers=TIERS)
+before = retry_counter("format_invalid", "retried")
+resp, body, calls, events = send(chat(format=PERSON), {**GOOD, BIG: (200, chat_answer('{"name": "Ada"}')),
+                                                       MID: (200, chat_answer('{"name": "Ada", "age": 36}'))})
+check("format_invalid: retried on the later tier, which gets the same format",
+      [c[1] for c in calls] == [BIG, MID] and json.loads(body["message"]["content"]) == {"name": "Ada", "age": 36}
+      and resp.headers.get("X-Skirnir-Retry") == "format_invalid", f"{calls} {body.get('message')}")
+check("format_invalid: journal and metric", subset(retry_event(events), reason="format_invalid", result="retried")
+      and retry_counter("format_invalid", "retried") == before + 1, str(retry_event(events)))
+resp, body, calls, events = send(chat(format=PERSON), {**GOOD, BIG: (200, chat_answer('{"name": "Ada"}')),
+                                                       MID: (200, chat_answer("not json"))})
+check("format_invalid twice: the retry's answer goes back with its code, no third call",
+      len(calls) == 2 and body["message"]["content"] == "not json"
+      and resp.headers.get("X-Skirnir-Answer-Check") == "format_invalid"
+      and subset(retry_event(events), reason="format_invalid", result="bad_again"), f"{calls} {dict(resp.headers)}")
+oa = chat(format=PERSON)
+resp, body, calls, events = send(oa, {**GOOD, BIG: (200, chat_answer("```json\n{}\n```")),
+                                      MID: (200, chat_answer('{"name": "Bo", "age": 7}'))},
+                                 shape=OpenAIChatShape(False), err=openai_error)
+check("OpenAI form: a fenced answer to a schema is retried, the good one is translated",
+      len(calls) == 2 and json.loads(body["choices"][0]["message"]["content"]) == {"name": "Bo", "age": 7}, str(body)[:200])
+use_role(retry=False)
+resp, body, calls, events = send(chat(format=PERSON), {**GOOD, BIG: (200, chat_answer('{"name": "Ada"}'))})
+check("role off: a structured answer breaking the schema goes back unjudged, as before",
+      len(calls) == 1 and "X-Skirnir-Answer-Check" not in resp.headers and body["message"]["content"] == '{"name": "Ada"}')
+use_role()
 
 # --- 9) Configuration: default off, global switch with per-role override, invalid values refused ------------------------
 state.CFG.roles.pop("chat:latest")   # the synthetic role is no configured role

@@ -153,6 +153,9 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "{c} Prozesse · {m} MiB": "{c} processes · {m} MiB",
   "Ollama-Einstellungen": "Ollama settings",
   "keine gesetzt": "none set",
+  "Server-Profil": "Server profile",
+  "nicht gesetzt": "not set",
+  "Digest {d}": "digest {d}",
   "Hinweise zur Ollama-Konfiguration": "Notes on the Ollama configuration",
   "{v} VRAM · {r} RAM": "{v} VRAM · {r} RAM",
   "Geladen": "Loaded",
@@ -301,6 +304,8 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "{n} gedrosselt": "{n} rate-limited",
   "Identität": "Identity",
   "kein Secret": "no secret",
+  "befristet": "temporary",
+  "Befristete Freigabe bis {u} ({r}): {m}": "Temporary grant until {u} ({r}): {m}",
   "Neues Secret – nur jetzt sichtbar:": "New secret – visible only now:",
   "kopieren": "copy",
   "In den Client eintragen (HA: API-Key im Ollama-Eintrag, Node-RED: apiKey der llm-config, sonst Authorization: Bearer …) und im Secret-Store ablegen. Der Router kennt nur den Hash; das alte Secret ist ab sofort ungültig.": "Enter it in the client (HA: API key in the Ollama entry, Node-RED: apiKey of the llm-config, otherwise Authorization: Bearer …) and keep it in the secret store. The router only knows the hash; the old secret is invalid from now on.",
@@ -1090,6 +1095,11 @@ function viewNode(name) {
         [t('Schlaf'), n.power === 'asleep' ? t('schläft seit {t} (vom Agenten gemeldet)', { t: when(n.power_since) }) : n.power || '–'],
         [t('Messruhe'), n.quiet ? t('Messruhe bis {u} ({r}): kein Entladen, kein Vorwärmen', { u: when(n.quiet.until), r: n.quiet.reason || '' }) : '–'],
         [t('Verbindung'), [n.tunnel ? t('Tunnel') : 'HTTP', n.tls ? ' · TLS' : '', ' · Ollama ' + (n.ollama_source || '?'), n.heartbeat_age_s != null ? ' · ' + t('Heartbeat {a}', { a: ago(n.heartbeat_age_s) }) : '']],
+        // the declared configuration of the node's OpenAI-compatible server (ADR-0172): label, listed start arguments
+        // (null = not given, '' = given without a value) and the keyed digest; null = the agent reports none
+        n.upstream_profile ? [t('Server-Profil'), [n.upstream_profile.label || null,
+          ...Object.entries(n.upstream_profile.args || {}).map(([k, v]) => v === null ? `${k} ${t('nicht gesetzt')}` : v === '' ? k : `${k}=${v}`),
+          n.upstream_profile.digest ? t('Digest {d}', { d: n.upstream_profile.digest }) : null].filter(Boolean).join(' · ') || '–'] : null,
       ])),
       card({ sec: 'gpu' }, h('h3', null, 'GPU & VRAM'), kv([
         ['GPU', n.gpu || (n.gpu_present === false ? t('keine GPU') : '–')],
@@ -1351,6 +1361,8 @@ function clientCard(name, c, s, items, isTarget) {
       s.forbidden ? h('span', { class: 'warn' }, ' · ' + t('{n} verboten', { n: s.forbidden })) : null,
       s.rate_limited ? h('span', { class: 'warn' }, ' · ' + t('{n} gedrosselt', { n: s.rate_limited })) : null),
     h('div', { class: 'sub' }, t('Identität') + ': ', ident || h('span', { class: 'warn' }, t('kein Secret')), c.note ? ' · ' + c.note : ''),
+    s.temporary_grant ? h('div', { class: 'sub' }, badge('warn', '⏳ ' + t('befristet')), ' ',   // ADR-0173: ends by itself at until
+      t('Befristete Freigabe bis {u} ({r}): {m}', { u: when(s.temporary_grant.until), r: s.temporary_grant.reason || '', m: (s.temporary_grant.models || []).join(', ') })) : null,
     NEW_TOKENS[name] ? h('div', { class: 'tok', role: 'alert' }, h('b', { class: 'warn' }, t('Neues Secret – nur jetzt sichtbar:')), ' ', h('code', null, NEW_TOKENS[name]), ' ',
       h('button', { class: 'small', click: ['copyToken', name], fk: 'copy:' + name }, t('kopieren')),
       h('div', { class: 'muted' }, t('In den Client eintragen (HA: API-Key im Ollama-Eintrag, Node-RED: apiKey der llm-config, sonst Authorization: Bearer …) und im Secret-Store ablegen. Der Router kennt nur den Hash; das alte Secret ist ab sofort ungültig.'))) : null,

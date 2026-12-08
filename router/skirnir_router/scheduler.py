@@ -288,7 +288,7 @@ MODEL_MISSING = "model_missing"       # no node has the model
 ATTEMPT_FAILED = "attempt_failed"     # Node was candidate, attempt failed (tried)
 MEMORY_PRESSURE = "memory_pressure"   # Agent >= 0.17.0: RAM tight, router does not load cold there
 SERVER_BUSY = "server_busy"           # 0.16.4: switching to the standby would break off answers of the OpenAI server
-SERVER_STARTING = "server_starting"   # 0.59.0 (ADR-0170): the switch to the standby waits until the OpenAI server answered
+SERVER_STARTING = "server_starting"   # 0.59.0 (ADR-0174): the switch to the standby waits until the OpenAI server answered
 CONTEXT_TOO_LARGE = context_check.TOO_LARGE   # 0.50.0 (ADR-0160): the tier's context cannot hold prompt + answer reserve
 NO_NODE = "no_node"
 
@@ -306,7 +306,7 @@ def server_busy(node, tier, waited_s):
 
 
 def server_starting(node, tier, waited_s):
-    """0.59.0 (ADR-0170): verdict for a request whose switch to the standby waited in vain for the node's OpenAI server to
+    """0.59.0 (ADR-0174): verdict for a request whose switch to the standby waited in vain for the node's OpenAI server to
     answer after its start (proxy.switch_wait); same shape as server_busy."""
     b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_STARTING,
          "waited_s": round(waited_s)}

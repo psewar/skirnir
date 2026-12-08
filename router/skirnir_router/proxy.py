@@ -129,7 +129,7 @@ async def switch_wait(node, tier, deadline, role_name, request_id):
     """Before a request switches `node` to its standby Ollama (Node.standby_switch), which holds the OpenAI-compatible
     server: wait at most until `deadline` (the admission deadline) for what keeps the hold back (openai_node.hold_waits_for).
     0.16.4 (ADR-0036): answers running on the server, which the hold would break off; an agent's tool calls leave gaps.
-    0.59.0 (ADR-0170): a server still starting, whose models the agent may not know yet; held now, no request could release
+    0.59.0 (ADR-0174): a server still starting, whose models the agent may not know yet; held now, no request could release
     it again. None = the switch may go ahead, else the 503 verdict (server_starting or server_busy)."""
     waits_for = openai_node.hold_waits_for(node)
     if waits_for is None:
@@ -968,6 +968,7 @@ class _Relay:
             # server stopped for the GPU and could not be started (or not in time): not a fault of the node's server
             log.info("%s: %s not loaded -> next candidate", self.node.name, self.model)
             return None
+        self._note_upstream_profile()
         try:
             cinfo, result = await openai_node.run(self.node, self.path, self.out, self.model, self.stream)
         except cloud.CloudError as e:  # exception-ok: the server's HTTP error, same channel as the cloud adapter (CloudError)
@@ -997,6 +998,16 @@ class _Relay:
             self.outcome = "ok"
             return self._answered(result, force_model=True)
         return await self._cloud_stream(result, cinfo)
+
+    def _note_upstream_profile(self):
+        """X-Skirnir-Upstream-Profile (ADR-0172): the configuration the node's OpenAI-compatible server was started with,
+        as its agent last reported it, on every answer of that server (its standby Ollama goes through _via_node and gets
+        none), and the same object in the routing block. Nothing when the agent reports no profile or nothing of it was
+        valid ({})."""
+        profile = self.node.upstream_profile
+        if profile:
+            self.info["upstream_profile"] = profile
+            self.headers["X-Skirnir-Upstream-Profile"] = request_mod.upstream_profile_header(profile)
 
     async def _cloud_stream(self, chunks, cinfo):
         """cinfo fills cloud.run only during the stream (usage comes at the end) - read tokens only after write_eof.
