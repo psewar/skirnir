@@ -3,7 +3,7 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "4582aeb0db0679d1e464b2ba81943750a103a601",
- "change_digest": "633556db0360671663ab5c58eab6e971fbb44718eacea3d11f296a03055115f2",
+ "change_digest": "02006af4a15b2c3413b75a0ccc567e6fdd2e46d716232e6cd614b08cae058902",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",

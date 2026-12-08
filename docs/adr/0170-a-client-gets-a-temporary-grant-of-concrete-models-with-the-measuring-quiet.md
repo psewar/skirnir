@@ -92,7 +92,8 @@ cloud provider, ends by itself even across a restart, and is one approval instea
 * **Restart.** The grant lives in memory and is not restored. The router keeps the active grants in
   `temporary_grants.json` in its state folder (owner-only, [ADR-0056](0056-owner-only-router-files-and-log-canaries.md)) for one purpose: at the next start it writes the
   end of each grant found there (`why: router_restart`, with `until_passed`) and empties the file, so the audit has an
-  end for every start, also after a crash. The file is never read back as a right.
+  end for every start, also after a crash. The file is never read back as a right. The maintainer confirmed this point
+  on 2026-12-08: a measuring run that outlives a restart asks for its grant again.
 * **Audit.** Start and end go to the audit log (`client_auth.audit_log`, events `temporary_grant` and
   `temporary_grant_end`) and to the decision journal (`events.jsonl`, same names): client, models, `until`, reason,
   quiet nodes, `extended` or `why`. No token, prompt or secret.
