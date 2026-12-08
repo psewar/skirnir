@@ -2,100 +2,72 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "0a738b3a2bf4bf05d0aea8353bb82469d60ae168",
- "change_digest": "f1a22066dcef48d76a061cd4774ad6e85410d2086f7c4023f7041ab01b128c5b",
+ "base_sha": "ee4558fd93e2926bef7825128ece3407c0139143",
+ "change_digest": "20e278cdb74eb1d18f4294ba4e79be77038a677f486176a774e2a58d1c4f26a9",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "README.de.md",
-  "README.md",
   "design/routing-algorithm.md",
-  "docs/adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md",
+  "docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md",
   "docs/adr/README.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/operations.de.md",
-  "docs/operations.md",
   "docs/reference.de.md",
   "docs/reference.md",
   "docs/security/reviews/current.json",
-  "docs/security/risk-register.json",
-  "docs/security/threat-model.de.md",
-  "docs/security/threat-model.md",
-  "router/skirnir_router/app.py",
-  "router/skirnir_router/auth.py",
+  "docs/troubleshooting.de.md",
+  "docs/troubleshooting.md",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/grants.py",
-  "router/skirnir_router/poll.py",
-  "router/ui.js",
-  "test/selftest_temporary_grants.py"
+  "router/skirnir_router/openai_node.py",
+  "router/skirnir_router/proxy.py",
+  "router/skirnir_router/scheduler.py",
+  "test/selftest_hold_waits_for_server_start.py",
+  "test/selftest_switch_waits_for_gap.py"
  ],
  "risk_ids": [
   "TM-04",
-  "TM-05",
+  "TM-07",
   "TM-08",
-  "TM-09",
   "TM-15"
  ],
  "boundaries": [
   "B1",
-  "B2",
-  "B6",
+  "B3",
   "B9"
  ],
- "summary": "Router 0.58.0 (ADR-0173, proposed): a temporary client grant of concrete local models with an expiry, approved in one admin call together with the quiet of the measured nodes (ADR-0061). New routes POST/DELETE /admin/clients/{name}/temporary-grant on the control app only; new module grants.py; auth.client_grant adds a running grant's names to the permanent models; tick ends grants; start writes the end of grants a previous process left. Inspected: (1) B2 admin boundary: the routes sit under /admin/ on the control app, so basic_auth_middleware applies Basic Auth, the X-Skirnir-UI CSRF header for non-GET, router.admin_networks and, behind a proxy, the control prefix (hosting.control_path); tested on the real apps: no credentials 401, no CSRF header 403, the client's own bearer token on the control port 401, the same call on the API port has no route; nothing changes in each case. A client cannot grant itself rights. (2) B1/TM-04 rights: the grant holds concrete names only (MODEL_NAME syntax via values.model_grant, 1-200), refused: true, empty, a role name (with or without tag), a cloud catalogue model, any other field (roles, cloud, cloud_budget_month, data_class, priority, limits). Both proxy call sites (client_allows) and every listing (/api/tags, /v1/models, /api/ps, availability) go through auth.client_grant, so the union is the same everywhere; roles are unchanged. Preconditions are checked before acting: configured client (404), inference: false (409), expose_concrete_models off (409), quiet nodes approved and active (404/409); no await between the checks and the change. (3) B6/TM-05 cloud: scheduler.resolve_tiers builds a single local tier for a concrete name, so a request allowed only by a temporary grant never reaches a cloud tier, and the client's cloud permission, budget and data class floor are read from the permanent settings unchanged. (4) End at until: grants.active compares until with time.time() on every check (tested: refused and unlisted before any tick), the tick ends and audits it, at most 12 h ahead (as the quiet). DELETE ends it and is never refused for a configured client. Client removal ends it at the next tick. A restart does not restore it: temporary_grants.json (owner-only via save_json_file/open_private) is only read at start to write the end entries, its fields are type-checked and truncated, and the file is emptied; tested in a new process. The record is written before the grant takes effect, so a grant that cannot be recorded is refused (503) and every start has an end after a crash. (5) B9/TM-15 logs: audit and journal entries carry client name, model names (validated syntax), until, the operator's reason (control characters folded, at most 200 characters, as the quiet), quiet node names, extended/why; no token, prompt or secret (tested: the client token does not appear in the audit log). (6) TM-08: the grant does not touch the client's rate, concurrency, body or budget limits; request bodies of the admin call are bounded by the control app. (7) Control flow: no try/except or raise in grants.py; refusals are Problem values; check_control_flow.py passes with an empty baseline. Re-reviewed after an independent review and after merging origin/main (router 0.57.0 and agent 0.40.0 from psewar/skirnir#239, psewar/skirnir#240 and psewar/skirnir#243): four findings of that review are fixed in this pull request (SR-0173-R1 to R4: a quiet is never shortened, a replaced grant keeps naming its quiet nodes, a non-finite until in the record no longer stops the start, no await between the client check and the grant, the end is audited before the record). Its low findings that remain (direct mode takes no state-folder lock before end_after_restart, the start audit names admin-api rather than the control user) are recorded for the follow-up review pull request. The merge touched only CHANGELOG (agent column 0.40.0), the version, the ADR index and this record; this change's ADR is renumbered to ADR-0173 on every line it added.",
+ "summary": "Router 0.59.0 (ADR-0174, proposed): the router no longer holds (stops) a node's OpenAI-compatible server while the agent reports it starting. openai_node.order refuses such a hold on every path; openai_node.ensure_standby and the request path (new proxy.switch_wait, which also carries the existing ADR-0036 gap wait) wait until the server has answered, the request path at most until its admission deadline, then 503 with the new reason code server_starting and Retry-After 30 s. No new route, no configuration, no change to authentication, client rights, data classes, cloud guards, the tunnel protocol or the agent. Inspected: (1) B1/TM-04 concrete-model rights: switch_wait runs in _route_inner after _prepare, where auth.client_allows has already admitted the role or concrete name; it only delays or refuses a pick the scheduler made from the request's own tiers, so it cannot widen what a client reaches. The fix makes a held server's models stay listed in the one case where they were lost; it adds no name the node did not report (no catalog or router-side memory of model names, an option ADR-0174 rejects for that reason). (2) B3/TM-07 agent facts: upstream_state is taken from the agent's OLLAMA frame only as 'held' or 'starting' (unchanged validation in poll.apply_ollama_push). A compromised or broken agent that reports 'starting' for ever keeps the router from holding its own server and makes requests that would switch to its standby wait until their admission deadline and get 503; the impact stays on requests routed to that node, as with the existing ways a compromised agent can stall its own node, and the agent itself already decides whether a hold takes effect. A real starting server ends after the agent's start grace (3 min): reported down, the node goes offline and the wait ends. Fewer control messages are sent, none new. (3) B3/TM-08 waiting: the new wait is bounded by the request's admission deadline in the proxy (and ensure_standby's existing timeout), sleeps 0.5 s between checks, holds no admission slot of the node and allocates nothing per iteration; it uses the same pattern and bound as the ADR-0036 gap wait it extends. (4) B9/TM-15 logs: the journal event wait_server_start and the log line 'no upstream-hold while the server is starting' carry role, node, model, request id and the router's own reason string, never prompt or answer text; the metric skirnir_events_total gets one more fixed event label value. (5) Control flow: hold_waits_for reports the blocker as a fixed value, the verdict is a returned dict with a fixed code; no new try/except or raise; check_control_flow.py passes with an empty baseline. After the review fixes, origin/main (router 0.58.0, ADR-0173 from psewar/skirnir#242) was merged; this change's ADR becomes ADR-0174 and its changelog row names agent 0.40.0. Review findings SR-0174-R1 and R2 are fixed. Two nits stay recorded for the follow-up review pull request: the server_starting and server_busy blockers name tier 0, and two test names suggest they guard the new check in order.",
  "findings": [
   {
-   "id": "TM-05",
-   "disposition": "baseline",
-   "evidence": "A node's Ollama can itself forward a model to a remote service (Ollama's own cloud models). The router sees such a model as a local concrete name, so a permanent models grant could already name it; a temporary grant can name it the same way.",
-   "resolution": "Not introduced by this change: the grant adds no path, the node's model list is the operator's choice on the node. Recorded as a neutral consequence in ADR-0173; no name heuristic added."
+   "id": "SR-0174-R1",
+   "disposition": "fixed",
+   "evidence": "independent review before the merge: the guard blocked a hold during every start of the server, also after a release, where the agent keeps listing the server's models (heldTags) and a hold is safe; a request for a standby model then waited for the server's whole load and got 503 server_starting with no fallback, and a large server loaded fully only to be stopped again",
+   "resolution": "openai_node.models_unknown: a hold waits only while the agent reports the server starting and lists none of its models (digest openai:<id>); order, hold_waits_for and the request path use it; tested (section 8) with a mutation that restores the broad rule (4 FAIL)"
   },
   {
-   "id": "SR-0173-R1",
+   "id": "SR-0174-R2",
    "disposition": "fixed",
-   "evidence": "independent review before the merge: a grant's quiet overwrote the node's quiet_until unconditionally, so a second client's shorter grant (or a replacement with an earlier until) shortened the quiet a running grant depended on; residency, prewarm and the busy safety net would act again mid-measurement without the busy/accept_unload guard of DELETE /admin/nodes/{fp}/quiet",
-   "resolution": "grants.start never shortens a quiet: a node already quiet for longer keeps its until and reason (the answer shows them); tested with two clients and with a replacement"
-  },
-  {
-   "id": "SR-0173-R2",
-   "disposition": "fixed",
-   "evidence": "a replaced grant dropped its still-quiet nodes from its record, so its end audit entry and DELETE's quiet_still no longer named a quiet that kept running",
-   "resolution": "a replaced grant keeps the nodes of the old grant that are still quiet in its list; tested"
-  },
-  {
-   "id": "SR-0173-R3",
-   "disposition": "fixed",
-   "evidence": "end_after_restart only checked the type of until; a record with 1e999 or NaN (json.load accepts both) raised OverflowError or ValueError and stopped the router at start",
-   "resolution": "until must also be finite, else it is recorded as unknown; tested with both values"
-  },
-  {
-   "id": "SR-0173-R4",
-   "disposition": "fixed",
-   "evidence": "handle_start checked the client before awaiting the body, so a configuration change during the read could slip between check and grant; end() rewrote the record before auditing the end, so a crash in between left a start without an end",
-   "resolution": "the body is read before the client check (no await between check and grant); the end is audited and journaled before the record is rewritten (tested by the order of calls)"
+   "evidence": "the ADR said a server that never finishes starting delays the switch until the agent reports it down; in fact the node then goes offline, standby included, until the server answers",
+   "resolution": "the ADR states that consequence for the first start, which is the only case left after SR-0174-R1"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_temporary_grants.py",
+   "command": "python test/selftest_hold_waits_for_server_start.py",
    "result": "passed",
-   "evidence": "86 checks PASS: validation refusals (until past/too far/text, empty reason, models true/empty/text/malformed/role/role without tag/cloud model/over 200, extra fields roles/cloud/budget/data class, quiet text/over 16/unknown/pending, not an object); HTTP refusals with nothing granted, quieted, audited or recorded; accepted call with quiet and audit/journal/record; concrete check, listing, local tier only, view; combination with changed permanent models; replacement keeps since; expiry before and with the tick; DELETE (revoked, idempotent, unknown 404, quiet_still); client removed; 503 when the record cannot be written; restart in a new process (not restored, router_restart end, record emptied); real control and API apps: 401, 403, client token 401, API port no route."
+   "evidence": "23 PASS, 0 failures: order refuses a hold while starting and still sends a release; ensure_standby sends no hold until the server answered and gives up in time; after the hold the server's model stays listed and a concrete name and a role both find the node; a name the server does not have stays unknown; request path gives server_starting with Retry-After 30, journal wait_server_start and no hold, goes ahead once the server answers, keeps server_busy for running answers; busy safety net and night window send no hold to a starting server; an agent without upstream_release is refused. Against main's router code the same test fails (order and ensure_standby send the hold at once)."
   },
   {
-   "command": "mutation runs of selftest_temporary_grants.py against modified router code",
+   "command": "mutation runs of selftest_hold_waits_for_server_start.py against modified router code",
    "result": "passed",
-   "evidence": "14 of 14 mutants caught (each refusal removed, the time comparison in active(), the restart end, the record-first rule, the client-removed end, the quiet start, the hook in auth.client_grant and in app.main); the unmodified code passes."
+   "evidence": "5 of 5 caught: order without the starting check (4 FAIL), hold_waits_for without starting (9 FAIL), ensure_standby without the wait (7 FAIL), switch_wait returning server_busy for a starting server (2 FAIL), switch_wait without the wait_server_start event (1 FAIL). The unmodified code passes."
   },
   {
    "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "On Windows, every single-line python step of .github/workflows/*.yml (ci.yml and security.yml, incl. selftest_security.py, verify-pypi and the review baseline check): 123 of 129 passed, 4 skipped (scripts that need the CI environment, Linux-only lock commands, run_tests.py run separately). Of the 2 that failed in that run, check_adr_index.py failed only because the ADR then carried the reserved number 0173 and passes after the rename to 0170; the pip install of the Linux CI lock does not run on Windows (see limitations)."
+   "evidence": "116 single-line python steps on Windows, Python 3.12, including selftest_switch_waits_for_gap.py (renamed function), selftest_standby_switch.py, selftest_openai_node_release.py, selftest_upstream_window.py and selftest_security.py; two steps that need shell expansion (check_public_changes with $PUBLIC_CHANGES_BASE, the && pair of the control-flow checks) were run separately and passed. Not run locally: pip installs, review.py ai, restore_coverage.py, trusted_gate.py, the IIS package build, lock outdated / verify-pypi (network) and integration_live_memory.py (live)."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "0 failures, 346 PASS lines (loopback ports 21434/21435/210xx, synthetic fakes only)."
+   "evidence": "0 failures (346 PASS lines), Windows, Python 3.12, loopback ports; the suite's fake agents front Ollama only, so it shows the default path unchanged, not the starting server."
   },
   {
    "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
@@ -113,21 +85,19 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "python test/selftest_temporary_grants.py (review fixes)",
+   "command": "python test/selftest_hold_waits_for_server_start.py (review fix)",
    "result": "passed",
-   "evidence": "section 12: a shorter grant of another client keeps the longer quiet, a replacement with no quiet nodes keeps the quiet and keeps naming the node, the end is audited before the record, a record with 1e999 and NaN ends both at start with until unknown. Mutations: no keep 2 FAIL, no kept list 1 FAIL, no isfinite crashes the test."
+   "evidence": "section 8: starting with the server's model listed -> hold_waits_for None, ensure_standby holds at once, the request path goes ahead, order sends the hold; the first-start cases of sections 1-4 unchanged. selftest_switch_waits_for_gap.py passes."
   },
   {
    "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
    "result": "passed",
-   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; end-to-end suite 346 PASS, 0 failures."
+   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; e2e: exit 0, 346 PASS, 0 failures: []"
   }
  ],
  "limitations": [
-  "No live node, Ollama or real client was used; nodes and the request path are in-process fakes, the restart is a new Python process with the same state folder, not a restarted router service.",
-  "The end follows the host's wall clock: setting the clock back lengthens a running grant by that amount (bounded by 12 h at approval time).",
-  "Whoever runs the call unattended needs the control port's admin credentials; how they are stored is the operator's matter. A stolen admin credential can grant named local models for 12 h at a time, as it can change the permanent grant.",
-  "The web UI line on the client card was checked statically by selftest_browser.py (translations, DOM building) and in a browser on a router started from this tree (loopback ports 22434/22435): badge and line in English and German, gone after DELETE, no console errors.",
-  "The CI step that installs requirements-ci-lock.txt was not run on Windows (the lock is resolved for Linux; uvloop does not build there); this change does not touch any requirements file or lock."
+  "No live node, agent, Ollama or OpenAI-compatible server was called; the agent is a stand-in in the self-test that reports as agent/ollamawatch.go does. The agent-side behaviour (a hold while the upstream does not answer leaves only the standby's tags) was reproduced once with a temporary Go test against the unchanged agent, not committed.",
+  "upstream_state is the agent's report: a lying agent can keep the router from holding its own server and make switching requests to its node wait until their admission deadline (TM-07 residual, own node only).",
+  "A request that waits in vain gets 503 server_starting like server_busy (ADR-0036) instead of trying a lower tier; a voice command's 60 s budget can run out during a server start of a large model."
  ]
 }

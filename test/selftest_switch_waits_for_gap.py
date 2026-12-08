@@ -79,10 +79,10 @@ async def main():
     end_request(n, DENSE)
     end_request(n, DENSE)
 
-    # 2) wait_for_server_gap: deadline while busy, True once the answer ends
+    # 2) wait_until_holdable (0.16.4 wait_for_server_gap): deadline while busy, True once the answer ends
     run_request(n, BIG)
     t = time.time()
-    ok = await openai_node.wait_for_server_gap(n, time.time() + 0.6)
+    ok = await openai_node.wait_until_holdable(n, time.time() + 0.6)
     check("server busy until the deadline -> False, after the deadline", not ok and time.time() - t >= 0.6)
 
     async def finish_later(delay):
@@ -90,9 +90,9 @@ async def main():
         end_request(n, BIG)
     asyncio.get_running_loop().create_task(finish_later(0.7))
     t = time.time()
-    ok = await openai_node.wait_for_server_gap(n, time.time() + 10)
+    ok = await openai_node.wait_until_holdable(n, time.time() + 10)
     check("answer ends after 0.7 s -> True, not before", ok and time.time() - t >= 0.6, f"{time.time() - t:.2f} s")
-    check("no gap needed when idle -> True at once", await openai_node.wait_for_server_gap(n, time.time()))
+    check("no gap needed when idle -> True at once", await openai_node.wait_until_holdable(n, time.time()))
 
     # 3) ensure_standby sends no hold while the server answers
     n = server_node()

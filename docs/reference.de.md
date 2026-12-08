@@ -280,6 +280,13 @@ ihren Modelllisten mit ↻ und Modelle, die kein Knoten bedienen kann, mit ✕.
 Das Anhalten stoppt den Server sofort, darum wartet eine umschaltende Anfrage seit Router 0.16.4 zuerst, bis auf dem Server
 keine Antwort mehr läuft (die Tool-Aufrufe eines Agenten lassen solche Lücken), höchstens so lange wie das Wartebudget ihrer
 Priorität (`modes.admission`). Kommt keine Lücke, bekommt sie 503 mit dem Grund-Code `server_busy` und `Retry-After` 30 s.
+Seit Router 0.59.0 ([ADR-0174](adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md)) hält der Router einen
+Server auch nicht an, solange der Agent ihn als startend meldet und keines seiner Modelle auflistet. Bis zur ersten Antwort
+des Servers kennt der Agent dessen Modelle womöglich nicht. Ein dann angehaltener Server würde keine auflisten, und keine
+Anfrage könnte ihn wieder freigeben. Das passiert beim ersten Start eines Agenten, bevor er `upstream.json` geschrieben
+hat. Ein Start nach einer Freigabe listet die Modelle weiter auf und wird wie bisher angehalten. Eine umschaltende Anfrage wartet,
+bis der Server antwortet, im selben Wartebudget. Läuft das Budget vorher ab, bekommt sie 503 mit dem Grund-Code
+`server_starting` und `Retry-After` 30 s. Im Journal steht das Warten als `wait_server_start`.
 
 **Nur im Fenster oder auf Anfrage** (Router 0.16.0, `modes.upstream_window`, standardmäßig aus): Ein solcher Server belegt
 den größten Teil der Karte. Mit eingeschaltetem Fenster hält der Router ihn für die eingestellten Stunden, zum Beispiel 01:00
