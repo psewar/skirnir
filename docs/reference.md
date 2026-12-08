@@ -148,8 +148,10 @@ go to `/v1/embeddings` (a server without it is skipped for them), and managed se
 node. Router 0.10.0, agent 0.21.0.
 
 **Reasoning levels and context** (router 0.53.0, [ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md),
-[ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md)): `think: false` goes out as
-`reasoning_effort: "none"`, as since router 0.10.0. A level (`low`, `high` …, from a native `think` or a `/v1`
+[ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md),
+[ADR-0168](adr/0168-an-openai-compatible-node-names-the-field-that-turns-thinking-off.md)): `think: false` goes out as
+`reasoning_effort: "none"`, as since router 0.10.0, or since router 0.54.0 as the field and value the model's
+`think_off` names (for a chat template that switches thinking with `chat_template_kwargs.enable_thinking`). A level (`low`, `high` …, from a native `think` or a `/v1`
 `reasoning_effort`) goes out only when the model's catalog entry says the server takes it: `think_levels` sends it as
 `reasoning_effort`, `think_budget` as a token budget under a named field such as `chat_template_kwargs.thinking_budget`
 ([configuration](configuration.md#reasoning-levels-per-model)). Without them the server thinks at its default effort, and

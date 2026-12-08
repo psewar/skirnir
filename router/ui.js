@@ -1835,7 +1835,7 @@ function modelField(m, k, v) {
   const c = CFG.models[m] || {};
   const e = MODEL_CHANGES[m] || { cloud: c.cloud, provider_model: c.provider_model, price_per_m: { ...(c.price_per_m || c.price_chf_per_m || {}) }, context_tokens: c.context_tokens,
                                   reasoning: c.reasoning, reasoning_off: c.reasoning_off, think_levels: c.think_levels, think_budget: c.think_budget,
-                                  capabilities: c.capabilities };
+                                  think_off: c.think_off, capabilities: c.capabilities };
   if (k === 'context_tokens') e.context_tokens = v ? Number(v) : undefined; else e.price_per_m[k] = Number(v);
   MODEL_CHANGES[m] = e;
   render();

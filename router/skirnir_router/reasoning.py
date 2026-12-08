@@ -16,21 +16,26 @@ a tie, or true when it takes no level at all (its default effort). What a target
 entry: `think_levels` (levels it takes), or for the OpenAI API `think_budget` (a level becomes a token budget in a named
 request field instead of `reasoning_effort`). Without them an Ollama node takes OLLAMA_LEVELS and an OpenAI-compatible
 server or cloud model no level, so nothing it might refuse is sent (`openai_fields`).
+
+Off on an OpenAI-compatible node is `reasoning_effort: "none"`, or with the catalog's `think_off: {field, value}` that
+request field instead (ADR-0168; e.g. `chat_template_kwargs.enable_thinking: false` for a chat template that switches
+thinking with it). A cloud model names its off value in `reasoning_off` (ADR-0098).
 """
 
 import re
 
 from .common import REASONING_OFF
-from .outcome import invalid
+from .outcome import failed, invalid
 
 LEVELS = ("minimal", "low", "medium", "high", "xhigh")   # lowest first: the order `effective` measures distance in
 OFF = "none"                                             # reasoning_effort's and think's word for false
 SCALE = ", ".join((OFF, *LEVELS))                        # the words a 400 reason lists
 OLLAMA_LEVELS = ("low", "medium", "high", "xhigh")       # what Ollama takes as `think` (0.40.21; xhigh newer than the rest)
 BUDGET_MAX_TOKENS = 1_048_576
-# A budget field is a request field name, optionally one level deep (chat_template_kwargs.thinking_budget).
-BUDGET_FIELD = re.compile(r"[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})?")
-# Top-level fields the OpenAI adapter writes itself (cloud._oa_body, openai_exchange): a budget field must not replace one.
+OFF_VALUE_MAX = 64   # characters of a text think_off.value
+# A catalog-named request field (think_budget, think_off), optionally one level deep (chat_template_kwargs.thinking_budget).
+REQUEST_FIELD = re.compile(r"[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})?")
+# Top-level fields the OpenAI adapter writes itself (cloud._oa_body, openai_exchange): a catalog field must not replace one.
 ADAPTER_FIELDS = frozenset({"model", "messages", "stream", "stream_options", "tools", "tool_choice", "response_format",
                             "temperature", "top_p", "seed", "stop", "max_tokens", "max_completion_tokens", "reasoning_effort",
                             "top_k", "min_p", "presence_penalty", "frequency_penalty", "repetition_penalty", "n", "user"})
@@ -112,12 +117,16 @@ def target_api(node, model):
 
 def openai_fields(think, entry, local_server):
     """Request fields that carry `think` to an OpenAI-API target (cloud provider or, with local_server, an
-    OpenAI-compatible node): false -> reasoning_effort "none" on a node (router 0.10.0) or the cloud model's
-    reasoning_off (ADR-0098); a level the target takes -> reasoning_effort, or its token budget under think_budget.field;
-    true, absent, or a level the target takes none of -> nothing (the server's default)."""
+    OpenAI-compatible node): false -> on a node think_off's field and value (ADR-0168), else reasoning_effort "none"
+    (router 0.10.0); on a cloud model its reasoning_off (ADR-0098). A level the target takes -> reasoning_effort, or its
+    token budget under think_budget.field; true, absent, or a level the target takes none of -> nothing (the server's
+    default)."""
     entry = entry or {}
     if think is False:
         if local_server:
+            off = entry.get("think_off")
+            if isinstance(off, dict):
+                return _request_field(off["field"], off["value"])
             return {"reasoning_effort": OFF}
         if entry.get("reasoning"):
             return {"reasoning_effort": entry.get("reasoning_off") or REASONING_OFF[0]}
@@ -127,19 +136,25 @@ def openai_fields(think, entry, local_server):
         return {}
     budget = entry.get("think_budget")
     if isinstance(budget, dict):
-        head, _, leaf = budget["field"].partition(".")
-        tokens = budget["tokens"][level]
-        return {head: {leaf: tokens}} if leaf else {head: tokens}
+        return _request_field(budget["field"], budget["tokens"][level])
     return {"reasoning_effort": level}
 
 
+def _request_field(path, value):
+    """The request fields for a catalog-named field: {head: value}, or {head: {leaf: value}} for "head.leaf"."""
+    head, _, leaf = path.partition(".")
+    return {head: {leaf: value}} if leaf else {head: value}
+
+
 def check_entry(name, spec, provider_kind):
-    """Configuration check of a catalog entry's think_levels and think_budget: a Problem 400 or None. provider_kind is
-    the cloud provider's kind for a cloud model, else None."""
+    """Configuration check of a catalog entry's think_levels, think_budget and think_off: a Problem 400 or None.
+    provider_kind is the cloud provider's kind for a cloud model, else None."""
+    where = f"models.{name}"
+    if spec.get("think_off") is not None and failed(problem := _check_off(f"{where}.think_off", spec)):
+        return problem
     levels, budget = spec.get("think_levels"), spec.get("think_budget")
     if levels is None and budget is None:
         return None
-    where = f"models.{name}"
     if levels is not None and budget is not None:
         return invalid(f"{where}: think_levels and think_budget exclude each other - with think_budget its tokens name the "
                        "levels the model takes (ADR-0166)")
@@ -166,12 +181,9 @@ def _check_levels(where, levels):
 def _check_budget(where, budget):
     if not isinstance(budget, dict) or set(budget) != {"field", "tokens"}:
         return invalid(f"{where} must be a mapping with field (the request field) and tokens (level -> tokens)")
-    field, tokens = budget["field"], budget["tokens"]
-    if not isinstance(field, str) or not BUDGET_FIELD.fullmatch(field):
-        return invalid(f"{where}.field must be a request field name (a-z, 0-9, _), at most one level deep (a.b), "
-                       f"not {_shown(field)}")
-    if field.split(".", 1)[0] in ADAPTER_FIELDS:
-        return invalid(f"{where}.field {field!r} is a field the router writes itself")
+    tokens = budget["tokens"]
+    if failed(problem := _check_field(f"{where}.field", budget["field"])):
+        return problem
     if not isinstance(tokens, dict) or not tokens:
         return invalid(f"{where}.tokens must map levels ({', '.join(LEVELS)}) to token budgets")
     for level, count in tokens.items():
@@ -179,4 +191,35 @@ def _check_budget(where, budget):
             return invalid(f"{where}.tokens: unknown level {_shown(level)}; known: {', '.join(LEVELS)}")
         if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= BUDGET_MAX_TOKENS:
             return invalid(f"{where}.tokens.{level} must be a whole number of tokens from 1 to {BUDGET_MAX_TOKENS}")
+    return None
+
+
+def _check_off(where, spec):
+    """think_off (ADR-0168): only for a model on an OpenAI-compatible node, a request field and a plain value."""
+    off = spec["think_off"]
+    if spec.get("cloud"):
+        return invalid(f"{where} is for a model on an OpenAI-compatible node; a cloud model names its off value in "
+                       "reasoning_off (ADR-0098)")
+    if not isinstance(off, dict) or set(off) != {"field", "value"}:
+        return invalid(f"{where} must be a mapping with field (the request field) and value (what turns thinking off)")
+    if failed(problem := _check_field(f"{where}.field", off["field"])):
+        return problem
+    value = off["value"]
+    if isinstance(value, str):
+        plain = 0 < len(value) <= OFF_VALUE_MAX and value.isprintable()
+    else:
+        plain = isinstance(value, int)   # bool is an int: true, false or a whole number
+    if not plain:
+        return invalid(f"{where}.value must be true, false, a whole number or a printable text of at most "
+                       f"{OFF_VALUE_MAX} characters, not {_shown(value)}")
+    return None
+
+
+def _check_field(where, field):
+    """A catalog-named request field: a name, at most one level deep, that the adapter does not write itself."""
+    if not isinstance(field, str) or not REQUEST_FIELD.fullmatch(field):
+        return invalid(f"{where} must be a request field name (a-z, 0-9, _), at most one level deep (a.b), "
+                       f"not {_shown(field)}")
+    if field.split(".", 1)[0] in ADAPTER_FIELDS:
+        return invalid(f"{where} {field!r} is a field the router writes itself")
     return None

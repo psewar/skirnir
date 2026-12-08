@@ -209,7 +209,8 @@ what it takes; without them nothing changes for an existing configuration:
 
 A level the model does not take becomes the nearest level it takes (the lower one on a tie), or thinking on when it takes
 none; `X-Skirnir-Think` in the answer says which. `think: false` is unchanged: `reasoning_effort: "none"` on an
-OpenAI-compatible node, the model's `reasoning_off` in the cloud (see [cloud](#cloud-as-a-tier-in-roles)).
+OpenAI-compatible node (or the field `think_off` names, see below), the model's `reasoning_off` in the cloud (see
+[cloud](#cloud-as-a-tier-in-roles)).
 
 ```yaml
 models:
@@ -233,6 +234,28 @@ fields …); a budget is 1 to 1,048,576 tokens. On a cloud model both keys need 
 OpenAI-compatible server usually refuses a `reasoning_effort` value it does not know with HTTP 400, and the client gets
 that error. Check with one request per level and look at the server's thinking length (`eval_count`, or the length of
 `thinking`). `PUT /admin/config` and the web UI keep both keys.
+
+**Off on an OpenAI-compatible node** (router 0.54.0, [ADR-0168](adr/0168-an-openai-compatible-node-names-the-field-that-turns-thinking-off.md)).
+`think: false` (or `reasoning_effort: "none"`) reaches such a node as `reasoning_effort: "none"`. Some chat templates
+switch thinking with a variable instead, which the server takes as `chat_template_kwargs`. For such a model, name that
+field and its value:
+
+```yaml
+models:
+  example-reasoner:
+    weights_gib: 24
+    think_off: { field: chat_template_kwargs.enable_thinking, value: false }
+```
+
+With `think_off`, `think: false` sends `{"chat_template_kwargs": {"enable_thinking": false}}` and no
+`reasoning_effort`; a level, `true` or no `think` send nothing from this key. `field` follows the same rules as
+`think_budget.field`. `value` is `true`, `false`, a whole number or a printable text of at most 64 characters. The key
+may share a parent field with `think_budget` (for example both under `chat_template_kwargs`): a request is either off or
+a level. On an Ollama node the key does nothing (Ollama takes `think: false` itself); on a cloud model it is refused, use
+`reasoning_off` there. Check that it works with one request with `think: false`, before and after: the answer's
+`eval_count` (output tokens, thinking included) and the time to the first token drop. The answer's missing `thinking`
+proves nothing, because the router drops the server's reasoning text for `think: false` anyway. `X-Skirnir-Think` says
+`false` either way. `PUT /admin/config` and the web UI keep the key.
 
 The context size is not a level and does not travel this way: an OpenAI-compatible server's context is fixed when it
 starts, and a request's `num_ctx` never reaches it ([ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md)).

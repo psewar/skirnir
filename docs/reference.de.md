@@ -141,8 +141,11 @@ den Katalog und wie jedes lokale Modell in eine Rollen-Stufe. Embeddings gehen a
 Endpunkt wird dafür übersprungen), und verwaltete Session-Züge laufen wie auf einem Ollama-Knoten. Router 0.10.0, Agent 0.21.0.
 
 **Denkstufen und Kontext** (Router 0.53.0, [ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md),
-[ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md)): `think: false` geht als
-`reasoning_effort: "none"` hinaus, wie seit Router 0.10.0. Eine Stufe (`low`, `high` …, aus einem nativen `think` oder
+[ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md),
+[ADR-0168](adr/0168-an-openai-compatible-node-names-the-field-that-turns-thinking-off.md)): `think: false` geht als
+`reasoning_effort: "none"` hinaus, wie seit Router 0.10.0, oder seit Router 0.54.0 als das Feld mit dem Wert, das
+`think_off` des Modells nennt (für ein Chat-Template, das das Nachdenken über `chat_template_kwargs.enable_thinking`
+schaltet). Eine Stufe (`low`, `high` …, aus einem nativen `think` oder
 einem `reasoning_effort` über `/v1`) geht nur hinaus, wenn der Katalogeintrag des Modells sagt, dass der Server sie nimmt:
 `think_levels` schickt sie als `reasoning_effort`, `think_budget` als Token-Budget unter einem benannten Feld wie
 `chat_template_kwargs.thinking_budget` ([Konfiguration](configuration.de.md#denkstufen-je-modell)). Ohne sie denkt der

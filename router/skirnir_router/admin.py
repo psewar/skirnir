@@ -86,7 +86,7 @@ async def handle_config_get(request):
 
 
 CLIENT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
-THINK_KEYS = ("think_levels", "think_budget")   # catalog keys PUT /admin/config keeps as given (ADR-0166)
+THINK_KEYS = ("think_levels", "think_budget", "think_off")   # catalog keys PUT /admin/config keeps as given (ADR-0166, ADR-0168)
 CLIENT_FIELDS = ("ip", "roles", "models", "requests_per_minute", "max_concurrent", "max_body_mib", "max_priority", "cloud", "data_class", "note")
 
 

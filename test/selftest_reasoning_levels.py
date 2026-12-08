@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Self-test (Router 0.53.0, ADR-0166): reasoning levels are carried through the router instead of collapsing to on/off.
+"""Self-test (Router 0.53.0, ADR-0166; think_off since 0.54.0, ADR-0168): reasoning levels are carried through the router
+instead of collapsing to on/off.
 - Entry: native `think`, and on the OpenAI API `reasoning_effort` and its non-standard `think`, take false, true, "none"
   (= false) or a level (minimal, low, medium, high, xhigh); anything else is refused with 400 and a reason.
 - Ollama node: a level reaches it as `think: <level>`; a level outside the model's `think_levels` (default low..xhigh)
@@ -7,6 +8,8 @@
 - OpenAI-compatible node and OpenAI cloud model: a level reaches it as `reasoning_effort` only where the catalog lists
   `think_levels`, or as a token budget under `think_budget.field`; without them nothing new is sent (true = default),
   `think: false` stays `none` on a node and `reasoning_off` on a cloud model (ADR-0098).
+- Off on an OpenAI-compatible node: with `think_off: {field, value}` that field instead of `reasoning_effort: none`
+  (e.g. chat_template_kwargs.enable_thinking: false); refused on a cloud model, for a router field or an odd value.
 - The configuration check refuses unknown levels, both keys together, keys that would do nothing, a budget field the
   router writes itself and budgets outside 1..1 Mi tokens; PUT /admin/config keeps the keys for the check to judge.
 - X-Skirnir-Think reports the value the serving target got.
@@ -34,6 +37,8 @@ NODE_PLAIN = "example-moe-plain"             # OpenAI-compatible node, no reason
 NODE_LEVELS = "example-moe-levels"           # OpenAI-compatible node, think_levels [low, medium, high]
 NODE_BUDGET = "example-moe-budget"           # OpenAI-compatible node, think_budget (flat field)
 NODE_NESTED = "example-moe-nested"           # OpenAI-compatible node, think_budget one level deep
+NODE_OFF = "example-moe-off"                 # OpenAI-compatible node, think_off chat_template_kwargs.enable_thinking
+NODE_OFF_TEXT = "example-moe-off-text"       # OpenAI-compatible node, think_off as a flat field with a text value
 GPT = "openai:gpt-5-mini"                    # example catalog: reasoning: true, no levels
 CLOUD_LEVELS = "openai:example-levels"       # cloud model with think_levels
 CLAUDE = "anthropic:claude-sonnet-4-5"       # example catalog: Anthropic provider
@@ -114,10 +119,14 @@ EXTRA = {OLLAMA_PLAIN: dict(LOCAL), OLLAMA_NARROW: {**LOCAL, "think_levels": ["l
          NODE_PLAIN: dict(LOCAL), NODE_LEVELS: {**LOCAL, "think_levels": ["high", "low", "medium"]},
          NODE_BUDGET: {**LOCAL, "think_budget": {"field": "thinking_budget", "tokens": {"low": 1024, "high": 16384}}},
          NODE_NESTED: {**LOCAL, "think_budget": {"field": "chat_template_kwargs.thinking_budget", "tokens": {"medium": 4096}}},
+         NODE_OFF: {**LOCAL, "think_off": {"field": "chat_template_kwargs.enable_thinking", "value": False},
+                    "think_budget": {"field": "chat_template_kwargs.thinking_budget", "tokens": {"medium": 4096}}},
+         NODE_OFF_TEXT: {**LOCAL, "think_off": {"field": "thinking_mode", "value": "off"}},
          CLOUD_LEVELS: {"cloud": "openai", "provider_model": "example-levels", "reasoning": True,
                         "think_levels": ["minimal", "low", "medium", "high"], "price_per_m": {"input": 0, "output": 0}}}
 p = cfg.reload({"models": EXTRA})
-check("think_levels and think_budget are accepted (local, node, cloud with reasoning: true)", p is None, getattr(p, "message", p))
+check("think_levels, think_budget and think_off are accepted (local, node, cloud with reasoning: true)", p is None,
+      getattr(p, "message", p))
 
 CLOUD = {"cloud": "openai", "provider_model": "example-x", "reasoning": True, "price_per_m": {"input": 0, "output": 0}}
 for entry, words, why in (
@@ -144,7 +153,26 @@ for entry, words, why in (
         ({**LOCAL, "think_budget": {"field": "thinking_budget", "tokens": {}}}, ("tokens",), "no budgets"),
         ({**LOCAL, "think_budget": {"field": "thinking_budget"}}, ("field (the request field) and tokens",), "a budget without tokens"),
         ({**LOCAL, "think_budget": {"field": "thinking_budget", "tokens": {"low": 1}, "unit": "tokens"}}, ("think_budget",),
-         "an unknown key in the budget")):
+         "an unknown key in the budget"),
+        ({**CLOUD, "think_off": {"field": "enable_thinking", "value": False}}, ("think_off", "reasoning_off"),
+         "think_off on a cloud model (it names its off value in reasoning_off)"),
+        ({**LOCAL, "think_off": "enable_thinking"}, ("think_off", "mapping"), "think_off as a string (the schema refuses it)"),
+        ({**LOCAL, "think_off": {"field": "enable_thinking"}}, ("field (the request field) and value",), "think_off without a value"),
+        ({**LOCAL, "think_off": {"field": "enable_thinking", "value": False, "also": 1}}, ("think_off",),
+         "an unknown key in think_off"),
+        ({**LOCAL, "think_off": {"field": "reasoning_effort", "value": "none"}}, ("think_off.field", "writes itself"),
+         "think_off on reasoning_effort (that is the default)"),
+        ({**LOCAL, "think_off": {"field": "messages.x", "value": False}}, ("writes itself",), "think_off under a router field"),
+        ({**LOCAL, "think_off": {"field": "a.b.c", "value": False}}, ("one level deep",), "think_off two levels deep"),
+        ({**LOCAL, "think_off": {"field": "enable_thinking", "value": None}}, ("think_off.value",), "think_off value null"),
+        ({**LOCAL, "think_off": {"field": "enable_thinking", "value": {"type": "disabled"}}}, ("think_off.value",),
+         "think_off value an object"),
+        ({**LOCAL, "think_off": {"field": "enable_thinking", "value": 0.5}}, ("think_off.value",), "think_off value a fraction"),
+        ({**LOCAL, "think_off": {"field": "thinking_mode", "value": ""}}, ("think_off.value",), "think_off value empty"),
+        ({**LOCAL, "think_off": {"field": "thinking_mode", "value": "x" * 65}}, ("think_off.value", "64"),
+         "think_off value longer than 64 characters"),
+        ({**LOCAL, "think_off": {"field": "thinking_mode", "value": "off\n"}}, ("think_off.value", "printable"),
+         "think_off value with a control character")):
     p = cfg.reload({"models": {**EXTRA, "example-checked": entry}})
     check(f"rejected: {why}", refused(p, *words), getattr(p, "message", p))
 check("a refused configuration changes nothing", "example-checked" not in cfg.models and cfg.models[OLLAMA_NARROW]["think_levels"] == ["low", "high"])
@@ -156,6 +184,9 @@ for raw in (dict(EXTRA[NODE_LEVELS]), dict(EXTRA[CLOUD_LEVELS])):
           not failed(models) and models["example-put"].get("think_levels") == raw["think_levels"], models)
 models = admin._models_from({"example-put": dict(EXTRA[NODE_BUDGET])})
 check("PUT /admin/config keeps think_budget as given", not failed(models) and models["example-put"].get("think_budget") == EXTRA[NODE_BUDGET]["think_budget"], models)
+models = admin._models_from({"example-put": dict(EXTRA[NODE_OFF])})
+check("PUT /admin/config keeps think_off as given", not failed(models) and models["example-put"].get("think_off") == EXTRA[NODE_OFF]["think_off"],
+      models)
 with tempfile.TemporaryDirectory() as tmp:   # the writer behind PUT /admin/config, on a copy so nothing real is touched
     shutil.copy(EXAMPLE, os.path.join(tmp, "config.yaml"))
     state.CFG = config.Config.load(os.path.join(tmp, "config.yaml"), use_overrides=True)
@@ -206,6 +237,8 @@ check("OpenAI-compatible node with think_budget: medium -> low (nearest budget, 
       think_for(NODE_BUDGET, SERVER, "medium") == "low")
 check("the same model on an Ollama node takes Ollama's levels (think_budget is for the OpenAI API)",
       think_for(NODE_BUDGET, OLLAMA, "medium") == "medium")
+check("the same model on an Ollama node keeps think false native (think_off is for the OpenAI API)",
+      think_for(NODE_OFF, OLLAMA, False) is False)
 check("OpenAI cloud model without levels: true", think_for(GPT, OPENAI_TARGET, "high") is True)
 check("OpenAI cloud model with think_levels: minimal stays minimal", think_for(CLOUD_LEVELS, OPENAI_TARGET, "minimal") == "minimal")
 check("Anthropic cloud model: true (its adapter sends no level)", think_for(CLAUDE, ANTHROPIC_TARGET, "high") is True)
@@ -239,7 +272,7 @@ def node_sent(model, think):
     return seen
 
 
-REASONING_KEYS = ("reasoning_effort", "thinking_budget", "chat_template_kwargs")
+REASONING_KEYS = ("reasoning_effort", "thinking_budget", "chat_template_kwargs", "thinking_mode")
 
 
 def reasoning_of(sent):
@@ -257,6 +290,17 @@ check("node with think_budget: high -> thinking_budget 16384, no reasoning_effor
 check("node with think_budget: false still -> reasoning_effort none", reasoning_of(node_sent(NODE_BUDGET, False)) == {"reasoning_effort": "none"})
 check("node with a nested budget field: any level -> chat_template_kwargs.thinking_budget 4096",
       reasoning_of(node_sent(NODE_NESTED, "xhigh")) == {"chat_template_kwargs": {"thinking_budget": 4096}})
+check("node with think_off: false -> chat_template_kwargs.enable_thinking false, no reasoning_effort (ADR-0168)",
+      reasoning_of(node_sent(NODE_OFF, False)) == {"chat_template_kwargs": {"enable_thinking": False}})
+check("node with think_off: a level still -> its budget, not the off field",
+      reasoning_of(node_sent(NODE_OFF, "high")) == {"chat_template_kwargs": {"thinking_budget": 4096}})
+check("node with think_off: true and no think send nothing",
+      reasoning_of(node_sent(NODE_OFF, True)) == {} and reasoning_of(node_sent(NODE_OFF, None)) == {})
+check("node with a flat think_off and a text value: false -> thinking_mode off",
+      reasoning_of(node_sent(NODE_OFF_TEXT, False)) == {"thinking_mode": "off"})
+sent = node_sent(NODE_OFF, False)
+check("node with think_off: the request is otherwise unchanged (model, messages, no max_tokens without num_predict)",
+      sent.get("model") == NODE_OFF and sent.get("messages") and "max_tokens" not in sent, sorted(sent))
 
 
 def node_sent_options(options):

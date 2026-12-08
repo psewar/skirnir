@@ -410,6 +410,8 @@ models:
   #   think_levels: [low, medium, high]               # -> reasoning_effort; auf Ollama-Knoten: think-Stufen einschraenken
   #   # oder ein Budget je Stufe unter einem Anfragefeld (schliesst think_levels aus; Feldname und Tokens am Server pruefen):
   #   # think_budget: { field: reasoning_budget_tokens, tokens: { low: 4096, medium: 12288, high: 32768 } }
+  #   # Aus (ADR-0168): think: false schickt sonst reasoning_effort none; schaltet das Chat-Template ueber eine Variable:
+  #   # think_off: { field: chat_template_kwargs.enable_thinking, value: false }
   # Stufe 5: Cloud-Modelle (kein VRAM, price_per_m = Preise je 1 Mio. Tokens fuer Budget/Usage, in router.cloud.currency;
   # der Router rechnet nicht um. Bis Router 0.36 hiess der Schluessel price_chf_per_m, der alte Name gilt weiter (ADR-0105).
   # Beispielpreise: Listenpreise in USD, Stand 2026-09).

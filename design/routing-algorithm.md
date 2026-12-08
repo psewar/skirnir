@@ -304,7 +304,8 @@ per tier (proxy._backend_body), when think is a level:
     routing info and journal: think; header X-Skirnir-Think
 
 OpenAI adapter (cloud._oa_body, also for OpenAI-compatible nodes):
-    false -> node: reasoning_effort none; cloud with reasoning: true: reasoning_off (ADR-0098)
+    false -> node: think_off ? {think_off.field: think_off.value} : reasoning_effort none   # ADR-0168, field at most a.b
+             cloud with reasoning: true: reasoning_off (ADR-0098)
     level -> think_budget ? {field: tokens[level]} : reasoning_effort: level      # field at most a.b
     true / absent -> nothing (server default); num_ctx is never sent (ADR-0167)
 ```
