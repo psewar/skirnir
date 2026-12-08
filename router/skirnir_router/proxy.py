@@ -983,7 +983,7 @@ class _Relay:
         return await self._cloud_stream(result, cinfo)
 
     def _note_upstream_profile(self):
-        """X-Skirnir-Upstream-Profile (ADR-0172): the configuration the node's OpenAI-compatible server was started with,
+        """X-Skirnir-Upstream-Profile (ADR-0170): the configuration the node's OpenAI-compatible server was started with,
         as its agent last reported it, on every answer of that server (its standby Ollama goes through _via_node and gets
         none), and the same object in the routing block. Nothing when the agent reports no profile or nothing of it was
         valid ({})."""

@@ -60,7 +60,7 @@ func (i *Identity) Fingerprint() string {
 func (i *Identity) PublicB64() string { return base64.StdEncoding.EncodeToString(i.pub) }
 
 // derivedKey: a key for a purpose other than signing, derived from the identity seed with domain separation (agent
-// 0.40.0, ADR-0172: the key of the upstream profile digest). Stable as long as the identity; reveals nothing of the seed.
+// 0.40.0, ADR-0170: the key of the upstream profile digest). Stable as long as the identity; reveals nothing of the seed.
 func (i *Identity) derivedKey(purpose string) []byte {
 	h := sha256.New()
 	h.Write([]byte("skirnir-agent derived key\x00" + purpose + "\x00"))

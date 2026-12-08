@@ -162,7 +162,7 @@ Anfrage wartet, bis das Modell geladen ist, höchstens drei Minuten. Der Agent m
 Meldung. Ohne `upstream_child` behält ein busy Knoten sein Modell und wird nur übersprungen.
 
 **Welche Konfiguration der Server fährt** (Agent 0.40.0, Router 0.57.0,
-[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): Derselbe Server kann mit einem Experten-Budget oder mit allen
+[ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): Derselbe Server kann mit einem Experten-Budget oder mit allen
 Experten laufen, mit anderem Kontext oder Cache-Typ, und keine Antwort sagt, womit. Mit `tunnel.upstream_profile` meldet der
 Agent, was Sie angeben, und jede Antwort des Servers trägt es als `X-Skirnir-Upstream-Profile` ([Clients](clients.de.md)):
 

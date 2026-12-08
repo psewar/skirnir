@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (ADR-0172, TM-07): the declared profile of a node's OpenAI-compatible server reaches the answer.
+"""Self-test (ADR-0170, TM-07): the declared profile of a node's OpenAI-compatible server reaches the answer.
 
 The same server can run with an expert budget or with all experts, another context or cache type; no answer and no
 endpoint says which. An agent (>= 0.40.0) with tunnel.upstream_profile reports what the operator declared - a label, the

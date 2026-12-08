@@ -305,7 +305,7 @@ def headers_for(info):
 
 
 def upstream_profile_header(profile):
-    """X-Skirnir-Upstream-Profile (ADR-0172): the node's server profile as compact JSON with sorted keys, the same object
+    """X-Skirnir-Upstream-Profile (ADR-0170): the node's server profile as compact JSON with sorted keys, the same object
     as in /admin/state and the routing block. Its values passed poll.note_upstream_profile: printable ASCII without quotes
     or backslashes, so the header carries them unchanged."""
     return json.dumps(profile, sort_keys=True, separators=(",", ":"))

@@ -30,7 +30,7 @@ type Supervisor struct {
 	exposure func(ChildSpec) (*ChildExposure, error) // childExposure; replaceable in tests
 	launch   func(ChildSpec) (*childLaunch, error)   // prepareChildLaunch (ADR-0088); replaceable in tests
 
-	profile *upstreamProfiler // tunnel.upstream_profile (ADR-0172); nil = not configured. Set before Run.
+	profile *upstreamProfiler // tunnel.upstream_profile (ADR-0170); nil = not configured. Set before Run.
 }
 
 type childState struct {
@@ -57,7 +57,7 @@ type childState struct {
 	// ollamaEnv (0.39.0, ADR-0162): the allowlisted Ollama settings of an Ollama child's last start; nil before its first
 	// start and for every other child. Kept while the child is held or restarting: its next start uses the same settings.
 	ollamaEnv *OllamaEnv
-	// upstreamProfile (0.40.0, ADR-0172): the profile of the upstream child's last start; nil before its first start and
+	// upstreamProfile (0.40.0, ADR-0170): the profile of the upstream child's last start; nil before its first start and
 	// for every other child. Kept while it is held.
 	upstreamProfile *UpstreamProfile
 }
@@ -159,7 +159,7 @@ func (s *Supervisor) runOnce(ctx context.Context, sp ChildSpec, st *childState, 
 	cmd.Env = append(append([]string(nil), l.env...), sp.Env...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = l.attr
-	// ADR-0172: what this start of the upstream server is given, read before the start (the run files as the server
+	// ADR-0170: what this start of the upstream server is given, read before the start (the run files as the server
 	// will read them), so reading them never delays attaching the new process to its job object below
 	var profile *UpstreamProfile
 	if s.profile != nil && sp.Name == s.profile.child {

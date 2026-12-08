@@ -15,7 +15,7 @@ import (
 )
 
 // UpstreamProfile: which configuration the OpenAI-compatible server (tunnel.upstream_child) was last started with, as a
-// fact (agent 0.40.0, ADR-0172), sent with the heartbeat as upstream_profile. The same server can run with an expert
+// fact (agent 0.40.0, ADR-0170), sent with the heartbeat as upstream_profile. The same server can run with an expert
 // budget or with all experts, with another context or cache type; no answer and no endpoint of the server says which.
 //
 // Only what the operator declared in tunnel.upstream_profile leaves the node: the label, the values of the listed start

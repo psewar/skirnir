@@ -149,7 +149,7 @@ nennt alles andere `ollama_env` in `implausible_fields`, zeigt den Block je Knot
 `ollama_parallel_large_context` im Posture-Bericht, wenn `OLLAMA_NUM_PARALLEL` über 1 liegt auf einem Knoten, der das Modell
 einer lokalen Rollen-Stufe mit `num_ctx` ab 32768 hält.
 
-Seit Agent 0.40.0 (ADR-0172) trägt der Heartbeat `upstream_profile`, wenn die Konfiguration des Agenten
+Seit Agent 0.40.0 (ADR-0170) trägt der Heartbeat `upstream_profile`, wenn die Konfiguration des Agenten
 `tunnel.upstream_profile` angibt und sein OpenAI-kompatibler Server (`tunnel.upstream_child`) einmal gestartet ist: `label`
 (der Name des Betreibers für die Konfiguration), `args` (die Werte der aufgeführten Startargumente nach Namen; ein String
 ist der Wert, `""` ein ohne Wert angegebener Name, `null` ein nicht angegebener) und `digest` (16 Hex-Zeichen eines

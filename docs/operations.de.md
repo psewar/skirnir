@@ -196,7 +196,7 @@ Auf einem Knoten mit OpenAI-kompatiblem Server zeigt dieselbe Ansicht seit Agent
 die Konfiguration, mit der der Server gestartet ist, soweit `tunnel.upstream_profile` des Agenten sie angibt (Label,
 aufgeführte Startargumente, Digest; `null` = nichts angegeben oder noch nicht gestartet), und die Antworten des Servers
 tragen sie als `X-Skirnir-Upstream-Profile`, sodass sich Messungen zweier Konfigurationen unterscheiden lassen
-([ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)).
+([ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)).
 `sensor.skirnir_node_<knoten>_gen_tps` und `_prompt_tps` tragen die Erzeugungs-
 und Prompt-Rate (tok/s) der letzten warmen Anfrage auf dem Knoten, mit dem Modell als Attribut; eine Antwort unter 20 Token, ein
 Prompt unter 200 neuen Token und Benchmarks zählen nicht. Neu sind die Token, die Ollama nicht aus seinem Prompt-Cache bedient

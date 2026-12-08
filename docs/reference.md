@@ -167,7 +167,7 @@ its Home Assistant device takes loaded models and GPU memory from that report. W
 its model and is only skipped.
 
 **Which configuration the server runs** (agent 0.40.0, router 0.57.0,
-[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): the same server can run with an expert budget or with all
+[ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): the same server can run with an expert budget or with all
 experts, another context or cache type, and no answer says which. With `tunnel.upstream_profile` the agent reports what
 you declare, and every answer of the server carries it as `X-Skirnir-Upstream-Profile` ([clients](clients.md)):
 

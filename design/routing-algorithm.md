@@ -107,7 +107,7 @@ node_findings           NUM_PARALLEL > 1 and a local tier's model on the node wi
 ```
 
 Profile of an OpenAI-compatible server (router 0.57.0, agent 0.40.0,
-[ADR-0172](../docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)):
+[ADR-0170](../docs/adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)):
 ```
 upstream_profile        heartbeat: {label, args {name: value | null}, digest} as declared in the agent's
                         tunnel.upstream_profile, from the upstream child's last start; absent = None (unknown)

@@ -130,7 +130,7 @@ and build details (→ *System*), anything editable.
 * **Node** (`#node/<name>`): status with busy reason, breaker, GPU guard, quiet, sleep; loaded models with memory and RAM
   spill (a model partly in system RAM also shows its VRAM/RAM split from `loaded_memory`, ADR-0161); the Ollama child's
   settings (`ollama_env`, ADR-0162) and the notes on them (`posture`), as text; the declared profile of an
-  OpenAI-compatible server (`upstream_profile`, ADR-0172: label, start arguments, digest) as text; models available; GPU, VRAM and foreign use; requests running/limit and waiting; the agent: fingerprint,
+  OpenAI-compatible server (`upstream_profile`, ADR-0170: label, start arguments, digest) as text; models available; GPU, VRAM and foreign use; requests running/limit and waiting; the agent: fingerprint,
   connection, host facts, agent and Ollama versions, update state with the update buttons; the policy form (WOL,
   weight, concurrent requests, busy thresholds, GPU guard, MQTT, auto-updates); approve, revoke, delete. A node
   configured statically without an agent shows the runtime part only; several registry entries claiming the same name

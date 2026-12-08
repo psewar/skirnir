@@ -141,7 +141,7 @@ started yet). The router (0.51.0) keeps only these names with printable values, 
 `implausible_fields`, shows the block per node and reports the posture finding `ollama_parallel_large_context` when
 `OLLAMA_NUM_PARALLEL` is above 1 on a node that holds the model of a local role tier with a `num_ctx` of 32768 or more.
 
-Since agent 0.40.0 (ADR-0172) the heartbeat carries `upstream_profile` when the agent's configuration declares
+Since agent 0.40.0 (ADR-0170) the heartbeat carries `upstream_profile` when the agent's configuration declares
 `tunnel.upstream_profile` and its OpenAI-compatible server (`tunnel.upstream_child`) has started once: `label` (the
 operator's name for the configuration), `args` (the values of the listed start arguments by name; a string is the value,
 `""` a name given without a value, `null` a name not given) and `digest` (16 hex characters of an HMAC-SHA-256 over the

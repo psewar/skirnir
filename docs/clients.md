@@ -174,7 +174,7 @@ carries `X-Skirnir-Think`, the value the serving model got ([reasoning levels](#
 `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), and the answer of a retry on a later tier
 carries `X-Skirnir-Retry: <code>` with the code of the answer it replaced; `-Model` and `-Tier` are then the retry's.
 An answer of a node's OpenAI-compatible server whose agent declares a profile (`tunnel.upstream_profile`, agent 0.40.0,
-router 0.57.0, [ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)) carries `X-Skirnir-Upstream-Profile`, the configuration the server was
+router 0.57.0, [ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)) carries `X-Skirnir-Upstream-Profile`, the configuration the server was
 started with as compact JSON, for example `{"args":{"--n-cpu-moe":"12"},"digest":"3f2a9c1b7d4e5f60","label":"experts-12"}`: the operator's label, the
 values of listed start arguments (`null` = not given, `""` = given without a value) and a digest that changes with every
 change of the server's start configuration on that node. Group measurements by it; an answer without it came from Ollama,

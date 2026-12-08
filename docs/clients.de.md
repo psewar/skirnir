@@ -181,7 +181,7 @@ gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_
 Antwort einer Wiederholung auf einer späteren Stufe trägt `X-Skirnir-Retry: <code>` mit dem Code der ersetzten Antwort;
 `-Model` und `-Tier` sind dann die der Wiederholung. Eine Antwort des OpenAI-kompatiblen Servers eines Knotens, dessen
 Agent ein Profil angibt (`tunnel.upstream_profile`, Agent 0.40.0, Router 0.57.0,
-[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)), trägt `X-Skirnir-Upstream-Profile`, die Konfiguration, mit der
+[ADR-0170](adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)), trägt `X-Skirnir-Upstream-Profile`, die Konfiguration, mit der
 der Server gestartet ist, als kompaktes JSON, zum Beispiel `{"args":{"--n-cpu-moe":"12"},"digest":"3f2a9c1b7d4e5f60","label":"experts-12"}`: das Label des Betreibers, die Werte
 aufgeführter Startargumente (`null` = nicht angegeben, `""` = ohne Wert angegeben) und einen Digest, der sich mit jeder
 Änderung der Startkonfiguration des Servers auf diesem Knoten ändert. Messungen danach gruppieren; eine Antwort ohne ihn kam
