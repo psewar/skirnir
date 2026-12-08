@@ -177,7 +177,7 @@ nicht tragen. Eine Anfrage mit einem `think`-Wert trägt `X-Skirnir-Think`, den 
 ([Denkstufen](#denkstufen), Router 0.53.0). Ist für die Rolle das
 [Wiederholen einer Antwort](configuration.de.md#rollen-und-stufen) an (Router 0.55.0,
 [ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md)), trägt eine Antwort, die der Router als
-gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), und die
+gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`, seit Router 0.56.0 `format_invalid`), und die
 Antwort einer Wiederholung auf einer späteren Stufe trägt `X-Skirnir-Retry: <code>` mit dem Code der ersetzten Antwort;
 `-Model` und `-Tier` sind dann die der Wiederholung. Der Block `routing` im Body (Knoten, Modell, Stufe,
 `reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`, `think`, `retry`,

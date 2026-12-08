@@ -2,50 +2,58 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "4582aeb0db0679d1e464b2ba81943750a103a601",
- "change_digest": "7d7d1e9245211531ffcb492ac52703268b37d3080b31c7daf5dd14b3cff7ee11",
+ "base_sha": "ab5d45ed3b8a3def8cd3b7d4b180f971543a017b",
+ "change_digest": "6b3de124f8af0dae4f49f7e3de0edb3ad52be90bacc0792a485eb1a34f687a25",
  "reviewed_paths": [
   "CHANGELOG.md",
   "design/routing-algorithm.md",
-  "docs/adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md",
+  "docs/adr/0171-a-structured-answer-is-checked-against-its-format.md",
   "docs/adr/README.md",
-  "docs/reference.de.md",
-  "docs/reference.md",
+  "docs/clients.de.md",
+  "docs/clients.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
+  "docs/troubleshooting.de.md",
+  "docs/troubleshooting.md",
+  "router/skirnir_router/answer_check.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/perf.py",
-  "test/selftest_bench_api.py",
+  "router/skirnir_router/schema_check.py",
+  "test/selftest_answer_retry.py",
   "docs/security/reviews/current.json"
  ],
  "risk_ids": [
-  "TM-07",
-  "TM-08"
+  "TM-05",
+  "TM-08",
+  "TM-15"
  ],
  "boundaries": [
-  "B2",
-  "B3"
+  "B1",
+  "B3",
+  "B6",
+  "B9"
  ],
- "summary": "Router 0.55.1 (ADR-0170, proposed): POST /admin/measure and POST /admin/bench no longer choose a node that serves the model through an OpenAI-compatible server (Node.serves_openai, also for the held server's models while the standby Ollama serves), and refuse with 409, reason openai_upstream and the node names when every node that has the model, or the node the caller named, is such a node. No new route, no change to authentication, CSRF, admin networks, client rights, data classes, cloud path or the tunnel protocol. Inspected: (1) B2: both endpoints stay behind the control port's login, CSRF header and admin networks (routes unchanged in app.py); the change only adds a refusal before state.spawn and narrows the candidate filter, so an admin can do less than before, not more. The refusal answer echoes the model name the admin sent and node names from the registry, as the existing 409 answers already did; it is JSON, not HTML. (2) B3/TM-07: the decision reads Node.serves_openai, which rests on the agent's facts upstream_api and its reported serving state and digests. A compromised agent could claim to front an OpenAI-compatible server and so make its own node unmeasurable; it cannot make another node unmeasurable or make the router measure on its node, so the effect stays on that node. (3) TM-08 availability: before, a measurement on such a node unloaded every model there (_unload_all) and then failed, so an admin click could empty a serving node for nothing; now nothing is unloaded or spawned for it (tested: MEASURING and BENCHING stay empty). (4) Control flow: check first (openai_only before _free_node_for), the refusal is a fixed category in a field, not error text; no new try/except; check_control_flow.py passes with an empty baseline. (5) Logs and data: nothing new is logged or stored.",
+ "summary": "Router 0.56.0 (ADR-0171, proposed; renumbered from 0170 when main took 0170 with router 0.55.1): where the answer retry of router 0.55.0 already judges an answer (role answer_retry on, not streamed, no memory retain or managed session), a request whose format asks for JSON ('json' or a JSON Schema, also from /v1 response_format) gets the new code format_invalid when the answer text is not JSON or certainly breaks a rule of the schema the new module schema_check.py knows; it is then retried once on a later tier with another model exactly as before. No new route, no change to authentication, CSRF, client rights, data classes, privacy check, cloud guards, configuration keys or the tunnel protocol. Inspected: (1) B1/TM-08 the schema is client input and the answer text is node output, both untrusted: the check never compiles a regular expression ('pattern' is deliberately not judged, so no ReDoS), never resolves '$ref' (no fetch, no recursion through references), walks at most 32 levels and 10,000 schema/value steps (a 30x30x30 anyOf schema is cut off and not judged, tested), parses at most 4 Mi characters, and treats a parser RecursionError on deeply nested text as not-JSON instead of crashing (tested with 100,000 brackets); json.loads already ran on bodies of this size. The body itself is limited as before (client max_body_mib). (2) Retry bound: unchanged from ADR-0169, one retry per request; a client that provokes format_invalid can at most double the inference of one request, as with the other codes (tested: a second format_invalid goes back with no third call). (3) B6/TM-05: a format_invalid retry reaches a later cloud tier only through the unchanged selection with data class, client, budget and privacy checks of ADR-0169; nothing new is sent, the request body is the same. (4) No false failure: unknown or malformed rules are not judged and a bound reached means not judged, so a client's schema cannot make the router discard a good answer; nothing is repaired or rewritten, the client gets the node's text. (5) B9/TM-15: the new code appears only as the fixed string format_invalid in headers, the routing block, the journal and the metric label; no answer text, schema or prompt is logged. (6) Control flow: the verdict is a return value; the one new try/except is the parse boundary for untrusted JSON (ValueError, RecursionError) with an exception-ok marker, and the parse_constant hook raises ValueError inside json.loads only, also marked; check_control_flow.py passes with an empty baseline.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_bench_api.py",
+   "command": "python test/selftest_answer_retry.py",
    "result": "passed",
-   "evidence": "9 tests OK, among them 4 new: both endpoints refuse a model only an OpenAI-compatible server has (409, reason, nodes, nothing spawned); the held server's model is refused while the standby's own is measured on that node; an Ollama node is chosen over a larger server node and naming the server node is refused; a busy Ollama node keeps the old 409 without reason. Without the perf.py change the new tests fail (3 failures, 3 errors)."
+   "evidence": "all PASS, with the new section 10: the subset check on good and broken answers (missing field, wrong type, 36.5 and true as integer, extra property, item type, maxItems, enum, code fence, prose, NaN), unknown and malformed rules not judged, anyOf/allOf/const, depth/step/length bounds, a 100,000-deep array without crash; through the request path retry with journal and metric, bad_again, the OpenAI form and the role switched off. Mutation (format verdict disabled): 6 FAIL."
   },
   {
    "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "every single-line python step of the workflows on Windows, Python 3.12; the CI-environment scripts restore_coverage.py and trusted_gate.py need GitHub variables and were not run locally."
+   "evidence": "every python step of the workflows on Windows, Python 3.12, including the chained steps and the SQLite integrations; the CI-environment scripts restore_coverage.py and trusted_gate.py need GitHub variables and were not run locally."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "0 failures, 346 PASS lines on Windows, Python 3.12, loopback ports free (2026-12-08)."
+   "evidence": "full local run on 2026-12-08 after merging main (router 0.55.1): every python step of the workflows (111 commands, 2 failed only for missing GitHub environment), chained steps and session integrations exit 0; end-to-end suite test/run_tests.py 346 PASS, 0 failures"
   },
   {
    "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "no findings; control flow baseline empty; 170 ADRs indexed."
+   "evidence": "no findings; control flow baseline empty; ADR index consecutive."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -59,7 +67,8 @@
   }
  ],
  "limitations": [
-  "Not run against a real OpenAI-compatible server or agent; the node facts are set on router Node objects as the registry and the agent reports set them (as in selftest_openai_node_standby.py).",
-  "The web UI still offers measure and benchmark for such models; it shows the 409 message."
+  "Rules outside the subset (pattern, format, $ref, not, prefixItems, if/then) are not enforced by design.",
+  "Streamed structured answers are not checked.",
+  "Not run against real models or providers; answers are synthetic."
  ]
 }

@@ -325,6 +325,9 @@ _Relay._answered(j):                               # not streamed: Ollama node, 
                    a tool call in tool_calls, or text after trimming
         toolcall_lost   when the tool call rescue judged the text a call it could not extract (Ollama nodes)
         thinking_only   when there is a thinking trace, else empty
+        format_invalid  (0.56.0, ADR-0171) text present, format asks for JSON ("json" or a schema) and
+                        schema_check.verdict is mismatch: not JSON, or a known rule broken; unknown rules and a walk
+                        past its bounds (depth 32, 10,000 steps, 4 Mi characters) are not judged
     code -> info.answer_check, header X-Skirnir-Answer-Check
     first attempt (req.retry None) and code -> answer_check.Retry(code, response)   # outcome stays ok, breaker untouched
 
