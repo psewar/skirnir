@@ -44,7 +44,7 @@ def configuration(enabled=True):
 class ConfigTests(unittest.TestCase):
     def test_defaults_and_strict_validation(self):
         self.assertFalse(configuration(False).session_store.enabled)
-        for raw in ({"enabled": "false"}, {"enabled": 1}, {"timeout_s": True}, {"timeout_s": float("nan")},
+        for raw in ({"enabled": "false"}, {"enabled": 1}, {"timeout_s": True}, {"timeout_s": float("nan")}, {"timeout_s": 10 ** 400},
                     {"timeout_s": 61}, {"dsn_env": "postgres://secret"}, {"min_pool_size": 0}, {"max_pool_size": "5"},
                     {"min_pool_size": 6, "max_pool_size": 5}, {"unknown": True}, []):
             with self.subTest(raw=raw):

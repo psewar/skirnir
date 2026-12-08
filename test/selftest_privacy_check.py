@@ -48,6 +48,8 @@ async def main():
     check("endpoint off the host refused", failed(privacy.parse_privacy_config({"endpoint": "http://192.0.2.7:8082"})))
     check("unknown key refused", failed(privacy.parse_privacy_config({"treshold": 0.4})))
     check("threshold outside (0, 1) refused", failed(privacy.parse_privacy_config({"threshold": 1.5})))
+    check("timeout_s an integer beyond the float range refused (no OverflowError)",
+          failed(privacy.parse_privacy_config({"timeout_s": 10 ** 400})))
     check("defaults: off, built-in redaction lists", not privacy.parse_privacy_config(None).enabled
           and "todo" in privacy.PrivacyConfig().redact_domains)
 

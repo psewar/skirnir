@@ -10,12 +10,11 @@ CPU Reranker as the next link in its chain; that is faster than any attempt to w
 
 import asyncio
 import json
-import math
 import time
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import auth, metrics, nodes, state
+from . import auth, metrics, nodes, state, values
 from .common import log
 from .outcome import Problem, failed
 
@@ -104,7 +103,7 @@ def check_scores(raw, count):
         i, s = e.get("index"), e.get("score")
         if type(i) is not int or not 0 <= i < count or i in seen:
             return unusable("upstream_invalid")
-        if type(s) not in (int, float) or not math.isfinite(s):
+        if not values.finite(s):   # also an integer beyond the float range, which float() below could not take
             return unusable("upstream_invalid")
         seen.add(i)
         out.append({"index": i, "score": float(s)})

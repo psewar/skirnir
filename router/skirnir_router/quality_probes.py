@@ -11,13 +11,13 @@ deterministic neutral filler before the last message, so a long-context probe ne
 import copy
 import hashlib
 import json
-import math
 import os
 import random
 import re
 
 import yaml
 
+from . import values
 from .outcome import invalid
 
 MAX_FILE_BYTES = 1 << 20
@@ -70,7 +70,7 @@ def _json_only(v, depth=0, seen=None):
     if v is None or isinstance(v, (str, bool, int)):
         return True
     if isinstance(v, float):
-        return math.isfinite(v)
+        return values.finite(v)
     if isinstance(v, list):
         return all(_json_only(x, depth + 1, seen) for x in v)
     if isinstance(v, dict):

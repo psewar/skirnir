@@ -2,225 +2,116 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "7b2f462057a6c4104715602075100649c195ad21",
- "change_digest": "89b320b88fdd7b241d3f2d6a2be033fe37b6e1b65e77878349fdc4b0e94cbc1b",
+ "base_sha": "837643aac18732cca4b51ae7a6da1afde0d5d172",
+ "change_digest": "da970f62ab3519b64b6e3d3bdcad87a590fd052d739c0f3a01c84f846e8e9d92",
+ "summary": "Router 0.62.1: every remaining number check that called math.isfinite directly now uses values.finite (router 0.62.0), which refuses an integer beyond the float range instead of raising OverflowError. Traced each site to its input and caller: configuration validators (operator YAML: hindsight, privacy_check, rerank, session_store, wakers), the unload request (control API), the reranker's answer from a node (tunnel), a decision service's probabilities, a requested JSON Schema's numeric bounds (client request, answer check) and the persistence check of a managed session's upstream message. Each check keeps its range; only the refusal of such an integer changes. No new route, configuration key, protocol field, dependency, ADR or CI step. New guard: selftest_control_flow_rest.py fails when router code other than values.py calls isfinite.",
  "reviewed_paths": [
   "CHANGELOG.md",
-  "agent/README.md",
-  "agent/config.example.yaml",
-  "agent/config.go",
-  "agent/main.go",
-  "agent/upstreamprofile.go",
-  "agent/upstreamprofile_test.go",
-  "design/ollama-update.md",
   "design/routing-algorithm.md",
-  "docs/adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md",
-  "docs/adr/0171-a-structured-answer-is-checked-against-its-format.md",
-  "docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md",
-  "docs/adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md",
-  "docs/adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md",
-  "docs/adr/0176-an-ollama-update-holds-when-the-canary-answers-its-probes-worse.md",
-  "docs/clients.de.md",
-  "docs/clients.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/operations.de.md",
-  "docs/operations.md",
-  "docs/protocol.de.md",
-  "docs/protocol.md",
-  "docs/protocol/heartbeat.schema.json",
-  "docs/reference.de.md",
-  "docs/reference.md",
-  "docs/security/reviews/current.json",
-  "docs/troubleshooting.de.md",
-  "docs/troubleshooting.md",
-  "router/skirnir_router/answer_check.py",
-  "router/skirnir_router/app.py",
-  "router/skirnir_router/cloud.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/grants.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/poll.py",
-  "router/skirnir_router/problems.py",
-  "router/skirnir_router/proxy.py",
-  "router/skirnir_router/quality_gate.py",
+  "router/skirnir_router/context_manager.py",
+  "router/skirnir_router/decision/base.py",
+  "router/skirnir_router/memory_config.py",
+  "router/skirnir_router/privacy.py",
   "router/skirnir_router/quality_probes.py",
-  "router/skirnir_router/quiet.py",
-  "router/skirnir_router/request.py",
-  "router/skirnir_router/scheduler.py",
+  "router/skirnir_router/rerank.py",
+  "router/skirnir_router/rerank_config.py",
   "router/skirnir_router/schema_check.py",
-  "router/skirnir_router/settings.py",
+  "router/skirnir_router/session_config.py",
   "router/skirnir_router/unload.py",
-  "router/skirnir_router/values.py",
+  "router/skirnir_router/waker_config.py",
   "test/selftest_answer_retry.py",
-  "test/selftest_bench_api.py",
-  "test/selftest_hold_waits_for_server_start.py",
-  "test/selftest_prefix_affinity.py",
-  "test/selftest_problems.py",
-  "test/selftest_quality_gate.py",
-  "test/selftest_quiet.py",
-  "test/selftest_temporary_grants.py"
- ],
- "risk_ids": [
-  "TM-04",
-  "TM-07",
-  "TM-08",
-  "TM-13",
-  "TM-15"
+  "test/selftest_context.py",
+  "test/selftest_control_flow_rest.py",
+  "test/selftest_memory.py",
+  "test/selftest_ollama_runners.py",
+  "test/selftest_privacy_check.py",
+  "test/selftest_rerank.py",
+  "test/selftest_sessions.py",
+  "test/selftest_wakers.py",
+  "router/skirnir_router/values.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/answer_check.py",
+  "router/skirnir_router/managed.py",
+  "router/skirnir_router/decision/jevlike.py",
+  "router/skirnir_router/decision/tfidf.py",
+  "router/skirnir_router/decision/rules.py",
+  "docs/adr/0171-a-structured-answer-is-checked-against-its-format.md"
  ],
  "boundaries": [
   "B1",
   "B2",
   "B3",
+  "B4",
   "B9"
  ],
- "summary": "Router 0.62.0 and agent 0.41.0: fixes from the code review of psewar/skirnir#239 to #245 and from a second review of the fixes made inside those pull requests. No new route, configuration key, ADR or protocol field; the proposed ADR-0170 to ADR-0176 are amended where behaviour changes (ADR-0174 unchanged). Inspected: (1) B1/TM-08 the structured answer check works on client schemas and node answers, both untrusted: every comparison counts against a 20,000-step bound, deep or malformed input is not judged instead of raising, and no answer or schema is logged. (2) B2/TM-04 temporary grants: the approver named in the audit is taken from the Basic Auth header only when it is a configured control user, and the control middleware has verified that user's password before the handler runs (without control users only the development loopback passes, recorded as admin-api); it decides nothing, it is attribution. The ends after a restart are written after the listeners are bound, so a second process on the same state folder cannot end the running router's grants (TM-15 audit integrity). (3) B3/TM-07 agent input: the upstream profile refuses unknown keys, bounds numeric values to 20 characters (less room for a secret in the heartbeat), and its digest covers the child's folder; on the router side a non-text model digest from an agent report counts as unknown instead of raising. (4) Robustness against operator files and request bodies (B2/B9): integers beyond the float range are refused or treated as unknown (values.finite), registry records with non-numeric times count as none, probe files are bounded in values with YAML aliases expanded. (5) TM-13 Ollama update quality gate: a version the next release overtook before its pass is no longer a reference, and a raised threshold cannot turn an unclear comparison clean, so a regression cannot slip to the followers through either path. (6) Measuring keeps a held server during a run (503 node_measuring); the new problem prefix_affinity_without_clients is a warning only. Control flow: the new checks are explicit; no new try/except; check_control_flow.py passes with an empty baseline.",
+ "risk_ids": [
+  "TM-07",
+  "TM-08"
+ ],
  "findings": [
   {
-   "id": "SR-FU-01",
+   "id": "SR-FIN-01",
    "disposition": "fixed",
-   "evidence": "review of #240 (ADR-0171): beside prefixItems, items judged every element, and beside patternProperties, additionalProperties judged keys the pattern allowed; both failed valid answers (false format_invalid and a needless retry on a later tier, possibly a cloud tier)",
-   "resolution": "items judges only the elements after the prefix, additionalProperties is not judged beside patternProperties, nullable: true lets null pass; tested in selftest_answer_retry.py section 10"
+   "evidence": "operator configuration (B9): router.hindsight.timeout_s and recall_min_score, router.cloud.privacy_check.timeout_s, router.rerank.timeout_s, router.session_store.timeout_s and router.wakers.<name>.timeout_s set to 10**400 stopped router.py --check with OverflowError (run against the unfixed code); the previous record listed this as a limitation",
+   "resolution": "values.finite before the range check; each configuration now gets its validator's message (verified with router.py --check); rejected-case tests in selftest_memory, selftest_privacy_check, selftest_rerank, selftest_sessions and selftest_wakers"
   },
   {
-   "id": "SR-FU-02",
+   "id": "SR-FIN-02",
    "disposition": "fixed",
-   "evidence": "review of #240 (B1/TM-08): enum/const comparisons, required entries and type lists did not count against the step bound; a 5,000-value enum took 18.9 s on the event loop for one client request",
-   "resolution": "every comparison, required entry, type list and properties scan counts; bound 20,000 steps, worst case measured under 20 ms; tested"
+   "evidence": "reranker answer via the tunnel (B3, TM-07: replies are assertions of that host): a score that is an integer beyond the float range raised OverflowError in rerank.check_scores, outside the Problem path",
+   "resolution": "refused as upstream_invalid like NaN; new 'huge' answer mode in selftest_rerank.py, no second attempt"
   },
   {
-   "id": "SR-FU-03",
+   "id": "SR-FIN-03",
    "disposition": "fixed",
-   "evidence": "review of #240: a deep const (RecursionError), a type list with a non-name entry (TypeError), an integer longer than the digit limit, 1e400 and parser nesting gave a 500 or a false failure",
-   "resolution": "each is not judged: depth bound in the comparison, parse_int hook, explicit type checks, parse boundary with an exception-ok marker; tested"
+   "evidence": "decision service answer (B3): decision.base.normalize raised OverflowError on such a probability, after jevlike's network boundary, so the routing decision raised instead of failing over",
+   "resolution": "normalize returns {} and the engine fails over (engine_failed); check in selftest_control_flow_rest.py"
   },
   {
-   "id": "SR-FU-04",
+   "id": "SR-FIN-04",
    "disposition": "fixed",
-   "evidence": "review of #240: an answer cut by the token limit and an answer of an anthropic provider (whose adapter never sends the format) were judged against the format and retried",
-   "resolution": "verdict() returns None for done_reason length and when the format was not sent (cloud.carries_format); tested"
+   "evidence": "control API (B2, TM-08): timeout_s of the unload request as such an integer raised OverflowError in unload.parse_timeout instead of returning 400",
+   "resolution": "400 with the usual message; check in selftest_ollama_runners.py"
   },
   {
-   "id": "SR-FU-05",
+   "id": "SR-FIN-05",
    "disposition": "fixed",
-   "evidence": "review of #239 (ADR-0170): while a measurement or benchmark ran on a node whose OpenAI-compatible server was held, a request for the server's model released it and stopped the standby under the run",
-   "resolution": "scheduler.assess returns node_measuring (503, Retry-After 60 s) instead of releasing while node.jobs_running() is not empty; tested in selftest_bench_api.py"
+   "evidence": "client request (B1, TM-08): a requested JSON Schema with minimum/maximum/exclusive* as such an integer raised OverflowError in schema_check after inference, so the client's own answer failed in the answer check",
+   "resolution": "such a bound is not judged, consistent with ADR-0171 (a rule it cannot read never fails an answer); a value of that size against an ordinary bound is still judged exactly; check in selftest_answer_retry.py. Not judging a bound only skips a retry; it bypasses no control"
   },
   {
-   "id": "SR-FU-06",
+   "id": "SR-FIN-06",
    "disposition": "fixed",
-   "evidence": "review of #243 (B3/TM-07, agent): a misspelt run_files key dropped the file from the digest silently; the digest ignored the child's cwd; a numeric value of any length was sent in the heartbeat; a missing run file stopped the agent's configuration from loading",
-   "resolution": "unknown keys refused (UnmarshalYAML), cwd in the digest (omitempty keeps old digests), numbers at most 20 characters, run files form-checked at load and the digest left out when unreadable with a check-config note; tested in upstreamprofile_test.go"
-  },
-  {
-   "id": "SR-FU-07",
-   "disposition": "fixed",
-   "evidence": "review of #243: -c 8192 was reported as null when the declared name was --ctx-size",
-   "resolution": "a declared name may list spellings (--ctx-size|-c); a spelling under two names is refused; tested"
-  },
-  {
-   "id": "SR-FU-08",
-   "disposition": "fixed",
-   "evidence": "review of #242 (TM-15 audit integrity): the ends after a restart were written before the listeners were bound; in direct mode a second router started by hand on the same state folder ended the running router's grants in the audit log before failing at the port bind",
-   "resolution": "grants.end_after_restart() runs right after the listener loop in app.main; an AST check in selftest_temporary_grants.py fails when it moves (mutation: 1 FAIL)"
-  },
-  {
-   "id": "SR-FU-09",
-   "disposition": "fixed",
-   "evidence": "review of #242: the start audit's by was always admin-api, not the approving control user",
-   "resolution": "approver() names the Basic Auth user, only when it is a configured control user (the control middleware has verified its password before the handler runs; without control users only development loopback passes and admin-api is recorded); tested with a foreign name and a malformed header"
-  },
-  {
-   "id": "SR-FU-10",
-   "disposition": "fixed",
-   "evidence": "review of #245: the server_starting and server_busy blockers named tier 0 for every tier",
-   "resolution": "they name the request's tier index; tested"
-  },
-  {
-   "id": "SR-FU-11",
-   "disposition": "fixed",
-   "evidence": "review of #241: with prefix_affinity on and no client_auth clients the switch did nothing without a word; expired prefix entries stayed in the count until the next new conversation",
-   "resolution": "problem prefix_affinity_without_clients (warning) and web UI help text; drop_expired_prefixes on count; tested"
-  },
-  {
-   "id": "SR-FU-12",
-   "disposition": "fixed",
-   "evidence": "review of #244: the probe digest covered the file's bytes, so a comment made the next result probes_changed (unclear, rollout held)",
-   "resolution": "digest over the checked probes as canonical JSON; tested that comment and layout keep it and a changed expectation changes it"
-  },
-  {
-   "id": "SR-FU-13",
-   "disposition": "fixed",
-   "evidence": "second review of the in-PR fixes (medium): a version the next release overtook before its pass counted as passed and got a baseline, so a regression held under the version before and still present passed with the next release and reached the followers (reproduced)",
-   "resolution": "passed() is false for a version without its own result while a done baseline of the current probes under another version exists, so the next release is compared with that baseline; tested (mutation: 2 FAIL)"
-  },
-  {
-   "id": "SR-FU-14",
-   "disposition": "fixed",
-   "evidence": "second review: a result or baseline record (operator-editable registry) with a time that is not a number made _retry_due raise TypeError in every rollout round",
-   "resolution": "_times_ok: t and budget_s absent or finite numbers, else the record counts as none and the pass reruns; tested for both records (mutation: traceback)"
-  },
-  {
-   "id": "SR-FU-15",
-   "disposition": "fixed",
-   "evidence": "second review: unknown probe keys of mixed type (1: and extra:) made sorted() raise TypeError on configuration load",
-   "resolution": "sorted(..., key=str); tested (mutation: traceback)"
-  },
-  {
-   "id": "SR-FU-16",
-   "disposition": "fixed",
-   "evidence": "second review: a done result with a model that could not be compared turned clean when quality_min_lost was raised above its losses afterwards",
-   "resolution": "_verdict(): unclear / nothing_compared then, with the retry after RETRY_S; tested (mutation: 2 FAIL)"
-  },
-  {
-   "id": "SR-FU-17",
-   "disposition": "fixed",
-   "evidence": "second review (B2/B9): an integer until beyond the float range made math.isfinite raise OverflowError: a 500 for the quiet and temporary grant requests, and a stopped start in end_after_restart",
-   "resolution": "values.finite() bounds the integer to the float range; quiet.parse_start, grants.end_after_restart, the quality gate records and values.number use it; tested (mutation: tracebacks)"
-  },
-  {
-   "id": "SR-FU-18",
-   "disposition": "fixed",
-   "evidence": "second review (B3): a model digest that is not a text (agent report or /api/tags) raised AttributeError in openai_node.models_unknown and nodes.serves_openai, and an unhashable one would break loaded_digest",
-   "resolution": "poll.apply_ollama_state keeps only text digests (others unknown); tested in selftest_hold_waits_for_server_start.py (mutation: 1 FAIL and a traceback)"
-  },
-  {
-   "id": "SR-FU-19",
-   "disposition": "fixed",
-   "evidence": "second review (nit, operator's own file): YAML aliases in the probe file could stand for millions of values that the digest and request bodies would expand",
-   "resolution": "_json_only counts values with aliases expanded, at most 20,000 per probe; tested (mutation: 2 FAIL)"
+   "evidence": "managed session (B3 to B4): an upstream message carrying such an integer passed persistable and was stored, although readers that take JSON numbers as floats (Go, JavaScript) cannot hold it when the history is sent again or shown",
+   "resolution": "persistable refuses it, AssistantCapture returns 502 before anything is stored, like NaN; an integer a float holds (2**64) is still kept; checks in selftest_context.py"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_quality_gate.py ; selftest_quiet.py ; selftest_temporary_grants.py ; selftest_hold_waits_for_server_start.py ; selftest_answer_retry.py ; selftest_bench_api.py ; selftest_prefix_affinity.py ; selftest_problems.py",
+   "command": "python test/selftest_memory.py ; selftest_privacy_check.py ; selftest_rerank.py ; selftest_sessions.py ; selftest_wakers.py ; selftest_ollama_runners.py ; selftest_context.py ; selftest_control_flow_rest.py ; selftest_answer_retry.py",
    "result": "passed",
-   "evidence": "all PASS. Mutations, each fix undone alone on an export of the branch: held server released during a measurement 2 FAIL; cut and unsent formats judged 4 FAIL; anthropic carries the format 2 FAIL; items judged over the prefix 3 FAIL; nullable ignored 2 FAIL; enum comparisons not counted 1 FAIL; approver always admin-api 2 FAIL; blockers name tier 0 1 FAIL; no prefix_affinity_without_clients 1 FAIL; expired prefix entries counted 1 FAIL; digest over the file bytes 1 FAIL; unjudged version passes 2 FAIL; record times unchecked traceback; blind under a raised threshold 2 FAIL; unknown keys without key=str traceback; no value count 2 FAIL; finite via math.isfinite traceback in the quiet and the grants test; digest kept as reported 1 FAIL and a traceback."
+   "evidence": "all pass with the fix; with the router changes reverted (tests kept) all nine fail, with OverflowError or the new FAIL lines. Mutation: the old unload.py alone makes the new isfinite scan in selftest_control_flow_rest.py FAIL"
   },
   {
-   "command": "python test/selftest_answer_retry.py inside the router image (Python 3.15.2)",
+   "command": "python router/router.py --check <example configuration with one value set to 10**400> --pure",
    "result": "passed",
-   "evidence": "exit 0, 152 PASS. CI's container job had failed one check on the first push: Python 3.15 follows 3000 levels of nested JSON (its limit is the C stack), so the test's 3000-level text was valid JSON there and judged ok, which is right. The test now uses a million levels (past the parser on 3.12 and 3.15, 2 MB under MAX_TEXT) and checks that 3000 levels are not failed. Test change only."
+   "evidence": "six variants (hindsight timeout_s and recall_min_score, privacy_check, rerank, session_store, wakers): OverflowError before, the validator's message after"
   },
   {
-   "command": "cd agent && gofmt -l . ; go vet ./... (also GOOS=windows) ; go test ./...",
+   "command": "every 'run: python test/... / tools/...' command of .github/workflows/*.yml except run_tests.py, lock_requirements.py outdated/verify-pypi (network) and integration_live_memory.py (live backend)",
    "result": "passed",
-   "evidence": "no output from gofmt, vet clean on both platforms, all Go tests pass on Windows."
-  },
-  {
-   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
-   "result": "passed",
-   "evidence": "116 commands of the workflows run locally on Windows, Python 3.12: all pass except restore_coverage.py and trusted_gate.py, which need GitHub variables; the chained steps (control flow, pinned references, training data, pydeps, lock check) and the SQLite integrations exit 0"
+   "evidence": "120 commands, 0 failed (Python 3.12, Windows), among them check_adr_index, check_pinned_references, lock_requirements check, check_training_data, selftest_security and the SQLite store integrations"
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "python test/run_tests.py: exit 0, 346 PASS, 0 failures"
+   "evidence": "passed: 0 failures, 346 PASS lines (Windows, loopback ports)"
   },
   {
-   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
+   "command": "ruff check . ; python test/check_control_flow.py",
    "result": "passed",
-   "evidence": "no findings; control flow baseline empty; ADR index consecutive (176 ADRs)."
+   "evidence": "All checks passed; control flow ok: 0 legacy findings"
   },
   {
    "command": "python test/check_public_changes.py",
@@ -234,9 +125,9 @@
   }
  ],
  "limitations": [
-  "Not run against real models, providers or agents; all inputs are synthetic.",
-  "Go tests ran on Windows only locally; CI runs them on Linux too.",
-  "The PostgreSQL session-store integrations were skipped locally (no disposable database); this change does not touch the store.",
-  "Other config validators still call math.isfinite on YAML numbers (memory, rerank, session, waker, unload, privacy); an integer beyond the float range there stops the configuration load with a traceback. Operator input, outside this change; left for a separate pull request."
+  "Not run against real models, providers, agents or decision services; all inputs are synthetic.",
+  "Local runs used Python 3.12 on Windows; CI's container job runs the router self-tests on Python 3.15. The new tests depend on no interpreter limit (10**400 has 401 digits, far below the int string limit).",
+  "The PostgreSQL session-store integrations were skipped locally (no disposable database); persistable runs before either store and the store code is unchanged.",
+  "Not fixed here, pre-existing and separate: config.py converts the plain router.* scalars (request_timeout_s, ollama_poll_s, heartbeat_stale_s, session_affinity_ttl_s and others) with bare float()/int() without a type check, so a text or an integer beyond the float range there still stops the configuration load with a traceback (verified for four keys). Operator input; left for a separate pull request."
  ]
 }

@@ -1,10 +1,10 @@
 """Strict opt-in configuration; no database driver is imported here. Returns the value or a Problem (outcome.py)."""
 
-import math
 import re
 from dataclasses import dataclass
 
 from .outcome import invalid
+from .values import finite
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,6 @@ def parse_session_config(raw):
         if type(values[key]) is not int or not low <= values[key] <= high:
             return invalid(f"session_store.{key} out of range")
     timeout = values["timeout_s"]
-    if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0.1 <= timeout <= 60:
+    if not finite(timeout) or not 0.1 <= timeout <= 60:
         return invalid("session_store.timeout_s must be between 0.1 and 60")
     return SessionConfig(**values)

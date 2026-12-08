@@ -17,12 +17,11 @@ for example because Ollama restarted) or `offline`. The answer is the state at t
 again afterwards, and quiet (ADR-0061) stops the router's own prewarming, not requests.
 """
 import asyncio
-import math
 import time
 
 from aiohttp import web
 
-from . import perf, state
+from . import perf, state, values
 from .common import log, read_json
 from .outcome import failed, invalid
 from .quiet import problem_response, target
@@ -50,7 +49,7 @@ NEXT = {
 def parse_timeout(body):
     """timeout_s from the request body (default DEFAULT_TIMEOUT_S), or a Problem."""
     t = body.get("timeout_s", DEFAULT_TIMEOUT_S)
-    if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or not 1 <= t <= MAX_TIMEOUT_S:
+    if not values.finite(t) or not 1 <= t <= MAX_TIMEOUT_S:
         return invalid(f"timeout_s: seconds from 1 to {MAX_TIMEOUT_S} expected")
     return float(t)
 

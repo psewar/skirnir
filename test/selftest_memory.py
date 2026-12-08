@@ -60,7 +60,9 @@ def fact(source, text, kind="world", sources=None):
 class ConfigurationTests(unittest.TestCase):
     def test_defaults_strict_types_and_scopes(self):
         self.assertFalse(parse_hindsight(None).enabled)
-        for raw in ({"enabled": "false"}, {"timeout_s": float("nan")}, {"retries": True}, {"max_inflight": 0},
+        # 10 ** 400: an integer beyond the float range, on which math.isfinite raised OverflowError (router 0.62.1)
+        for raw in ({"enabled": "false"}, {"timeout_s": float("nan")}, {"timeout_s": 10 ** 400},
+                    {"recall_min_score": 10 ** 400}, {"retries": True}, {"max_inflight": 0},
                     {"endpoint_env": "https://memory.example.invalid"}, {"dsn": "bad"}, {"deny_terms": "bad"}, []):
             with self.subTest(raw=raw):
                 self.assertTrue(failed(parse_hindsight(raw)))

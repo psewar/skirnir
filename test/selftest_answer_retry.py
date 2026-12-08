@@ -441,6 +441,8 @@ for schema, text in (({"type": "string", "pattern": "^x"}, '"y"'), ({"type": "st
                      ({"oneOf": [{"type": "string"}, {"minLength": 1}]}, '"y"')):
     check(f"not judged, so not failed: {json.dumps(schema)[:50]}", SC(schema, text) == "ok", SC(schema, text))
 check("schema false fails every value", SC({"properties": {"a": False}}, '{"a": 1}') == "mismatch")
+check("a bound that is an integer beyond the float range is not judged (no OverflowError)",
+      SC({"type": "number", "minimum": 10 ** 400}, "5") == "ok" and SC({"maximum": -(10 ** 400)}, "5") == "ok")
 check("anyOf: failed only when no option holds", SC({"anyOf": [{"type": "string"}, {"type": "integer"}]}, "1") == "ok"
       and SC({"anyOf": [{"type": "string"}, {"type": "integer"}]}, "1.5") == "mismatch")
 check("allOf: failed when one part fails", SC({"allOf": [{"type": "integer"}, {"maximum": 3}]}, "4") == "mismatch")
