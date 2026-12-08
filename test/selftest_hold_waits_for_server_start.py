@@ -234,6 +234,14 @@ async def main():
     check("order('hold') while starting with known models is sent",
           await openai_node.order(n, "hold", "test") is True and agent.sent == [{"t": "upstream-hold"}], str(agent.sent))
 
+    # 9) A digest that is not a text counts as unknown (router 0.62.0; before, its "openai:" test raised AttributeError)
+    n, agent = fresh_start()
+    report(n, [{"name": SERVER, "digest": 5}, {"name": STANDBY, "digest": ["x"]}], upstream_state=openai_node.STARTING)
+    check("a report with non-text digests: kept as unknown", n.digest_of == {SERVER: None, STANDBY: None}, str(n.digest_of))
+    check("... hold_waits_for answers starting without an exception", openai_node.hold_waits_for(n) == openai_node.STARTING)
+    check("... serves_openai and is_loaded answer without an exception",
+          n.serves_openai(SERVER) in (True, False) and n.is_loaded(STANDBY) is False)
+
 
 asyncio.run(main())
 print(f"\n{len(FAILS)} failures: {FAILS}")

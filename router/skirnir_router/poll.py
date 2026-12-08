@@ -143,7 +143,9 @@ def apply_ollama_state(node, tag_models, ps_models, now, source="poll"):
         if node.reg is not None and node.reg.get("models") != sorted(node.models):
             node.reg["models"] = sorted(node.models)
             state.REG.dirty = True
-    node.digest_of = {m["name"]: m.get("digest") for m in tag_models}
+    # a digest that is not a text counts as unknown: openai_node and nodes test its "openai:" prefix, and loaded_digest
+    # uses it as a key (router 0.62.0; an agent's report or /api/tags could carry a number there)
+    node.digest_of = {m["name"]: m.get("digest") if isinstance(m.get("digest"), str) else None for m in tag_models}
     # Router 0.36.0 (ADR-0102): a node without a GPU computes in main memory, so what a model occupies there is its whole
     # size, and "in system RAM instead of VRAM" (ram_spill) is how it always runs, not a slowdown to report.
     # Router 0.51.0 (ADR-0161): only plausible values count (plausible_ps, the heartbeat's rules of ADR-0137); a dropped

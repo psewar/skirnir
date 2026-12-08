@@ -114,6 +114,7 @@ GOOD = {"models": [CAND, CAND2], "until": now + 3600, "reason": "night run 7", "
 for body, why in [({**GOOD, "until": now - 5}, "until in the past"),
                   ({**GOOD, "until": now + grants.MAX_GRANT_S + 60}, "until too far ahead"),
                   ({**GOOD, "until": "tonight"}, "until as text"),
+                  ({**GOOD, "until": 10 ** 400}, "until an integer beyond the float range"),
                   ({**GOOD, "reason": "  "}, "empty reason"),
                   ({**GOOD, "models": True}, "models: true"),
                   ({**GOOD, "models": []}, "no model"),
@@ -443,6 +444,12 @@ n_ended = grants.end_after_restart()
 last_two = audit_lines("temporary_grant_end")[-2:]
 check("a record with an infinite or NaN until: both end at start, until unknown, no exception",
       n_ended == 2 and [x["until"] for x in last_two] == [None, None] and record()["grants"] == {}, str(last_two))
+with open(os.path.join(TMP, grants.FILE), "w", encoding="utf-8") as f:
+    f.write('{"version": 1, "grants": {"synthetic-bench": {"models": ["x"], "until": 1' + "0" * 400 + ', "quiet": []}}}')
+n_ended = grants.end_after_restart()
+last = audit_lines("temporary_grant_end")[-1]
+check("a record with an integer until beyond the float range: it ends at start, until unknown, no OverflowError",
+      n_ended == 1 and last["until"] is None and last["until_passed"] is False and record()["grants"] == {}, str(last))
 
 shutil.rmtree(TMP, ignore_errors=True)
 print()

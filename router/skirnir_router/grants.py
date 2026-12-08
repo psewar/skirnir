@@ -15,7 +15,6 @@ the client is removed, and with the process. `temporary_grants.json` in the stat
 that the next start can write the end of each one into the audit log, also after a crash; it is never read back as a
 right.
 """
-import math
 import os
 import time
 
@@ -211,7 +210,7 @@ def end_after_restart():
         if not isinstance(g, dict):
             continue
         until = g.get("until")
-        known = isinstance(until, (int, float)) and not isinstance(until, bool) and math.isfinite(until)
+        known = values.finite(until)   # the record is a file: an integer beyond the float range is unknown, no OverflowError
         facts = {"client": str(name)[:64], "models": _text_list(g.get("models")), "until": round(until) if known else None,
                  "reason": str(g.get("reason") or "")[:quiet.REASON_MAX], "quiet": _text_list(g.get("quiet"))}
         auth.audit("temporary_grant_end", **facts, why="router_restart", until_passed=known and until <= now)

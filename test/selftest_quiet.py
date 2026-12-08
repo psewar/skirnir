@@ -79,6 +79,7 @@ check("valid request -> (until, reason), control characters and spaces folded", 
       str(ok))
 for body, why in [({"until": True, "reason": "x"}, "bool"), ({"until": "soon", "reason": "x"}, "text"),
                   ({"until": float("inf"), "reason": "x"}, "infinite"), ({"until": now - 1, "reason": "x"}, "past"),
+                  ({"until": 10 ** 400, "reason": "x"}, "an integer beyond the float range"),
                   ({"until": now + quiet.MAX_QUIET_S + 60, "reason": "x"}, "beyond the maximum"),
                   ({"until": now + 60, "reason": " \t"}, "empty reason"), ({"until": now + 60}, "no reason")]:
     p = quiet.parse_start(body, now)

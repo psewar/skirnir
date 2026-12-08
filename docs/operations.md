@@ -301,7 +301,8 @@ has run the new version for five minutes, once more. Per model it counts the pro
 (`lost`) and the reverse (`gained`); a probe that could not be measured in the baseline (its prompt cut to the context,
 see `min_prompt_tokens`, or empty at the token limit) or whose model is missing is not judged, while one that passed
 both baseline runs and now comes back cut or empty at the limit counts as lost with that kind: only the version
-changed. When `lost` reaches `quality_min_lost` (default 4, applied as it is set now, also to stored counts)
+changed. When `lost` reaches `quality_min_lost` (default 4, applied as it is set now, also to stored counts; a model that could not be compared then makes the result
+unclear when nothing holds any more)
 and exceeds `gained` by at least as much, the canary is not clean, the rollout orders no further node, and problem
 `ollama_update_quality` names node, model, the counts and the failure kinds. A pass must fit
 `quality_pass_budget_min` (default 15 minutes; the baseline needs twice that) and the rest of the night window: one that
@@ -315,7 +316,8 @@ for nothing, and a later round starts it again. No pass starts while an Ollama u
 loaded with the `keep_alive` of a request on the free node, and the canary's rank-1 models are prewarmed again after the
 passes. A version the gate held or found unclear is no reference: when a newer release comes while the canary still
 runs it, the canary gets the newer release without a new baseline, and that release is compared with the baseline of
-the version before, so a regression that stays in it still holds. If the probes changed since that baseline, the
+the version before, so a regression that stays in it still holds. The same applies to a version the gate has not
+judged yet when the next release comes before its pass. If the probes changed since that baseline, the
 canary stays on its version (reason `no_reference`) until its running version is overridden. When the gate is switched on after the canary was updated there is no baseline (`no_baseline`), and nothing
 holds. To let a held or unclear version go on, send `POST /admin/ollama-update/quality/override` with
 `{"version": "<the canary's version>", "reason": "<why>"}`; the reason is a journal entry. `GET /admin/ollama-update`

@@ -37,7 +37,7 @@ import time
 
 from aiohttp import web
 
-from . import perf, poll, problems as problems_mod, quality_probes as qp, state
+from . import perf, poll, problems as problems_mod, quality_probes as qp, state, values
 from .common import log, read_json
 from .outcome import conflict, failed, invalid
 
@@ -167,9 +167,17 @@ def canary_entry(cfg_canary):
     return e, state.NODES.get(cfg_canary)
 
 
+def _times_ok(r):
+    """The record's time and budget, where present, are numbers (the registry is a file the operator can edit: a text
+    such as "yesterday" would raise in _retry_due every round; router 0.62.0)."""
+    return all(r.get(k) is None or values.finite(r[k]) for k in ("t", "budget_s"))
+
+
 def _baseline(e):
+    """The canary's baseline record, or {} when there is none or it is not a record as the gate writes it (then the
+    baseline runs again)."""
     b = e.get("ollama_quality_baseline")
-    return b if isinstance(b, dict) else {}
+    return b if isinstance(b, dict) and _times_ok(b) else {}
 
 
 def _has_runs(b):
@@ -202,7 +210,8 @@ def _count(v):
 def _record_ok(r):
     """A result record as the gate writes it (the registry is a file the operator can edit): anything else counts as no
     result, so the pass runs again and writes a valid one."""
-    if not isinstance(r, dict) or r.get("state") not in (DONE, UNCLEAR, NO_BASELINE) or not isinstance(r.get("models"), dict):
+    if (not isinstance(r, dict) or r.get("state") not in (DONE, UNCLEAR, NO_BASELINE) or not isinstance(r.get("models"), dict)
+            or not _times_ok(r)):
         return False
     return all(isinstance(m, dict) and all(_count(m.get(k)) for k in ("lost", "gained", "compared"))
                and isinstance(m.get("kinds"), dict) and all(isinstance(k, str) and _count(n) for k, n in m["kinds"].items())
@@ -225,18 +234,39 @@ def _held(r, cfg):
     return sorted(name for name, m in r["models"].items() if holds(m, min_lost)) if r["state"] == DONE else []
 
 
+def _verdict(r, cfg):
+    """(state, reason) of a result under the current threshold. A done result whose holds all fall away under a raised
+    quality_min_lost is unclear when a model could not be compared (none of its probes on both sides): _run_after writes
+    that case as unclear, and a raised threshold must not make it clean afterwards (router 0.62.0)."""
+    if r["state"] == DONE and not _held(r, cfg) and any(m["compared"] == 0 for m in r["models"].values()):
+        return UNCLEAR, "nothing_compared"
+    return r["state"], r.get("reason")
+
+
 def clean(e, cfg, version):
     """The gate lets `version` on the canary count as clean: off, overridden, or a result that is done without a hold, or
     has no baseline to compare with."""
     if not enabled(cfg) or overridden(e, version):
         return True
     r = result_for(e, version)
-    return r is not None and (r["state"] == NO_BASELINE or (r["state"] == DONE and not _held(r, cfg)))
+    return r is not None and _verdict(r, cfg)[0] in (NO_BASELINE, DONE) and not _held(r, cfg)
+
+
+def _earlier_baseline(e, cfg, version):
+    """The canary has a done baseline of the current probe set under a version other than `version` (the one before it)."""
+    probes = settings(cfg)[0]
+    b = _baseline(e)
+    return probes is not None and b.get("digest") == probes["digest"] and _has_runs(b) and b.get("version") != version
 
 
 def passed(e, cfg, version):
-    """`version` may be the reference for the next one: the gate never judged it, or let it go on."""
-    return result_for(e, version) is None or clean(e, cfg, version)
+    """`version` may be the reference for the next one: the gate let it go on, or never judged it and has no earlier
+    baseline it could have judged it against (switched on after the update, or a new probe set). A version that was not
+    judged while such a baseline is at hand (the next release came before its pass) is no reference: the next one is
+    compared with that baseline, so a regression the unjudged version carries is still seen (router 0.62.0)."""
+    if result_for(e, version) is not None:
+        return clean(e, cfg, version)
+    return not enabled(cfg) or overridden(e, version) or not _earlier_baseline(e, cfg, version)
 
 
 def hold(e, cfg, version):
@@ -340,7 +370,7 @@ async def step(cfg, canary, version, current, local, now=None, updating=None):
     if not cur or cur != version:
         return False
     r = result_for(e, cur)
-    if r is not None and (r["state"] != UNCLEAR or not _retry_due(r, now, budget)):
+    if r is not None and (_verdict(r, cfg)[0] != UNCLEAR or not _retry_due(r, now, budget)):
         return False
     base = _baseline(e)
     if base.get("version") in (None, cur) or not _has_runs(base):
@@ -391,9 +421,10 @@ def problems(cfg, canary, version, current):
             return [problems_mod.make("ollama_update_quality_unclear", node=e["name"], subject=version, version=version,
                                       reason="no_reference")]
         return []
-    if r["state"] == UNCLEAR:
+    st, why = _verdict(r, cfg)
+    if st == UNCLEAR:
         return [problems_mod.make("ollama_update_quality_unclear", node=e["name"], subject=version, version=version,
-                                  reason=r.get("reason", "?"))]
+                                  reason=why or "?")]
     out = []
     held = _held(r, cfg)
     for model, m in sorted(r["models"].items()):
