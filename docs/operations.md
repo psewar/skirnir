@@ -57,7 +57,8 @@ TLS and login at `http://127.0.0.1:21435/`.
 
 To quiet a single node for a measurement (no unloading or prewarming until a given time): `POST /admin/nodes/{fp}/quiet`,
 ended early with `DELETE` ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md); endpoints in
-[reference.md](reference.md#interfaces)).
+[reference.md](reference.md#interfaces)). When a client measures through the router, one call grants it the measured models until the same time and quiets
+the nodes with it: [temporary grants](configuration.md#temporary-grants-for-a-measuring-window) ([ADR-0170](adr/0170-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)).
 
 ### Unloading a node before a large job
 
@@ -372,6 +373,7 @@ Files in the state folder:
 | `events.jsonl` | the event and decision log the web UI shows | history only |
 | `requests.jsonl` | decision observation (`decision_engine.observe_all`) | observation data only |
 | `ollama-latest.json` | last known Ollama release | nothing, it is fetched again |
+| `temporary_grants.json` | the temporary client grants running now, only so their end reaches the audit log after a crash (ADR-0170) | nothing: grants are never restored from it; only that end entry is missing |
 
 The opt-in decision capture writes to its own path (`decision_engine.capture.path`, default
 `/var/lib/skirnir-router/decisions.jsonl`), inside the state folder by default.

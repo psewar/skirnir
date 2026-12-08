@@ -48,7 +48,9 @@ und [Anleitung für PR-Review/CI](design/continuous-security-review.md). Jeder P
 - **Cloud als Stufe.** OpenAI, Anthropic und weitere OpenAI-kompatible Anbieter (zum Beispiel Mistral) können als letzte (oder
   erste) Stufe in Rollen liegen, mit Datenklassen, Credential-Scan, Monatsbudget und Egress-Allowlist. Standardmäßig geht nichts
   in die Cloud.
-- **Client-Identitäten** auf dem Inferenz-Port (Bearer, Basic, Quell-IP), Rollen- und Modellsperren, Rate Limit, Audit-Log.
+- **Client-Identitäten** auf dem Inferenz-Port (Bearer, Basic, Quell-IP), Rollen- und Modellsperren, Rate Limit, Audit-Log;
+  befristete Freigaben konkreter Modelle für ein Messfenster, zusammen mit der Messruhe der Knoten
+  ([docs/configuration.de.md](docs/configuration.de.md#befristete-freigaben-für-ein-messfenster)).
 - **Beobachtbar:** Prometheus-Endpunkt mit Problemen als alarmierbaren Metriken, Nutzung je Tag und Client,
   Entscheidungsprotokoll, Home-Assistant-Gerät per MQTT-Discovery, Web-UI mit einer Startseite dessen, was
   Aufmerksamkeit braucht, einem Link für jeden Knoten, Client, jede Rolle und jedes Problem, Live-Grafiken, Katalog,

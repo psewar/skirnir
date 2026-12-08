@@ -69,6 +69,36 @@ beginnt mit allen Rollen und erlaubten Cloud-Stufen; einschränken lässt er sic
 dieselben Felder zeigt wie bei einem Client aus der `config.yaml`. Der Knopf „Ausprobieren“
 nutzt die interne Identität `skirnir-ui`, die nur von localhost gilt.
 
+### Befristete Freigaben für ein Messfenster
+
+Ein Client, der für ein paar Stunden Kandidatenmodelle misst (ein Modell-Prüfstand in der Nacht), braucht sie nicht in
+seinen dauerhaften `models`. Ein Admin-Aufruf am Steuerport gibt ihm die genannten konkreten Modelle bis zu einer Zeit frei
+und stellt die gemessenen Knoten für dasselbe Fenster ruhig (seit Router 0.58.0, [ADR-0170](adr/0170-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)):
+
+```
+POST /admin/clients/<name>/temporary-grant
+{"models": ["candidate-a:7b", "candidate-b:14b"], "until": <Epoch-Sekunden>, "reason": "night run 7", "quiet": ["<Knoten-Fingerabdruck>"]}
+```
+
+- `models`: 1 bis 200 konkrete Modellnamen, die zu den dauerhaften `models` des Clients hinzukommen, solange die Freigabe
+  läuft; auch die Listen zeigen sie. Abgelehnt: `true`, eine leere Liste, eine Rolle, ein Cloud-Modell aus dem Katalog
+  und jedes andere Feld. Rollen, Cloud-Erlaubnis, Cloud-Budget, Datenklasse und Grenzen bleiben wie konfiguriert, und ein
+  konkreter Name wird immer von einem lokalen Knoten bedient, die Freigabe erreicht also nie eine Cloud-Stufe.
+- `until` (höchstens 12 h voraus) und ein nicht leerer `reason` wie bei der Messruhe eines Knotens
+  ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md)); `quiet` (optional) nennt Knoten-Fingerabdrücke, die bis
+  zur selben Zeit mit demselben Grund ruhig sind.
+- Alles wird vorher geprüft; bei einer Ablehnung ändert sich nichts: 404 unbekannter Client oder Knoten, 409 ein Client
+  mit `inference: false`, `expose_concrete_models` aus oder ein Knoten nicht freigegeben und aktiv, 400 für den Body, 503
+  wenn der Zustandsordner die Freigabe nicht festhalten kann. Ein zweiter Aufruf ersetzt die Freigabe und behält ihren
+  Beginn (`extended: true`); die Antwort nennt Modelle, die der Client schon dauerhaft hat (`already_permanent`).
+- Sie endet von selbst bei `until` (eine abgelaufene Freigabe erlaubt nichts mehr, das Ende wird binnen einer Sekunde
+  geschrieben), mit `DELETE /admin/clients/<name>/temporary-grant` (nie abgelehnt; die Messruhe behält ihr eigenes Ende und
+  steht in `quiet_still`), wenn der Client entfernt wird, und mit einem Neustart des Routers: Sie wird nicht wiederhergestellt.
+- Beginn und Ende sind Einträge im Audit-Log und im Entscheidungsjournal: `temporary_grant` und `temporary_grant_end` mit
+  `why` (`expired`, `revoked`, `client_removed`, `router_restart`). `/admin/state` zeigt die laufende Freigabe unter
+  `client_auth.clients.<name>.temporary_grant`, die Client-Karte der Web-UI mit ihrem Ende. Die Datei
+  `temporary_grants.json` im Zustandsordner sorgt nur dafür, dass das Ende auch nach einem Absturz geschrieben wird.
+
 ## Rollen und Stufen
 
 ```yaml

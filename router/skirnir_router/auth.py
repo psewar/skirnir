@@ -291,9 +291,11 @@ def client_grant(request, role, concrete):
     c = (client_auth_cfg().get("clients") or {}).get(name) or {}
     if concrete:
         # ADR-0140 (supersedes ADR-0052): concrete names need an explicit grant, all (true) or listed ones; the router's
-        # own UI client keeps them all.
+        # own UI client keeps them all. ADR-0170: plus the names of a running temporary grant (measuring window).
+        from . import grants   # late: grants imports this module
         grant = True if name == state.INTERNAL_CLIENT else c.get("models", False)
-        if values.model_granted(role["name"] if role else None, grant):
+        model = role["name"] if role else None
+        if values.model_granted(model, grant) or grants.covers(name, model, time.time()):
             return None
         if isinstance(grant, list):
             return f"client {name}: concrete model {role['name'] if role else ''} not in its models allowlist"
@@ -319,7 +321,7 @@ def client_auth_view():
     cfg, now = client_auth_cfg(), time.time()
     out = {"mode": client_auth_mode(), "configured_mode": cfg.get("mode", "observe"), "audit_log": cfg.get("audit_log"),
            "clients": {}, "unauthenticated": {}}
-    from . import cloud   # late: cloud imports modules that import this one
+    from . import cloud, grants   # late: both import modules that import this one
     listed = dict(cfg.get("clients") or {})
     listed.setdefault(state.INTERNAL_CLIENT, {"roles": ["*"], "models": True, "internal": True})
     for name, c in listed.items():
@@ -332,6 +334,7 @@ def client_auth_view():
             "last_minute": sum(1 for t in s["recent"] if t > now - 60) if s else 0,
             "rate_limited": s["rate_limited"] if s else 0, "forbidden": s["forbidden"] if s else 0,
             "cloud_budget_month": c.get("cloud_budget_month") or 0, "cloud_spend_month": cloud.client_spend_month(name),
+            "temporary_grant": grants.view(name, now),   # ADR-0170: models, until, since, reason, remaining_s, quiet
         }
     for ip, u in state.CLIENT_STATS["unauth"].items():
         out["unauthenticated"][ip] = {"total": u["total"], "bad_token": u["bad_token"], "last_seen_s": round(now - u["last_seen"], 1),
