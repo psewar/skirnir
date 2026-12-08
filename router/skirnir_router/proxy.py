@@ -951,6 +951,7 @@ class _Relay:
             # server stopped for the GPU and could not be started (or not in time): not a fault of the node's server
             log.info("%s: %s not loaded -> next candidate", self.node.name, self.model)
             return None
+        self._note_upstream_profile()
         try:
             cinfo, result = await openai_node.run(self.node, self.path, self.out, self.model, self.stream)
         except cloud.CloudError as e:  # exception-ok: the server's HTTP error, same channel as the cloud adapter (CloudError)
@@ -980,6 +981,16 @@ class _Relay:
             self.outcome = "ok"
             return self._answered(result, force_model=True)
         return await self._cloud_stream(result, cinfo)
+
+    def _note_upstream_profile(self):
+        """X-Skirnir-Upstream-Profile (ADR-0172): the configuration the node's OpenAI-compatible server was started with,
+        as its agent last reported it, on every answer of that server (its standby Ollama goes through _via_node and gets
+        none), and the same object in the routing block. Nothing when the agent reports no profile or nothing of it was
+        valid ({})."""
+        profile = self.node.upstream_profile
+        if profile:
+            self.info["upstream_profile"] = profile
+            self.headers["X-Skirnir-Upstream-Profile"] = request_mod.upstream_profile_header(profile)
 
     async def _cloud_stream(self, chunks, cinfo):
         """cinfo fills cloud.run only during the stream (usage comes at the end) - read tokens only after write_eof.

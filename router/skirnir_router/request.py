@@ -19,6 +19,7 @@ Response: Headers X-Skirnir-Request-Id/-Node/-Model/-Tier/-Warm always; the `rou
 sent a `routing` block (legacy clients like the HA-Ollama integration see an unchanged body).
 """
 
+import json
 import secrets
 import time
 
@@ -301,6 +302,13 @@ def headers_for(info):
     if info.get("retry"):   # ADR-0169: the answer of a retry, with the code of the failed answer it replaces
         h["X-Skirnir-Retry"] = info["retry"]
     return h
+
+
+def upstream_profile_header(profile):
+    """X-Skirnir-Upstream-Profile (ADR-0172): the node's server profile as compact JSON with sorted keys, the same object
+    as in /admin/state and the routing block. Its values passed poll.note_upstream_profile: printable ASCII without quotes
+    or backslashes, so the header carries them unchanged."""
+    return json.dumps(profile, sort_keys=True, separators=(",", ":"))
 
 
 def offload_gib(node, model):

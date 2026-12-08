@@ -73,7 +73,7 @@ internal identity `skirnir-ui`, which is only valid from localhost.
 
 A client that measures candidate models for a few hours (a model test bench at night) does not need them in its
 permanent `models`. One admin call on the control port grants the named concrete models until a given time and quiets
-the measured nodes for the same window (since router 0.58.0, [ADR-0170](adr/0170-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)):
+the measured nodes for the same window (since router 0.58.0, [ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)):
 
 ```
 POST /admin/clients/<name>/temporary-grant
@@ -186,7 +186,14 @@ roles:
   on any node (also the one that answered, which is healthy). Nothing is woken for a retry; waiting for a slot or a
   loading model stays within the request's admission deadline. The client gets the retry's answer, also when it fails
   too (there is no second retry). If no later tier can serve, or the retry ends in an error status, the first answer goes
-  back. Codes: `empty`, `thinking_only`, `toolcall_lost` (Ollama nodes with the tool call rescue on). Not judged:
+  back. Codes: `empty`, `thinking_only`, `toolcall_lost` (Ollama nodes with the tool call rescue on), and since router
+  0.56.0 `format_invalid` ([ADR-0171](adr/0171-a-structured-answer-is-checked-against-its-format.md)):
+  * the request asked for JSON: `format: "json"`, a JSON Schema in `format`, or `response_format` on `/v1`;
+  * the text is not JSON, or it breaks a rule of the schema: `type`, `enum`, `const`, `required`, `properties`,
+    `additionalProperties`, `items`, the length and count bounds, `minimum`/`maximum`, `anyOf`/`oneOf`/`allOf`;
+  * rules the router does not know, such as `pattern`, `format` or `$ref`, never fail an answer.
+
+  Not judged:
   streamed answers, requests for a concrete model, requests with memory retain or a managed session (their answer is
   persisted), embeddings, Ollama's load and unload calls and `num_predict: 0`.
 

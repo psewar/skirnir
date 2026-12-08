@@ -1,4 +1,4 @@
-"""Temporary client grants with an expiry, approved together with the measuring quiet (router 0.58.0, ADR-0170).
+"""Temporary client grants with an expiry, approved together with the measuring quiet (router 0.58.0, ADR-0173).
 
 A test bench measures candidate models through the router by their concrete names, for one night. Instead of a grant set
 by hand in the client's settings and taken back the next morning, the operator approves one admin call:
@@ -218,7 +218,7 @@ def end_after_restart():
         ended += 1
     _record({})
     if ended:
-        log.info("temporary grants: %d ended by the restart (not restored, ADR-0170)", ended)
+        log.info("temporary grants: %d ended by the restart (not restored, ADR-0173)", ended)
     return ended
 
 

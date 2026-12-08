@@ -73,7 +73,7 @@ nutzt die interne Identität `skirnir-ui`, die nur von localhost gilt.
 
 Ein Client, der für ein paar Stunden Kandidatenmodelle misst (ein Modell-Prüfstand in der Nacht), braucht sie nicht in
 seinen dauerhaften `models`. Ein Admin-Aufruf am Steuerport gibt ihm die genannten konkreten Modelle bis zu einer Zeit frei
-und stellt die gemessenen Knoten für dasselbe Fenster ruhig (seit Router 0.58.0, [ADR-0170](adr/0170-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)):
+und stellt die gemessenen Knoten für dasselbe Fenster ruhig (seit Router 0.58.0, [ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)):
 
 ```
 POST /admin/clients/<name>/temporary-grant
@@ -192,7 +192,13 @@ roles:
   Wartefrist der Anfrage. Der Client bekommt die Antwort der Wiederholung, auch wenn sie ebenfalls scheitert (eine zweite
   Wiederholung gibt es nicht). Kann keine spätere Stufe bedienen oder endet die Wiederholung mit einem Fehlerstatus,
   geht die erste Antwort zurück. Codes: `empty`, `thinking_only`, `toolcall_lost` (Ollama-Knoten mit eingeschalteter
-  Tool-Call-Rettung). Nicht beurteilt werden gestreamte Antworten, Anfragen an ein konkretes Modell, Anfragen mit
+  Tool-Call-Rettung) und seit Router 0.56.0 `format_invalid` ([ADR-0171](adr/0171-a-structured-answer-is-checked-against-its-format.md)):
+  * Die Anfrage verlangte JSON: `format: "json"`, ein JSON Schema in `format` oder `response_format` auf `/v1`.
+  * Der Text ist kein JSON oder bricht eine Regel des Schemas: `type`, `enum`, `const`, `required`, `properties`,
+    `additionalProperties`, `items`, die Längen- und Anzahlgrenzen, `minimum`/`maximum`, `anyOf`/`oneOf`/`allOf`.
+  * Regeln, die der Router nicht kennt, etwa `pattern`, `format` oder `$ref`, lassen eine Antwort nie scheitern.
+
+  Nicht beurteilt werden gestreamte Antworten, Anfragen an ein konkretes Modell, Anfragen mit
   Gedächtnis-Speicherung oder verwalteter Sitzung (ihre Antwort wird gespeichert), Embeddings, die Lade- und
   Entladeaufrufe von Ollama und `num_predict: 0`.
 

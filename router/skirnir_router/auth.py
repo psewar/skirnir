@@ -291,7 +291,7 @@ def client_grant(request, role, concrete):
     c = (client_auth_cfg().get("clients") or {}).get(name) or {}
     if concrete:
         # ADR-0140 (supersedes ADR-0052): concrete names need an explicit grant, all (true) or listed ones; the router's
-        # own UI client keeps them all. ADR-0170: plus the names of a running temporary grant (measuring window).
+        # own UI client keeps them all. ADR-0173: plus the names of a running temporary grant (measuring window).
         from . import grants   # late: grants imports this module
         grant = True if name == state.INTERNAL_CLIENT else c.get("models", False)
         model = role["name"] if role else None
@@ -334,7 +334,7 @@ def client_auth_view():
             "last_minute": sum(1 for t in s["recent"] if t > now - 60) if s else 0,
             "rate_limited": s["rate_limited"] if s else 0, "forbidden": s["forbidden"] if s else 0,
             "cloud_budget_month": c.get("cloud_budget_month") or 0, "cloud_spend_month": cloud.client_spend_month(name),
-            "temporary_grant": grants.view(name, now),   # ADR-0170: models, until, since, reason, remaining_s, quiet
+            "temporary_grant": grants.view(name, now),   # ADR-0173: models, until, since, reason, remaining_s, quiet
         }
     for ip, u in state.CLIENT_STATS["unauth"].items():
         out["unauthenticated"][ip] = {"total": u["total"], "bad_token": u["bad_token"], "last_seen_s": round(now - u["last_seen"], 1),

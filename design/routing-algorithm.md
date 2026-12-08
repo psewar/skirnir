@@ -64,7 +64,7 @@ nach dem Ende                          free -> einmal prewarm (Grund quiet_end);
 ```
 Der Zustand steht in `/admin/state` (`nodes.<name>.quiet`) und im Journal (`quiet`, `quiet_end`); er lebt nur im
 Speicher, ein Router-Neustart beendet ihn.
-Misst ein Client über den Router, startet die befristete Freigabe (unten, ADR-0170) die Messruhe mit demselben `until`.
+Misst ein Client über den Router, startet die befristete Freigabe (unten, ADR-0173) die Messruhe mit demselben `until`.
 
 Entladen mit Freigabe-Nachweis (Router 0.44.0, Agent 0.37.0, ADR-0148/0149, `router/skirnir_router/unload.py`): Der
 Agent meldet im Heartbeat `ollama_runners: {count, private_mib}`, die Runner-Prozesse im Prozessbaum seines Ollama-Kinds;
@@ -105,6 +105,21 @@ ollama_env              heartbeat: OLLAMA_NUM_PARALLEL, _KV_CACHE_TYPE, _FLASH_A
                         of the child that serves the node, as it started; absent = unknown, {} = none set
 node_findings           NUM_PARALLEL > 1 and a local tier's model on the node with num_ctx >= 32768
                         -> posture ollama_parallel_large_context (info, risk performance), logged once per change
+```
+
+Profile of an OpenAI-compatible server (router 0.57.0, agent 0.40.0,
+[ADR-0172](../docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)):
+```
+upstream_profile        heartbeat: {label, args {name: value | null}, digest} as declared in the agent's
+                        tunnel.upstream_profile (each value a number, a listed word or "" for a flag, as the
+                        agent's declaration says), from the upstream child's last start; absent = None (unknown)
+note_upstream_profile   keeps label, each argument and digest only when they follow the agent's rules (value <= 64
+                        chars of [A-Za-z0-9._,:+=*-], no run of 25+ letters/digits; name -x/--name <= 48 chars, not
+                        naming a secret, path or address; <= 16 args; digest 16 hex); else upstream_profile in
+                        implausible_fields
+X-Skirnir-Upstream-Profile  compact JSON (sorted keys) of node.upstream_profile on answers of the node's
+                        OpenAI-compatible server (_via_openai_node), the same object as routing.upstream_profile;
+                        none on the standby Ollama, on Ollama nodes or when the profile is None or {}
 ```
 
 ## 2. Auswahl pro Anfrage
@@ -255,7 +270,7 @@ context fit on it should only fire near the boundary, where the estimate's error
 estimate) decides. `test/selftest_context_tiers.py` covers selection, refusal, explanation, images, cloud tiers and the
 configuration.
 
-### Temporary client grants for a measuring window (router 0.58.0, ADR-0170)
+### Temporary client grants for a measuring window (router 0.58.0, ADR-0173)
 
 The concrete-model check of a request (`auth.client_grant`, also behind every listing) takes the client's permanent
 `models` and, while one runs, its temporary grant (`grants.py`):
@@ -358,6 +373,9 @@ _Relay._answered(j):                               # not streamed: Ollama node, 
                    a tool call in tool_calls, or text after trimming
         toolcall_lost   when the tool call rescue judged the text a call it could not extract (Ollama nodes)
         thinking_only   when there is a thinking trace, else empty
+        format_invalid  (0.56.0, ADR-0171) text present, format asks for JSON ("json" or a schema) and
+                        schema_check.verdict is mismatch: not JSON, or a known rule broken; unknown rules and a walk
+                        past its bounds (depth 32, 10,000 steps, 4 Mi characters) are not judged
     code -> info.answer_check, header X-Skirnir-Answer-Check
     first attempt (req.retry None) and code -> answer_check.Retry(code, response)   # outcome stays ok, breaker untouched
 
@@ -431,6 +449,9 @@ Heute misst der Router selbst (`POST /admin/measure`, seit 0.3.5 mit den GPU-Wer
 `size_vram`): je Kontext alles entladen, laden, den echten Zuwachs lesen, bei 8k, 32k, jedem Kontext einer Rolle und seit
 0.43.1 den angefragten `contexts` ([ADR-0146](../docs/adr/0146-a-measurement-takes-the-contexts-the-caller-names.md)),
 damit ein Kandidat ohne vorübergehende Rolle dort gemessen wird, wo er liefe. Ergebnis im Katalog: `vram_real_gib` je Kontext.
+Gemessen und gebencht wird nur, wo ein Knoten das Modell mit Ollama bedient (`perf._free_node_for` überspringt
+`serves_openai`). Ein Modell, das nur ein OpenAI-kompatibler Server hat, lehnen beide Endpunkte vorab mit 409 und
+`reason: openai_upstream` ab (0.55.1, [ADR-0170](../docs/adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md)).
 Vorbedingung auf allen Knoten identisch: OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_FLASH_ATTENTION=1
 (seit Agent 0.39.0 in `/admin/state` → `ollama_env` sichtbar, ADR-0162).
 Wenn `size_vram` kleiner als `size` ist, läuft Partial-Offload -> Tier passt NICHT, auch

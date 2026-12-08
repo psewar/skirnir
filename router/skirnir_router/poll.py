@@ -1,6 +1,7 @@
 """Node polling, free/busy state machine, prewarming, and safety net."""
 
 import asyncio
+import re
 import time
 
 from aiohttp import ClientError, ClientTimeout, web
@@ -652,7 +653,7 @@ async def tick_loop():
     """Re-evaluates between polls so Sustain/Exit windows expire even without new data; saves perf.json delayed."""
     while True:
         now = time.time()
-        grants.expire(now)   # ADR-0170: temporary client grants end at until
+        grants.expire(now)   # ADR-0173: temporary client grants end at until
         for n in state.NODES.values():
             quiet.expire(n, now)
             evaluate(n, now)
@@ -845,6 +846,77 @@ def note_ollama_env(node, b):
     return [] if len(kept) == len(env) else ["ollama_env"]
 
 
+# ADR-0172: the declared profile of a node's OpenAI-compatible server, as an agent (>= 0.40.0) reports it. The agent
+# refuses at load what looks like a secret, a path or an address; the router checks the same rules again (heartbeat schema
+# $defs/upstream_profile) and keeps only what follows them.
+PROFILE_MAX_VALUE_LEN = 64
+PROFILE_MAX_NAME_LEN = 48
+PROFILE_MAX_ARGS = 16
+PROFILE_VALUE_RE = re.compile(r"[A-Za-z0-9._,:+=*-]*")      # no slash, backslash, space or quote: no path, URL or address
+PROFILE_SECRET_RUN_RE = re.compile(r"[A-Za-z0-9]{25,}")    # a run this long looks like a key or a token
+PROFILE_NAME_RE = re.compile(r"--?[A-Za-z][A-Za-z0-9._-]*")
+PROFILE_DIGEST_RE = re.compile(r"[0-9a-f]{16}")
+PROFILE_SECRET_NAME_PARTS = ("token", "secret", "passw", "apikey", "api-key", "api_key", "auth", "credential", "cookie", "bearer")
+PROFILE_UNSAFE_NAME_WORDS = frozenset({"key", "keys", "keyfile", "keystore", "pass", "cert", "certs", "certfile", "cafile",
+                                       "host", "hostname", "addr", "address", "url", "uri", "endpoint", "path", "file",
+                                       "filename", "filepath", "logfile", "dir", "logdir", "folder"})
+PROFILE_FIELDS = ("label", "args", "digest")
+
+
+def profile_value_ok(v):
+    """A label or argument value that may be shown (ADR-0172): a short string of setting characters, nothing secret-shaped."""
+    return (isinstance(v, str) and len(v) <= PROFILE_MAX_VALUE_LEN and PROFILE_VALUE_RE.fullmatch(v) is not None
+            and PROFILE_SECRET_RUN_RE.search(v) is None)
+
+
+def profile_name_ok(name):
+    """A start argument's name the agent may list (ADR-0172): -x or --name, not naming a secret, a path or an address."""
+    if not (isinstance(name, str) and len(name) <= PROFILE_MAX_NAME_LEN and PROFILE_NAME_RE.fullmatch(name)):
+        return False
+    lower = name.lower()
+    if any(part in lower for part in PROFILE_SECRET_NAME_PARTS):
+        return False
+    return not any(w in PROFILE_UNSAFE_NAME_WORDS for w in re.split(r"[-_.]", lower))
+
+
+def note_upstream_profile(node, b):
+    """Agent >= 0.40.0 (ADR-0172): the configuration the node's OpenAI-compatible server was last started with, as far
+    as the operator declared it: {"label", "args": {name: value or None}, "digest"}, each part absent when not reported.
+    Absent block = the agent reports none (older agent, no tunnel.upstream_profile, server not started yet):
+    node.upstream_profile None. A part that breaks the agent's rules (a secret-looking, overlong, non-printable or
+    path-like value, a name that is not an option or names a secret, path or address, more than PROFILE_MAX_ARGS
+    arguments, a digest that is not 16 hex characters, an unknown field, a wrong type) is dropped and named like an
+    implausible GPU number (ADR-0137). Returns the dropped field names."""
+    p = b.get("upstream_profile")
+    if p is None:
+        node.upstream_profile = None
+        return []
+    if not isinstance(p, dict):
+        node.upstream_profile = None
+        return ["upstream_profile"]
+    kept, dropped = {}, set(p) - set(PROFILE_FIELDS)
+    label, args, digest = p.get("label"), p.get("args"), p.get("digest")
+    if label is not None:
+        if isinstance(label, str) and label and profile_value_ok(label):
+            kept["label"] = label
+        else:
+            dropped.add("label")
+    if args is not None:
+        good = ({k: v for k, v in args.items() if profile_name_ok(k) and (v is None or profile_value_ok(v))}
+                if isinstance(args, dict) and len(args) <= PROFILE_MAX_ARGS else {})
+        if good:
+            kept["args"] = dict(sorted(good.items()))
+        if not isinstance(args, dict) or len(good) != len(args):
+            dropped.add("args")
+    if digest is not None:
+        if isinstance(digest, str) and PROFILE_DIGEST_RE.fullmatch(digest):
+            kept["digest"] = digest
+        else:
+            dropped.add("digest")
+    node.upstream_profile = kept
+    return ["upstream_profile"] if dropped else []
+
+
 def note_env_posture(node):
     """ADR-0162: the posture findings of the node's reported Ollama settings against the configured role tiers
     (posture.node_findings), as a fact on the node for its view. A finding that is new or changed is logged once, like
@@ -938,6 +1010,7 @@ def apply_heartbeat(node, b, now):
     facts, dropped = plausible_gpu_facts(b)   # ADR-0137: only numbers within range and consistent with the total
     dropped += note_ollama_runners(node, b)   # Agent >= 0.37.0 (ADR-0148): Ollama's runner processes and their memory
     dropped += note_ollama_env(node, b)       # Agent >= 0.39.0 (ADR-0162): runtime settings of its Ollama child
+    dropped += note_upstream_profile(node, b)  # Agent >= 0.40.0 (ADR-0172): declared profile of its OpenAI-compatible server
     note_env_posture(node)
     node.implausible_fields = dropped
     if dropped and now - node.implausible_logged >= IMPLAUSIBLE_LOG_EVERY_S:

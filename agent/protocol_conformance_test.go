@@ -420,6 +420,7 @@ func TestProtocolHeartbeatMatchesSchema(t *testing.T) {
 		"memory":            reflect.TypeOf(memoryFact).Out(0),
 		"ollama_runners":    reflect.TypeOf((*Supervisor).ollamaRunners).Out(0),
 		"ollama_env":        reflect.TypeOf((*Supervisor).ollamaEnv).Out(0),
+		"upstream_profile":  reflect.TypeOf((*Supervisor).upstreamProfile).Out(0),
 		"routes":            reflect.TypeOf((*Routes).Report).Out(0),
 		"standby_models":    reflect.TypeOf((*StandbyStore).Models).Out(0),
 	}

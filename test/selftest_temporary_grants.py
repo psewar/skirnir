@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (router 0.58.0, ADR-0170): a temporary client grant of concrete models, approved with the measuring quiet.
+"""Self-test (router 0.58.0, ADR-0173): a temporary client grant of concrete models, approved with the measuring quiet.
 
 Trigger: a model test bench is a client of the router and measures candidate models by their concrete names at night.
 Each night the operator set a grant by hand, quieted the node and took the grant back the next morning. Now one admin
