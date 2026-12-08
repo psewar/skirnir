@@ -405,6 +405,11 @@ models:
   # big-moe-q2:
   #   weights_gib: 31
   #   capabilities: { tools: true, vision: false, structured: false, thinking: true }
+  #   # Denkstufen (ADR-0166): ohne Schluessel schickt der Router einem OpenAI-kompatiblen Server keine Stufe (nur
+  #   # think: false -> reasoning_effort none). Erst eintragen, was der Server nachweislich nimmt - entweder
+  #   think_levels: [low, medium, high]               # -> reasoning_effort; auf Ollama-Knoten: think-Stufen einschraenken
+  #   # oder ein Budget je Stufe unter einem Anfragefeld (schliesst think_levels aus; Feldname und Tokens am Server pruefen):
+  #   # think_budget: { field: reasoning_budget_tokens, tokens: { low: 4096, medium: 12288, high: 32768 } }
   # Stufe 5: Cloud-Modelle (kein VRAM, price_per_m = Preise je 1 Mio. Tokens fuer Budget/Usage, in router.cloud.currency;
   # der Router rechnet nicht um. Bis Router 0.36 hiess der Schluessel price_chf_per_m, der alte Name gilt weiter (ADR-0105).
   # Beispielpreise: Listenpreise in USD, Stand 2026-09).

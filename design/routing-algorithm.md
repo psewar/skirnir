@@ -279,6 +279,36 @@ def dispatch(node, tier, ctx):
         inflight[node] -= 1
 ```
 
+### Reasoning levels (router 0.53.0, ADR-0166)
+
+One scale for every client format, checked once at the entry and mapped per tier. Why:
+[ADR-0166](../docs/adr/0166-reasoning-levels-are-carried-through-the-router.md); context size:
+[ADR-0167](../docs/adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md).
+
+```
+LEVELS = minimal < low < medium < high < xhigh
+
+entry (request.parse for native, openai_api.oa_think for /v1):
+    think := false | true | level            # "none" -> false, null -> absent
+    /v1: think (non-standard) wins over reasoning_effort; else router.openai.default_think
+    anything else                            -> 400 "think must be ..." / "reasoning_effort must be ...", before routing
+    think true or a level                    -> implicit capability thinking
+
+per tier (proxy._backend_body), when think is a level:
+    api    = cloud ? provider.kind : (node.serves_openai(model) ? openai : ollama)
+    takes  = ollama:    catalog.think_levels or (low, medium, high, xhigh)
+             openai:    cloud model without reasoning: true -> ()
+                        else keys(catalog.think_budget.tokens) or catalog.think_levels or ()
+             anthropic: ()
+    think  = level in takes ? level : (takes empty ? true : nearest(level, takes), lower on a tie)
+    routing info and journal: think; header X-Skirnir-Think
+
+OpenAI adapter (cloud._oa_body, also for OpenAI-compatible nodes):
+    false -> node: reasoning_effort none; cloud with reasoning: true: reasoning_off (ADR-0098)
+    level -> think_budget ? {field: tokens[level]} : reasoning_effort: level      # field at most a.b
+    true / absent -> nothing (server default); num_ctx is never sent (ADR-0167)
+```
+
 Weitere Endpunkte:
 ```
 GET  /api/tags     -> eine Zeile pro Rolle (exposed_as), Größe/Details vom ersten Tier

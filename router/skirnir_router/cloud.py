@@ -32,8 +32,8 @@ from contextlib import asynccontextmanager
 
 from aiohttp import ClientTimeout
 
-from . import cost_keys, problems, state
-from .common import DATA_CLASSES_DEFAULT, REASONING_OFF, log, parse_tool_args, read_env_value
+from . import cost_keys, problems, reasoning, state
+from .common import DATA_CLASSES_DEFAULT, log, parse_tool_args, read_env_value
 from .nodes import Breaker
 
 DEFAULT_HOSTS = {"api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"}
@@ -439,7 +439,7 @@ def _oa_messages(body, path):
     return msgs
 
 
-def _oa_body(body, path, model_id, stream):
+def _oa_body(body, path, model, model_id, stream, local_server=False):
     oa = {"model": model_id, "messages": _oa_messages(body, path), "stream": stream}
     if body.get("tools"):
         oa["tools"] = body["tools"]
@@ -461,12 +461,11 @@ def _oa_body(body, path, model_id, stream):
         oa["max_completion_tokens"] = int(opts["num_predict"])
     if stream:
         oa["stream_options"] = {"include_usage": True}
-    # Ollama `think` -> OpenAI reasoning_effort, only for models marked as reasoning in catalog (gpt-5, o-series):
-    # think: false = the entry's reasoning_off (ADR-0098), by default minimal (HA-AI-Tasks; otherwise gpt-5-mini thinks
-    # 130 tokens for an "OK"); a vLLM-served model ignores minimal and needs none. think: true or absent = provider default.
-    e = state.CFG.models.get(oa_model_key(model_id)) or {}
-    if body.get("think") is False and e.get("reasoning"):
-        oa["reasoning_effort"] = e.get("reasoning_off") or REASONING_OFF[0]
+    # Ollama `think` -> OpenAI reasoning fields from the model's catalog entry (reasoning.openai_fields): think: false = the
+    # cloud model's reasoning_off (ADR-0098; minimal by default, otherwise gpt-5-mini thinks 130 tokens for an "OK"), or
+    # "none" on a node; a level = reasoning_effort or the entry's think_budget, only where the entry says the model takes
+    # it (ADR-0166); think: true or absent = the server's default.
+    oa.update(reasoning.openai_fields(body.get("think"), state.CFG.models.get(model), local_server))
     return oa
 
 
@@ -479,10 +478,6 @@ def _thought(part):
         if isinstance(value, str) and value:
             return value
     return ""
-
-
-def oa_model_key(model_id):
-    return next((k for k, v in state.CFG.models.items() if (v or {}).get("cloud") and _model_id(k) == model_id), None)
 
 
 def _oa_tool_calls_to_native(tcs):
@@ -737,14 +732,14 @@ async def openai_exchange(post, path, body, model, model_id, stream, local_serve
     as Ollama's `thinking`, except for a client that sent `think: false` (ADR-0098: it asked for none, as on Ollama).
     local_server (an OpenAI-compatible node): also send the older `max_tokens`, which local servers often know instead
     of max_completion_tokens, and turn Ollama's `think: false` into `reasoning_effort: "none"` (measured with Strata
-    2026-10-23: without it a thinking model spent a 200-token budget on thinking and answered nothing)."""
+    2026-10-23: without it a thinking model spent a 200-token budget on thinking and answered nothing).
+    `model` is the catalog name (its entry says which reasoning levels the target takes, ADR-0166), `model_id` the name
+    the server knows."""
     t0 = time.time()
-    req = _oa_body(body, path, model_id, stream)
+    req = _oa_body(body, path, model, model_id, stream, local_server)
     if local_server:
         if req.get("max_completion_tokens"):
             req["max_tokens"] = req["max_completion_tokens"]
-        if body.get("think") is False:
-            req["reasoning_effort"] = "none"
         # ADR-0093: sampling keys a cloud API refuses but local servers (llama.cpp, Strata) take; Ollama's repeat_penalty
         # is their repetition_penalty. Without this a role's top_k or presence_penalty never reached such a node.
         # Only numbers: a client's options are not validated like a role's, and a string or object would reach the server raw.

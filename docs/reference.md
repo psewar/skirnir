@@ -7,7 +7,7 @@
 | Port | What | Who |
 |---|---|---|
 | **11434** | Ollama API: `GET /api/tags`, `/api/ps`, `/api/version`, `POST /api/show`; inference `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings` (streaming is passed through, `model` in the response carries the role name). `/api/pull`, `push`, `create`, `copy`, `delete` → 403. TLS with the router's own certificate when `api_tls: true` (default `false`). | Clients |
-| **11434 `/v1`** | OpenAI-compatible: `GET /v1/models`, `POST /v1/chat/completions` (SSE streaming, `tools`, `response_format`), `/v1/completions`, `/v1/embeddings`. The router translates to `/api/chat` itself so that roles, context tiers and `keep_alive` apply – Ollama's own `/v1` knows neither `num_ctx` nor `keep_alive`. | OpenAI clients |
+| **11434 `/v1`** | OpenAI-compatible: `GET /v1/models`, `POST /v1/chat/completions` (SSE streaming, `tools`, `response_format`, `reasoning_effort` levels), `/v1/completions`, `/v1/embeddings`. The router translates to `/api/chat` itself so that roles, context tiers and `keep_alive` apply – Ollama's own `/v1` knows neither `num_ctx` nor `keep_alive`. `reasoning_effort` (`none`, `minimal` … `xhigh`) reaches the model as a level; another value is 400 ([reasoning levels](clients.md#reasoning-levels), ADR-0166). | OpenAI clients |
 | **11434 `/v1/messages`** | Anthropic Messages API: `POST /v1/messages` (streaming and not), `POST /v1/messages/count_tokens`; `GET /v1/models` answers in Anthropic form when the request carries `anthropic-version`. Translated to `/api/chat` like `/v1`, see [Anthropic clients](clients.md#anthropic-clients-claude-code). | Claude Code, Anthropic SDKs |
 | **11434 `/rerank`, `/info`** | Optional TEI-compatible reranking on a GPU node through the agent tunnel (off by default, client right `rerank`), see [rerank endpoint](#optional-rerank-endpoint). | Memory services |
 | **11434 `/v1/skirnir/…`** | Optional session and memory APIs, off by default ([below](#optional-persistent-session-api)). | Agent frameworks |
@@ -146,6 +146,16 @@ both need the GPU. The server's GPU memory counts as the agent's own, so busy de
 model goes into the catalog with `weights_gib` and its `capabilities`, and into a role tier like any local model. Embeddings
 go to `/v1/embeddings` (a server without it is skipped for them), and managed session turns are served as on an Ollama
 node. Router 0.10.0, agent 0.21.0.
+
+**Reasoning levels and context** (router 0.53.0, [ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md),
+[ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md)): `think: false` goes out as
+`reasoning_effort: "none"`, as since router 0.10.0. A level (`low`, `high` …, from a native `think` or a `/v1`
+`reasoning_effort`) goes out only when the model's catalog entry says the server takes it: `think_levels` sends it as
+`reasoning_effort`, `think_budget` as a token budget under a named field such as `chat_template_kwargs.thinking_budget`
+([configuration](configuration.md#reasoning-levels-per-model)). Without them the server thinks at its default effort, and
+the answer's `X-Skirnir-Think: true` says so. What Strata takes beyond `none` is not documented publicly; enter levels for
+it only after checking them. A request's `num_ctx` is never sent: the server's context is fixed when it starts (Strata
+reports it as `meta.n_ctx` in `/v1/models`), so write the tier's `num_ctx` to match.
 
 **Freeing the GPU for a game** (router 0.11.0, agent 0.22.0): such a server cannot unload its model. With
 `tunnel.upstream_child` naming the child that runs it, the router stops the server when the node turns busy and starts it

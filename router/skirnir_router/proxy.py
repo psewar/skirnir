@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import admission, auth, fallback_observation, hosting, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, scheduler, state, toolcall_rescue, wakers
+from . import admission, auth, fallback_observation, hosting, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, reasoning, scheduler, state, toolcall_rescue, wakers
 from . import request as request_mod
 from .common import VERSION, GIB, log, ollama_error, read_json
 from .outcome import Problem, bad_gateway, failed
@@ -432,6 +432,11 @@ def _backend_body(body, role, tier, ctx, node):
         for key, value in (role.get("options") or {}).items():
             opts.setdefault(key, value)
     out["options"] = opts
+    if out.get("think") in reasoning.LEVELS:
+        # ADR-0166: a level the target does not take becomes the nearest one it takes, or true; what goes out is what the
+        # journal and X-Skirnir-Think report
+        levels = reasoning.accepted(state.CFG.models.get(tier["model"]), reasoning.target_api(node, tier["model"]))
+        out["think"] = reasoning.effective(out["think"], levels)
     out["keep_alive"] = state.CFG.keep_alive.get(node.state, "5m")   # Number (seconds, -1) or duration like 5m - Ollama accepts both
     append = system_append_for(role, tier, out)
     if append:
@@ -548,6 +553,8 @@ class _Relay:
             node.announce_load(model, self.ctx or self.tier["num_ctx"])
         via = self.shape.name
         self.info = self.req.info(self.role, self.tier_idx, self.tier, self.ctx, node, self.warm, via, self.request.get("client"))
+        if "think" in self.out:   # ADR-0166: the think value this target got (a level may have become the nearest it takes)
+            self.info["think"] = self.out["think"]
         self.headers = request_mod.headers_for(self.info)
         self.shape.bind(self.req.request_id, self.exposed)   # Anthropic: Message-ID = Request-ID, model = Name known to the client
         self.obs_task = None if self.context_sensitive else fallback_observation.begin(self.path, self.out)

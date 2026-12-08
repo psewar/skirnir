@@ -7,7 +7,7 @@
 | Port | Was | Wer |
 |---|---|---|
 | **11434** | Ollama-API: `GET /api/tags`, `/api/ps`, `/api/version`, `POST /api/show`; Inferenz `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings` (Streaming wird durchgereicht, `model` in der Antwort trägt den Rollennamen). `/api/pull`, `push`, `create`, `copy`, `delete` → 403. TLS mit dem eigenen Zertifikat, wenn `api_tls: true` (Standard `false`). | Clients |
-| **11434 `/v1`** | OpenAI-kompatibel: `GET /v1/models`, `POST /v1/chat/completions` (SSE-Streaming, `tools`, `response_format`), `/v1/completions`, `/v1/embeddings`. Der Router übersetzt selbst nach `/api/chat`, damit Rollen, Kontextstufen und `keep_alive` gelten – Ollamas eigenes `/v1` kennt weder `num_ctx` noch `keep_alive`. | OpenAI-Clients |
+| **11434 `/v1`** | OpenAI-kompatibel: `GET /v1/models`, `POST /v1/chat/completions` (SSE-Streaming, `tools`, `response_format`, Stufen von `reasoning_effort`), `/v1/completions`, `/v1/embeddings`. Der Router übersetzt selbst nach `/api/chat`, damit Rollen, Kontextstufen und `keep_alive` gelten – Ollamas eigenes `/v1` kennt weder `num_ctx` noch `keep_alive`. `reasoning_effort` (`none`, `minimal` … `xhigh`) erreicht das Modell als Stufe; ein anderer Wert ist 400 ([Denkstufen](clients.de.md#denkstufen), ADR-0166). | OpenAI-Clients |
 | **11434 `/v1/messages`** | Anthropic-Messages-API: `POST /v1/messages` (streamend und nicht), `POST /v1/messages/count_tokens`; `GET /v1/models` antwortet in Anthropic-Form, wenn die Anfrage `anthropic-version` trägt. Übersetzung auf `/api/chat` wie bei `/v1`, siehe [Anthropic-Clients](clients.de.md#anthropic-clients-claude-code). | Claude Code, Anthropic-SDKs |
 | **11434 `/rerank`, `/info`** | Optionales TEI-kompatibles Reranking auf einem GPU-Knoten durch den Agent-Tunnel (standardmäßig aus, Client-Recht `rerank`), siehe [Rerank-Endpunkt](#optionaler-rerank-endpunkt). | Gedächtnisdienste |
 | **11434 `/v1/skirnir/…`** | Optionale Sitzungs- und Gedächtnis-APIs, standardmäßig aus ([unten](#optionaler-persistenter-session-speicher)). | Agenten-Frameworks |
@@ -139,6 +139,17 @@ und das Ollama-Kind abschalten, denn beide brauchen die GPU. Sein Grafikspeicher
 Busy-Erkennung behandelt ihn also wie ein geladenes Modell. Das Modell kommt mit `weights_gib` und seinen `capabilities` in
 den Katalog und wie jedes lokale Modell in eine Rollen-Stufe. Embeddings gehen an `/v1/embeddings` (ein Server ohne diesen
 Endpunkt wird dafür übersprungen), und verwaltete Session-Züge laufen wie auf einem Ollama-Knoten. Router 0.10.0, Agent 0.21.0.
+
+**Denkstufen und Kontext** (Router 0.53.0, [ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md),
+[ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md)): `think: false` geht als
+`reasoning_effort: "none"` hinaus, wie seit Router 0.10.0. Eine Stufe (`low`, `high` …, aus einem nativen `think` oder
+einem `reasoning_effort` über `/v1`) geht nur hinaus, wenn der Katalogeintrag des Modells sagt, dass der Server sie nimmt:
+`think_levels` schickt sie als `reasoning_effort`, `think_budget` als Token-Budget unter einem benannten Feld wie
+`chat_template_kwargs.thinking_budget` ([Konfiguration](configuration.de.md#denkstufen-je-modell)). Ohne sie denkt der
+Server mit seiner Standardstufe, und `X-Skirnir-Think: true` in der Antwort sagt das. Was Strata über `none` hinaus nimmt,
+ist nicht öffentlich dokumentiert; Stufen dafür erst nach einer Prüfung eintragen. Das `num_ctx` einer Anfrage wird nie
+gesendet: Der Kontext des Servers steht beim Start fest (Strata meldet ihn als `meta.n_ctx` in `/v1/models`), also das
+`num_ctx` der Stufe passend dazu eintragen.
 
 **GPU freigeben fürs Spielen** (Router 0.11.0, Agent 0.22.0): Ein solcher Server kann sein Modell nicht entladen. Nennt
 `tunnel.upstream_child` das Kind, das ihn betreibt, hält der Router den Server an, sobald der Knoten busy wird, und startet
