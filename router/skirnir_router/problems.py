@@ -74,6 +74,9 @@ CATALOGUE = {
     "ollama_version_check_failing": ("warning", {
         "de": "Ollama-Versionspruefung scheitert: {error}",
         "en": "Ollama version check is failing: {error}"}),
+    "prefix_affinity_without_clients": ("warning", {
+        "de": "Praefix-Affinitaet ist fuer {roles} an, aber client_auth kennt keine Clients: ohne Client-Identitaet wirkt sie nicht",
+        "en": "prefix affinity is on for {roles}, but client_auth has no clients: without a client identity it does nothing"}),
     "cloud_budget_exhausted": ("critical", {
         "de": "Cloud {provider}: Monatsbudget erschoepft ({spend:.2f}/{budget:.2f})",
         "en": "cloud {provider}: monthly budget exhausted ({spend:.2f}/{budget:.2f})"}),
@@ -156,6 +159,11 @@ def compute(now=None, unservable=None, lang=None):
             if n.gpu_present and n.guard_policy and g.get("problem") and n.guard_state(now) is not None:
                 reason = g.get("reason") or ", ".join(g.get("warnings") or []) or "?"
                 out.append(make("gpu_guard", node=n.name, guard_state=g.get("state"), reason=reason))
+    # ADR-0175: the prefix affinity keys a conversation on its client's identity. Without configured clients no request
+    # has one, and the switch would do nothing without a word (router 0.62.0, after the follow-up review).
+    affinity_roles = sorted(name for name, r in state.CFG.roles.items() if r.get("prefix_affinity"))
+    if affinity_roles and not ((getattr(state.CFG, "client_auth", None) or {}).get("clients") or {}):
+        out.append(make("prefix_affinity_without_clients", roles=", ".join(affinity_roles)))
     from . import agentupdate, cloud, ollamaupdate   # late: these modules import this one
     out += agentupdate.problems(now)    # failed or hanging agent updates
     out += ollamaupdate.problems(now)   # failed or hanging Ollama updates, persistently failing version check

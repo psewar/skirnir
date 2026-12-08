@@ -90,7 +90,10 @@ which model answers.
 * **Which requests take part.** Chats (`/api/chat`, also the OpenAI chat and Anthropic messages forms that arrive as it)
   to a role with `prefix_affinity` on, from a request with a client identity (`client_auth`), without
   `routing.session_id` and without a managed session, with at least one message of role `user`. Not: `/api/generate`
-  (no conversation), embeddings, concrete models (they have no role and no switch), anonymous requests.
+  (no conversation), embeddings, concrete models (they have no role and no switch), anonymous requests. With the
+  switch on for a role while `client_auth.clients` is empty, no request has an identity: the router reports the
+  problem `prefix_affinity_without_clients` (warning, the roles as parameter) instead of doing nothing without a word
+  (router 0.62.0, after the follow-up review).
 * **Prefix.** Every message up to and including the first message of role `user`, as the client sent it, before recall
   or a managed session changes the body. Later turns of the same conversation carry the same start, so they find the
   entry. A changed system prompt (or first question) is a new conversation: the node's cached prefix no longer matches it
@@ -141,10 +144,12 @@ which model answers.
 `test/selftest_prefix_affinity.py` (in CI): which requests get a key and which do not (switch off, concrete model,
 explicit session id, managed session, no client identity, `/api/generate`, embeddings, no user message); later turns
 give the same key, a changed system prompt, another first message or another client a different one; expiry, front
-expiry, the bound per client (one client cannot push out another's entries); the selection keeps the tier and takes the
+expiry, expired entries left out of the count and dropped by it (router 0.62.0: the count runs with every metrics
+scrape, so they do not stay in memory once traffic stops), the bound per client (one client cannot push out another's entries); the selection keeps the tier and takes the
 remembered node only when it is a warm candidate with a free slot, loaded at a context it can use without a reload,
 and not under the GPU guard's high load or throttling, a breaker probe or recent errors; through the whole request path the same prefix goes
 to the same warm node, another client gets no affinity from it, the switch off changes nothing, an explicit session id
 wins, the answer retry's tier and a cloud tier are not remembered, concrete models take no part; no content and no hash
 in logs, headers, bodies, journal or metrics; default off, the per-role override both ways, invalid values refused, the
-web UI key and `PUT /admin/config` keeping it.
+web UI key and `PUT /admin/config` keeping it. `test/selftest_problems.py` raises `prefix_affinity_without_clients`
+and checks it goes once a client is configured or the switch is off.

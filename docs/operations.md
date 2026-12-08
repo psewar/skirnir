@@ -136,6 +136,7 @@ every channel from the same list: `GET /admin/problems[?lang=de|en]` (control po
 | `ollama_rollout_held` | warning | The rollout of the latest Ollama version holds because of `ollama_update_spill` on the canary; parameters `version` and `nodes`. |
 | `ollama_version_check_failing` | warning | The Ollama version check has failed for three days (or never succeeded). |
 | `cloud_budget_warning` | warning | A provider (`subject`) is above `warn_at_percent` of its monthly budget. |
+| `prefix_affinity_without_clients` | warning | [Prefix affinity](configuration.md#roles-and-tiers) is on for the roles in parameter `roles`, but `client_auth.clients` is empty: no request has a client identity, so the switch does nothing (router 0.62.0, ADR-0175). |
 | `cloud_budget_exhausted` | critical | A provider's monthly budget is used up; it drops out as a tier. |
 
 `critical` means requests fail or a configured tier drops out now; `warning` means the router still serves, but slower,

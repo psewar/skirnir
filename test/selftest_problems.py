@@ -58,6 +58,9 @@ def node(name, **kw):
     return n
 
 
+AFFINITY_ROLE = sorted(state.CFG.roles)[0]
+
+
 def scenario(now):
     """One state that raises every code once (except no_node_online, which needs no node online)."""
     silent = node("silent-node", hb_ts=now - 3600)                       # agent reported, then silent for an hour
@@ -75,6 +78,9 @@ def scenario(now):
                    "ollama_spill": {"version": "0.40.21", "models": {"synth-model:27b": {"last": 5.0, "max": 5.0}}},
                    "ollama_spill_baseline": {"version": "0.40.13", "models": {"synth-model:27b": {"last": 0.0, "max": 0.0}}}},
     }, save=lambda: None)
+    # ADR-0175: prefix affinity on for a role while client_auth has no clients (router 0.62.0)
+    state.CFG.client_auth = {**state.CFG.client_auth, "clients": {}}
+    state.CFG.roles[AFFINITY_ROLE]["prefix_affinity"] = True
     state.CLOUD = {name: provider(name, spec) for name, spec in (("synth-cloud", {"budget_month_chf": 10.0, "warn_at_percent": 80}),
                                                                  ("synth-spent", {"budget_month_chf": 5.0}), ("synth-free", {}))}
 
@@ -133,6 +139,17 @@ check("ram_spill: node and model as identities", by_code["ram_spill"][0]["node"]
 check("cloud budget: provider as subject, no node",
       [(r["subject"], r["node"]) for r in by_code["cloud_budget_warning"] + by_code["cloud_budget_exhausted"]]
       == [("synth-cloud", None), ("synth-spent", None)])
+check("prefix_affinity_without_clients: names the roles, warning, no node",
+      [(r["node"], r["params"]) for r in by_code["prefix_affinity_without_clients"]] == [(None, {"roles": AFFINITY_ROLE})],
+      str(by_code["prefix_affinity_without_clients"]))
+state.CFG.client_auth = {**state.CFG.client_auth, "clients": {"synthetic-client": {}}}
+check("... gone once client_auth has a client",
+      not any(r["code"] == "prefix_affinity_without_clients" for r in problems.compute(now)))
+state.CFG.client_auth = {**state.CFG.client_auth, "clients": {}}
+state.CFG.roles[AFFINITY_ROLE]["prefix_affinity"] = False
+check("... and with the switch off for every role",
+      not any(r["code"] == "prefix_affinity_without_clients" for r in problems.compute(now)))
+state.CFG.roles[AFFINITY_ROLE]["prefix_affinity"] = True
 check("severity follows the catalogue", all(r["severity"] == problems.CATALOGUE[r["code"]][0] for r in recs))
 check("records have exactly the six fields", all(set(r) == {"code", "severity", "node", "subject", "params", "message"} for r in recs))
 

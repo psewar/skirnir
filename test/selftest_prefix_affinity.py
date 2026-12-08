@@ -211,6 +211,9 @@ request.remember_prefix(key1, "gpu-b", BIG)
 check("remembering drops expired entries of every client, and a table left empty",
       state.PREFIX_AFFINITY == {"agent-a": {key1.digest: state.PREFIX_AFFINITY["agent-a"][key1.digest]}},
       str({c: len(t) for c, t in state.PREFIX_AFFINITY.items()}))
+state.PREFIX_AFFINITY["agent-c"] = {b"stale": {"node": "gpu-a", "model": BIG, "t": old}}
+check("the count leaves expired entries out and drops them, without a new remember (router 0.62.0)",
+      request.prefix_count() == 1 and "agent-c" not in state.PREFIX_AFFINITY, str(state.PREFIX_AFFINITY.keys()))
 real_max = request.PREFIX_MAX
 request.PREFIX_MAX = 3
 state.PREFIX_AFFINITY.clear()

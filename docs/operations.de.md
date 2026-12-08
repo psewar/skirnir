@@ -142,6 +142,7 @@ Kanal aus derselben Liste: `GET /admin/problems[?lang=de|en]` (Steuer-Port, Basi
 | `ollama_rollout_held` | warning | Der Rollout der neuesten Ollama-Version wartet wegen `ollama_update_spill` auf dem Kanarienvogel; Parameter `version` und `nodes`. |
 | `ollama_version_check_failing` | warning | Die Ollama-Versionsprüfung scheitert seit drei Tagen (oder hat nie geklappt). |
 | `cloud_budget_warning` | warning | Ein Anbieter (`subject`) liegt über `warn_at_percent` seines Monatsbudgets. |
+| `prefix_affinity_without_clients` | warning | Die [Präfix-Affinität](configuration.de.md#rollen-und-stufen) ist für die Rollen im Parameter `roles` an, aber `client_auth.clients` ist leer: Keine Anfrage hat eine Client-Identität, der Schalter wirkt also nicht (Router 0.62.0, ADR-0175). |
 | `cloud_budget_exhausted` | critical | Das Monatsbudget eines Anbieters ist aufgebraucht; er fällt als Stufe weg. |
 
 `critical` heißt, Anfragen scheitern oder eine konfigurierte Stufe fällt jetzt weg; `warning` heißt, der Router bedient
