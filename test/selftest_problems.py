@@ -58,6 +58,13 @@ def node(name, **kw):
     return n
 
 
+QUALITY_DONE = {"version": "0.40.21", "baseline_version": "0.40.13", "state": "done", "t": 0, "models": {
+    "synth-model:27b": {"compared": 8, "lost": 5, "gained": 0, "invalid": 0, "noisy": 0, "kinds": {"no_call": 4, "wrong_answer": 1},
+                        "lost_probes": ["p1"], "hold": True}}}
+QUALITY_UNCLEAR = {"version": "0.40.21", "baseline_version": "0.40.13", "state": "unclear", "reason": "budget", "t": 0,
+                   "models": {}}
+
+
 def scenario(now):
     """One state that raises every code once (except no_node_online, which needs no node online)."""
     silent = node("silent-node", hb_ts=now - 3600)                       # agent reported, then silent for an hour
@@ -73,7 +80,8 @@ def scenario(now):
         "c" * 64: {"name": "upd-none", "state": "approved", "update": {}},
         "d" * 64: {"name": "upd-spill", "state": "approved", "update": {}, "ollama_version": "0.40.21",   # ADR-0159
                    "ollama_spill": {"version": "0.40.21", "models": {"synth-model:27b": {"last": 5.0, "max": 5.0}}},
-                   "ollama_spill_baseline": {"version": "0.40.13", "models": {"synth-model:27b": {"last": 0.0, "max": 0.0}}}},
+                   "ollama_spill_baseline": {"version": "0.40.13", "models": {"synth-model:27b": {"last": 0.0, "max": 0.0}}},
+                   "ollama_quality": QUALITY_DONE},   # ADR-0176
     }, save=lambda: None)
     state.CLOUD = {name: provider(name, spec) for name, spec in (("synth-cloud", {"budget_month_chf": 10.0, "warn_at_percent": 80}),
                                                                  ("synth-spent", {"budget_month_chf": 5.0}), ("synth-free", {}))}
@@ -90,7 +98,7 @@ SPEND = {"synth-cloud": 8.5, "synth-spent": 5.25, "synth-free": 3.0}
 cloud.spend_month = lambda name: SPEND.get(name, 0.0)
 agentupdate.update_view = lambda e, now=None: dict(e.get("update") or {})
 ollamaupdate.update_view = lambda e, now=None: dict(e.get("update") or {})
-state.CFG.ollama_update = {"enabled": True, "canary": "upd-spill"}
+state.CFG.ollama_update = {"enabled": True, "canary": "upd-spill", "quality": {"probes": [], "digest": "0" * 12}}
 ollamaupdate.LATEST.clear()
 ollamaupdate.LATEST.update({"error": "HTTP 503", "version": "0.40.21"})   # known version, check failing for days
 state.CFG.gpu_guard = {**state.CFG.gpu_guard, "enabled": True}
@@ -101,8 +109,9 @@ recs = problems.compute(now)
 by_code = {}
 for r in recs:
     by_code.setdefault(r["code"], []).append(r)
-expected_codes = set(problems.CODES) - {"no_node_online"}
-check("every code except no_node_online raised by the scenario", set(by_code) == expected_codes,
+# one canary result is either done or unclear: the unclear code is raised below on its own
+expected_codes = set(problems.CODES) - {"no_node_online", "ollama_update_quality_unclear"}
+check("every code except no_node_online and ollama_update_quality_unclear raised by the scenario", set(by_code) == expected_codes,
       str(sorted(set(by_code) ^ expected_codes)))
 
 GERMAN = {   # the sentences of router 0.34, byte for byte
@@ -118,12 +127,20 @@ GERMAN = {   # the sentences of router 0.34, byte for byte
     ("ollama_update_spill", "upd-spill"): "Knoten upd-spill: synth-model:27b liegt seit Ollama 0.40.21 zu 5.0 GiB im Arbeitsspeicher, unter 0.40.13 0.0 GiB",
     ("ollama_rollout_held", None): "Ollama-Rollout von 0.40.21 wartet: mehr im Arbeitsspeicher als unter der vorigen Version auf upd-spill (synth-model:27b)",
     ("ollama_version_check_failing", None): "Ollama-Versionspruefung scheitert: HTTP 503",
+    ("ollama_update_quality", "upd-spill"): "Knoten upd-spill: synth-model:27b beantwortet unter Ollama 0.40.21 5 von 8 Proben falsch, die unter 0.40.13 stimmten (0 neu richtig; no_call 4, wrong_answer 1); der Rollout wartet",
     ("cloud_budget_warning", None): "Cloud synth-cloud: 85 % des Monatsbudgets (8.50/10.00)",
     ("cloud_budget_exhausted", None): "Cloud synth-spent: Monatsbudget erschoepft (5.25/5.00)",
 }
 for (code, nd), text in GERMAN.items():
     got = [r["message"] for r in by_code.get(code, []) if r["node"] == nd]
     check(f"{code}: German text as before", got == [text], str(got))
+state.REG.nodes["d" * 64]["ollama_quality"] = QUALITY_UNCLEAR
+unclear = [x for x in problems.compute(now) if x["code"].startswith("ollama_update_quality")]
+check("ollama_update_quality_unclear: node, version as subject, German text",
+      [(x["code"], x["node"], x["subject"], x["message"]) for x in unclear]
+      == [("ollama_update_quality_unclear", "upd-spill", "0.40.21",
+           "Knoten upd-spill: Qualitaetspruefung von Ollama 0.40.21 unklar (budget); der Rollout wartet")], str(unclear))
+state.REG.nodes["d" * 64]["ollama_quality"] = QUALITY_DONE
 roles_down = [r for r in by_code.get("role_not_servable", [])]
 check("role_not_servable: one per role, subject = role, German text as before",
       roles_down and all(r["subject"] == r["params"]["role"] and r["message"] == f"Rolle {r['subject']} nicht bedienbar"
