@@ -3,7 +3,7 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "7b2f462057a6c4104715602075100649c195ad21",
- "change_digest": "d19ccc2df906572790d1b02c6974b3ad152760c2bf0efe9534a56c3439c774cb",
+ "change_digest": "89b320b88fdd7b241d3f2d6a2be033fe37b6e1b65e77878349fdc4b0e94cbc1b",
  "reviewed_paths": [
   "CHANGELOG.md",
   "agent/README.md",
@@ -196,6 +196,11 @@
    "command": "python test/selftest_quality_gate.py ; selftest_quiet.py ; selftest_temporary_grants.py ; selftest_hold_waits_for_server_start.py ; selftest_answer_retry.py ; selftest_bench_api.py ; selftest_prefix_affinity.py ; selftest_problems.py",
    "result": "passed",
    "evidence": "all PASS. Mutations, each fix undone alone on an export of the branch: held server released during a measurement 2 FAIL; cut and unsent formats judged 4 FAIL; anthropic carries the format 2 FAIL; items judged over the prefix 3 FAIL; nullable ignored 2 FAIL; enum comparisons not counted 1 FAIL; approver always admin-api 2 FAIL; blockers name tier 0 1 FAIL; no prefix_affinity_without_clients 1 FAIL; expired prefix entries counted 1 FAIL; digest over the file bytes 1 FAIL; unjudged version passes 2 FAIL; record times unchecked traceback; blind under a raised threshold 2 FAIL; unknown keys without key=str traceback; no value count 2 FAIL; finite via math.isfinite traceback in the quiet and the grants test; digest kept as reported 1 FAIL and a traceback."
+  },
+  {
+   "command": "python test/selftest_answer_retry.py inside the router image (Python 3.15.2)",
+   "result": "passed",
+   "evidence": "exit 0, 152 PASS. CI's container job had failed one check on the first push: Python 3.15 follows 3000 levels of nested JSON (its limit is the C stack), so the test's 3000-level text was valid JSON there and judged ok, which is right. The test now uses a million levels (past the parser on 3.12 and 3.15, 2 MB under MAX_TEXT) and checks that 3000 levels are not failed. Test change only."
   },
   {
    "command": "cd agent && gofmt -l . ; go vet ./... (also GOOS=windows) ; go test ./...",
