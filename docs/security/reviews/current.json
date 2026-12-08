@@ -2,20 +2,21 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "4582aeb0db0679d1e464b2ba81943750a103a601",
- "change_digest": "2056924eddbbc5293b291a9b96171acb1e8a39d7a6986583214b810928302168",
+ "base_sha": "cfaf1ce541cbfbdbb73fc0ea6dc7951333f9aad0",
+ "change_digest": "da0528aeeeeaa012a1867592f64267d9c9979ea6b5b461503fbc14487157275d",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
   "README.de.md",
   "README.md",
   "design/routing-algorithm.md",
-  "docs/adr/0170-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md",
+  "docs/adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md",
   "docs/adr/README.md",
   "docs/clients.de.md",
   "docs/clients.md",
   "docs/configuration.de.md",
   "docs/configuration.md",
+  "docs/security/reviews/current.json",
   "docs/troubleshooting.de.md",
   "docs/troubleshooting.md",
   "router/config.example.yaml",
@@ -28,8 +29,7 @@
   "router/skirnir_router/scheduler.py",
   "router/skirnir_router/settings.py",
   "router/skirnir_router/state.py",
-  "test/selftest_prefix_affinity.py",
-  "docs/security/reviews/current.json"
+  "test/selftest_prefix_affinity.py"
  ],
  "risk_ids": [
   "TM-01",
@@ -42,13 +42,25 @@
   "B3",
   "B9"
  ],
- "summary": "Router 0.60.0 (ADR-0170, proposed): with the new switch modes.prefix_affinity (default false, web UI) or roles.<r>.prefix_affinity, a chat from an identified client without routing.session_id is remembered under PrefixKey(client, HMAC-SHA256(random per-process key, JSON [client, messages up to and including the first user message])), in one table per client (at most 1000 entries, LRU, expiry router.session_affinity_ttl_s); when the tier the unchanged selection chose has the remembered model and the remembered node is a candidate for it, holds it warm and has a free slot, that node serves. No new route, no change to authentication, CSRF, client rights, data classes, privacy check, cloud guards, the tunnel protocol or the agent. Inspected: (1) B1/TM-01 identity and isolation: the key's scope is request['client'], which only auth.client_auth_middleware sets, to a configured client name or the internal UI identity after its credential checks; requests without identity (observe mode, unknown callers) derive no key, so anonymous callers cannot share or probe entries. The client name is inside the HMAC input and is also the table index, so one client's prefix never addresses another client's entry (tested: another client's key and a forged PrefixKey with the other client's name and this client's digest find nothing; through the request path another client with the same conversation gets no affinity). A client identity shared by several people is one scope; within it a person could learn from reason: affinity that the same system prompt and first message were sent recently - the node's own prompt cache already exposes the same through timing, and the posture report flags shared tokens (TM-01); documented in configuration.md and the ADR. (2) B1/TM-04 role rights: the derived affinity only replaces the node within the tier the selection chose from the request's own tier list, after auth.client_allows; it never changes the tier, so it cannot reach a model the client is not granted, a tier its requirements or context fit exclude, or the answer retry's blocked tiers (tested: remembered small model, big tier stays; context fit not overridden). Concrete models take no part (no role, no switch; tested with the global switch on and a models grant). (3) B3 node telemetry: the node choice relies on is_loaded and admission.saturated from agent reports like warm-first already does; a compromised agent claiming a loaded model gains no more traffic than through warm-first. (4) B1/TM-08 cost and resources: one extra JSON serialisation and HMAC of the prefix per chat when the switch is on (bounded by the client's body limit); memory bounded by 1000 entries per configured identity; a busy remembered node never makes a request wait (tested). Found and fixed during the review: the draft's single global table let one client's many conversations push out every other client's entries. (5) B9/TM-15 logs: the hash never leaves the process - the routing block and journal route entry carry only affinity: 'prefix', /admin/state and /metrics only a count, no header is added, PrefixKey's repr omits the digest; no message content is stored (tested: no content marker and no hex, base64, repr or truncated form of any digest in logs at DEBUG, journal, headers, bodies or metrics). A cloud tier and the answer retry's attempt are not remembered. (6) Robustness: json.dumps of the prefix uses ASCII output, so lone surrogates from JSON cannot raise; on Python 3.12 it succeeds at every nesting depth json.loads accepts (probed up to the parse limit of about 3000 levels). (7) Control flow: no new try/except or raise; check_control_flow.py passes with an empty baseline.",
+ "summary": "Router 0.60.0 (ADR-0175, proposed): with the new switch modes.prefix_affinity (default false, web UI) or roles.<r>.prefix_affinity, a chat from an identified client without routing.session_id is remembered under PrefixKey(client, HMAC-SHA256(random per-process key, JSON [client, messages up to and including the first user message])), in one table per client (at most 1000 entries, LRU, expiry router.session_affinity_ttl_s); when the tier the unchanged selection chose has the remembered model and the remembered node is a candidate for it, holds it warm and has a free slot, that node serves. No new route, no change to authentication, CSRF, client rights, data classes, privacy check, cloud guards, the tunnel protocol or the agent. Inspected: (1) B1/TM-01 identity and isolation: the key's scope is request['client'], which only auth.client_auth_middleware sets, to a configured client name or the internal UI identity after its credential checks; requests without identity (observe mode, unknown callers) derive no key, so anonymous callers cannot share or probe entries. The client name is inside the HMAC input and is also the table index, so one client's prefix never addresses another client's entry (tested: another client's key and a forged PrefixKey with the other client's name and this client's digest find nothing; through the request path another client with the same conversation gets no affinity). A client identity shared by several people is one scope; within it a person could learn from reason: affinity that the same system prompt and first message were sent recently - the node's own prompt cache already exposes the same through timing, and the posture report flags shared tokens (TM-01); documented in configuration.md and the ADR. (2) B1/TM-04 role rights: the derived affinity only replaces the node within the tier the selection chose from the request's own tier list, after auth.client_allows; it never changes the tier, so it cannot reach a model the client is not granted, a tier its requirements or context fit exclude, or the answer retry's blocked tiers (tested: remembered small model, big tier stays; context fit not overridden). Concrete models take no part (no role, no switch; tested with the global switch on and a models grant). (3) B3 node telemetry: the node choice relies on is_loaded and admission.saturated from agent reports like warm-first already does; a compromised agent claiming a loaded model gains no more traffic than through warm-first. (4) B1/TM-08 cost and resources: one extra JSON serialisation and HMAC of the prefix per chat when the switch is on (bounded by the client's body limit); memory bounded by 1000 entries per configured identity; a busy remembered node never makes a request wait (tested). Found and fixed during the review: the draft's single global table let one client's many conversations push out every other client's entries. (5) B9/TM-15 logs: the hash never leaves the process - the routing block and journal route entry carry only affinity: 'prefix', /admin/state and /metrics only a count, no header is added, PrefixKey's repr omits the digest; no message content is stored (tested: no content marker and no hex, base64, repr or truncated form of any digest in logs at DEBUG, journal, headers, bodies or metrics). A cloud tier and the answer retry's attempt are not remembered. (6) Robustness: json.dumps of the prefix uses ASCII output, so lone surrogates from JSON cannot raise; on Python 3.12 it succeeds at every nesting depth json.loads accepts (probed up to the parse limit of about 3000 levels). (7) Control flow: no new try/except or raise; check_control_flow.py passes with an empty baseline. After the review fixes, origin/main (router 0.59.0, ADR-0173 and ADR-0174 from psewar/skirnir#242 and psewar/skirnir#245) was merged; this change's ADR becomes ADR-0175 and its changelog row names agent 0.40.0. The merge kept both sides in docs/clients.md, docs/clients.de.md, troubleshooting and the design document; the routing field list now names upstream_profile and affinity in both languages. Review findings SR-0175-R1 and R2 are fixed. Two low findings stay recorded for the follow-up review pull request: no warning when prefix_affinity is on but no client has an identity, and expired entries are counted and kept until the next remember.",
  "findings": [
   {
    "id": "TM-08",
    "disposition": "fixed",
    "evidence": "Draft of this change: state.PREFIX_AFFINITY was one table for all clients, bounded at 5000 entries least recently used first. A client sending many one-shot conversations (a batch job, or a deliberate flood within its request limits) pushed out the entries of every other client, so it could influence other clients' node choice, against the isolation requirement.",
    "resolution": "One table per client (state.PREFIX_AFFINITY[client]), each bounded to request.PREFIX_MAX = 1000 entries; expired entries at the front of every table and empty tables are dropped when a conversation is remembered. Rejected-case test in test/selftest_prefix_affinity.py: after one client floods its table, another client's entry is still there."
+  },
+  {
+   "id": "SR-0175-R1",
+   "disposition": "fixed",
+   "evidence": "independent review before the merge: the remembered node counted as warm whatever context the model was loaded with; with a context ladder (64k and 32k tiers of one model) the override sent num_ctx 65536 to a node loaded at 32768, so Ollama reloaded and the cache the affinity keeps was lost",
+   "resolution": "scheduler._serves_without_reload: the remembered node serves only when its loaded context fits the request as proxy._backend_body reuses it (ctx <= loaded <= tier num_ctx, unknown counts as fitting); tested with four loaded contexts"
+  },
+  {
+   "id": "SR-0175-R2",
+   "disposition": "fixed",
+   "evidence": "the override ignored the selection's signals against a node: the GPU guard's high_load/throttled penalty, a breaker probing (half_open), recent errors of the model; every turn of a conversation stayed on a power-capped or failing node",
+   "resolution": "scheduler._steered_away keeps the selection's node in those cases; tested for high_load, throttled, half_open and an error rate; a mutation without both checks gives 7 FAIL"
   }
  ],
  "tests": [
@@ -86,6 +98,16 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
+  },
+  {
+   "command": "python test/selftest_prefix_affinity.py (review fixes)",
+   "result": "passed",
+   "evidence": "loaded contexts 8192, 16384 and 65536 against a 32768 tier keep the selection's node, 32768 is served by the remembered node with num_ctx 32768; GPU guard high_load and throttled, breaker half_open and a recent error rate keep the selection's node; all clear again serves the remembered node."
+  },
+  {
+   "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
+   "result": "passed",
+   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; e2e: exit 0, 346 PASS, 0 failures: []"
   }
  ],
  "limitations": [
