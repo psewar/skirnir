@@ -72,9 +72,11 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   #                                             #   hat, im Heartbeat; der Router zeigt sie je Knoten und als Header
   #                                             #   X-Skirnir-Upstream-Profile an dessen Antworten. Ohne Block nichts; {} = nur Digest
   #   label: experts-12                         #   eigener Name, bis 64 Zeichen aus A-Z a-z 0-9 . _ , : + = * -
-  #   args: [--n-cpu-moe, --ctx-size]           #   Startargumente des Kindes, deren Werte gemeldet werden (bis 16); null = nicht
-  #                                             #   gesetzt. Namen mit key/token/secret/pass/auth/host/url/path/file/dir laedt
-  #                                             #   die Config nicht, ebenso Werte mit / \ Leerzeichen, Anfuehrungszeichen
+  #   args:                                     #   Startargumente des Kindes, deren Werte gemeldet werden (bis 16), je mit
+  #     --n-cpu-moe: number                     #   der Art ihres Werts: number = Zahl, flag = ohne Wert, Liste = nur einer
+  #     --flash-attn: [on, off, auto]           #   dieser Werte; null = nicht gesetzt. Die Config laedt nicht bei einem
+  #     --no-mmap: flag                         #   Wert anderer Art, bei Namen mit key/token/secret/pass/auth/host/url/
+  #                                             #   path/file/dir und bei Werten mit / \ Leerzeichen, Anfuehrungszeichen
   #                                             #   oder mehr als 24 Buchstaben/Ziffern am Stueck (Pfad, Adresse, Schluessel)
   #   run_files: ['D:\models\server\run.yaml']  #   absolute Pfade (bis 8, je hoechstens 1 MiB): ihr Inhalt zaehlt in den Digest,
   #                                             #   verlaesst den Knoten aber nie. Digest = HMAC ueber Befehl, args, env und

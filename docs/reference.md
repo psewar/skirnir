@@ -176,20 +176,26 @@ tunnel:
   upstream_child: strata
   upstream_profile:                      # off without the block; {} = the digest alone
     label: experts-12                    # your name for this configuration
-    args: [--n-cpu-moe, --ctx-size]      # start arguments of the child whose values are reported
+    args:                                # start arguments of the child whose values are reported,
+      --n-cpu-moe: number                #   each with the kind of its value
+      --flash-attn: [on, off, auto]      #   only one of these values
+      --no-mmap: flag                    #   given without a value
     run_files: ['D:\models\strata\run.yaml']   # content counts into the digest, never leaves the node
 ```
 
-`args` takes up to 16 names (`-x` or `--name`); the agent reads their values from the child's `args` (`--name value` or
-`--name=value`, the last one counts; `""` = given without a value, `null` = not given). `run_files` takes up to 8 absolute
+`args` maps up to 16 names (`-x` or `--name`) to the kind of value each may report: `number` (`12`, `-1`, `0.95`),
+`flag` (given without a value) or a list of 1 to 16 allowed values. The agent reads the values from the child's `args`
+(`--name value` or `--name=value`, the last one counts; `""` = the flag is given, `null` = not given); only a value of its
+declared kind leaves the node, so a short secret under an innocent-looking name is refused unless it is a number. `run_files` takes up to 8 absolute
 paths of files of at most 1 MiB. The digest is an HMAC over the child's command, arguments, `env` and those files, keyed
 with a secret derived from the agent's identity: it changes with every change of the configuration, also when you forget
-the label, and reveals nothing. **The configuration does not load** when a label or value is longer than 64 characters,
+the label, and reveals nothing. **The configuration does not load** when a value is not of its declared kind (a word not in
+the list, a number or a word given without a value, a flag given one), when a label or value is longer than 64 characters,
 holds anything but `A-Z a-z 0-9 . _ , : + = * -` (a slash, backslash, space or quote: a path, URL or address) or a run of
 more than 24 letters and digits (a key or token), or when a listed name names a secret, path or address (`--api-key`,
-`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): that would leave the node. Leave such a name out and say what
-matters in the label. A flag without a value right before a positional argument would read that argument as its value;
-write it as `--flag=value` or after the positional arguments.
+`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): that would leave the node. The error names the field, never the refused
+value. Leave such a name out and say what matters in the label. Declare an option that takes no value as `flag`: the
+element after it is then the server's next argument, not its value.
 
 **Standby Ollama during a game** (router 0.12.0, agent 0.23.0): while the server is held, the node has nothing to serve,
 not even a small `busy_ok` model such as the voice assistant's. With `tunnel.upstream_fallback` the agent starts an Ollama

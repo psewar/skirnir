@@ -32,9 +32,12 @@ func TestUpstreamProfileConfigAcceptsADeclaredProfile(t *testing.T) {
 	if err := os.WriteFile(run, []byte("experts: 12\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"serve", "--n-cpu-moe", "12", "--ctx-size=32768", "--flash-attn", "-ngl", "-1", "--api-key", "synthetic-key"}
-	block := "    label: experts-12\n    args: [--n-cpu-moe, --ctx-size, --flash-attn, -ngl, --cache-type-k]\n" +
-		"    run_files: [" + yamlQuote(run) + "]\n"
+	args := []string{"serve", "--n-cpu-moe", "12", "--ctx-size=32768", "--flash-attn", "on", "--no-mmap", "--jinja",
+		"-ngl", "-1", "--api-key", "synthetic-key"}
+	// YAML 1.2: on and off stay words (yaml.v3 makes them booleans only for a bool field)
+	block := "    label: experts-12\n    args:\n      --n-cpu-moe: number\n      --ctx-size: number\n" +
+		"      --flash-attn: [on, off, auto]\n      --no-mmap: flag\n      --jinja: flag\n      -ngl: number\n" +
+		"      --cache-type-k: [f16, q8_0]\n    run_files: [" + yamlQuote(run) + "]\n"
 	c, err := loadConfig(writeCfg(t, profileCfg(args, block)))
 	if err != nil {
 		t.Fatalf("a safe declaration must load: %v", err)
@@ -45,7 +48,7 @@ func TestUpstreamProfileConfigAcceptsADeclaredProfile(t *testing.T) {
 		t.Fatalf("digest problem: %s", problem)
 	}
 	b, _ := json.Marshal(prof.Args)
-	want := `{"--cache-type-k":null,"--ctx-size":"32768","--flash-attn":"","--n-cpu-moe":"12","-ngl":"-1"}`
+	want := `{"--cache-type-k":null,"--ctx-size":"32768","--flash-attn":"on","--jinja":"","--n-cpu-moe":"12","--no-mmap":"","-ngl":"-1"}`
 	if string(b) != want || prof.Label != "experts-12" || len(prof.Digest) != profileDigestHexLen {
 		t.Fatalf("profile = %s %q %q, want %s", b, prof.Label, prof.Digest, want)
 	}
@@ -80,7 +83,11 @@ func TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode(t *testing.T) {
 	}
 	tooMany := make([]string, profileMaxArgs+1)
 	for i := range tooMany {
-		tooMany[i] = "--synthetic-" + string(rune('a'+i))
+		tooMany[i] = "--synthetic-" + string(rune('a'+i)) + ": number"
+	}
+	tooManyWords := make([]string, profileMaxWords+1)
+	for i := range tooManyWords {
+		tooManyWords[i] = "w" + string(rune('a'+i))
 	}
 	cases := []struct {
 		name, args, block, want string
@@ -90,19 +97,35 @@ func TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode(t *testing.T) {
 		{"label: a path", "", "    label: " + yamlQuote(`C:\strata\run.yaml`) + "\n", "label"},
 		{"label: non-printable", "", "    label: \"experts\\t12\"\n", "label"},
 		{"label: a space", "", "    label: 'all experts'\n", "label"},
-		{"args: a secret name", "--api-key x", "    args: [--api-key]\n", "names a secret"},
-		{"args: a token name", "--hf-token x", "    args: [--hf-token]\n", "names a secret"},
-		{"args: a path name", "--model-path x", "    args: [--model-path]\n", "path"},
-		{"args: an address name", "--host 0.0.0.0", "    args: [--host]\n", "address"},
-		{"args: not an option name", "", "    args: [ctx-size]\n", "not an option name"},
-		{"args: an overlong name", "", "    args: [--" + strings.Repeat("x", 47) + "]\n", "not an option name"},
-		{"args: listed twice", "", "    args: [--ctx-size, --ctx-size]\n", "twice"},
-		{"args: too many", "", "    args: [" + strings.Join(tooMany, ", ") + "]\n", "at most 16"},
-		{"value: a path", "--mmproj /synthetic/models/proj.gguf", "    args: [--mmproj]\n", "would leave the node"},
-		{"value: a windows path", `--alias C:\models\x`, "    args: [--alias]\n", "would leave the node"},
-		{"value: a URL", "--alias http://192.0.2.1", "    args: [--alias]\n", "would leave the node"},
-		{"value: secret-looking", "--alias abcdefghijklmnopqrstuvwxyz012345", "    args: [--alias]\n", "letters and digits"},
-		{"value: overlong", "--alias " + strings.Repeat("a.", 33), "    args: [--alias]\n", "longer than 64"},
+		{"args: a secret name", "--api-key 1", "    args: {--api-key: number}\n", "names a secret"},
+		{"args: a token name", "--hf-token 1", "    args: {--hf-token: number}\n", "names a secret"},
+		{"args: a path name", "--model-path 1", "    args: {--model-path: number}\n", "path"},
+		{"args: an address name", "--host 1", "    args: {--host: number}\n", "address"},
+		{"args: not an option name", "", "    args: {ctx-size: number}\n", "not an option name"},
+		{"args: an overlong name", "", "    args: {--" + strings.Repeat("x", 47) + ": number}\n", "not an option name"},
+		{"args: listed twice", "", "    args: {--ctx-size: number, --ctx-size: flag}\n", "already defined"},
+		{"args: too many", "", "    args: {" + strings.Join(tooMany, ", ") + "}\n", "at most 16"},
+		{"args: the list form", "", "    args: [--ctx-size]\n", "cannot unmarshal"},
+		{"type: unknown", "", "    args: {--ctx-size: integer}\n", "number, flag or a list"},
+		{"type: a number instead of a type", "", "    args: {--ctx-size: 12}\n", "number, flag or a list"},
+		{"type: none", "", "    args: {--ctx-size: }\n", "number, flag or a list"},
+		{"type: a mapping", "", "    args: {--ctx-size: {a: b}}\n", "number, flag or a list"},
+		{"type: no allowed values", "", "    args: {--flash-attn: []}\n", "1 to 16 allowed values"},
+		{"type: too many allowed values", "", "    args: {--flash-attn: [" + strings.Join(tooManyWords, ", ") + "]}\n", "1 to 16 allowed values"},
+		{"type: an empty allowed value", "", "    args: {--flash-attn: ['']}\n", "empty allowed value"},
+		{"type: an allowed value with a space", "", "    args: {--flash-attn: ['on off']}\n", "allowed value with"},
+		{"type: an allowed value twice", "", "    args: {--flash-attn: [on, on]}\n", "twice"},
+		{"value: a path", "--mmproj /synthetic/models/proj.gguf", "    args: {--mmproj: [x]}\n", "would leave the node"},
+		{"value: a windows path", `--alias C:\models\x`, "    args: {--alias: [x]}\n", "would leave the node"},
+		{"value: a URL", "--alias http://192.0.2.1", "    args: {--alias: [x]}\n", "would leave the node"},
+		{"value: secret-looking", "--alias abcdefghijklmnopqrstuvwxyz012345", "    args: {--alias: [x]}\n", "letters and digits"},
+		{"value: overlong", "--alias " + strings.Repeat("a.", 33), "    args: {--alias: [x]}\n", "longer than 64"},
+		// the hole typed values close: a short secret under an innocent-looking name is no number and no listed word
+		{"value: a short secret declared as a number", "--alias s3cr3t-pw", "    args: {--alias: number}\n", "no number"},
+		{"value: a short secret not among the words", "--alias s3cr3t-pw", "    args: {--alias: [on, off]}\n", "none of the allowed values"},
+		{"value: a number given without a value", "--ctx-size", "    args: {--ctx-size: number}\n", "no number"},
+		{"value: words given without a value", "--flash-attn", "    args: {--flash-attn: [on, off]}\n", "none of the allowed values"},
+		{"value: a flag given a value", "--jinja=s3cr3t", "    args: {--jinja: flag}\n", "declared as a flag"},
 		{"run file: relative", "", "    run_files: [run.yaml]\n", "absolute"},
 		{"run file: missing", "", "    run_files: [" + yamlQuote(filepath.Join(dir, "missing.yaml")) + "]\n", "run_files"},
 		{"run file: a folder", "", "    run_files: [" + yamlQuote(dir) + "]\n", "regular file"},
@@ -118,7 +141,12 @@ func TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode(t *testing.T) {
 	}
 	// a wrong type is a YAML error
 	if _, err := loadConfig(writeCfg(t, profileCfg(nil, "    args: --ctx-size\n"))); err == nil {
-		t.Fatal("args as a string instead of a list loaded")
+		t.Fatal("args as a string instead of a mapping loaded")
+	}
+	// an error never shows the refused value: it may be the secret
+	_, err := loadConfig(writeCfg(t, profileCfg([]string{"--alias", "s3cr3t-pw"}, "    args: {--alias: number}\n")))
+	if err == nil || strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("err = %v", err)
 	}
 	// the block needs the child it describes
 	body := "router:\n  url: https://router.example.net\ntunnel:\n  upstream_profile:\n    label: x\n"
@@ -128,25 +156,54 @@ func TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode(t *testing.T) {
 }
 
 func TestProfileArgsReadsTheStartArgumentsAsServersDo(t *testing.T) {
+	number, flag, words := ProfileArgType{Kind: profileNumber}, ProfileArgType{Kind: profileFlag}, ProfileArgType{Kind: profileWords, Words: []string{"x"}}
 	args := []string{"--ctx-size", "8192", "--n-cpu-moe=4", "--jinja", "--ctx-size", "32768", "-ngl", "-1", "--temp", "-",
-		"--rope", "--", "--after", "x"}
-	got := profileArgs([]string{"--ctx-size", "--n-cpu-moe", "--jinja", "-ngl", "--temp", "--rope", "--after", "--absent"}, args)
+		"--rope", "--no-mmap", "model.gguf", "--warmup=1", "--", "--after", "x"}
+	got := profileArgs(map[string]ProfileArgType{"--ctx-size": number, "--n-cpu-moe": number, "--jinja": words, "-ngl": number,
+		"--temp": words, "--rope": words, "--no-mmap": flag, "--warmup": flag, "--after": number, "--absent": number}, args)
 	str := func(p *string) string {
 		if p == nil {
 			return "<nil>"
 		}
 		return *p
 	}
+	// --no-mmap is a flag: model.gguf is the server's next argument, not its value; --warmup=1 is a flag given a value
+	// (validateUpstreamProfile refuses it)
 	want := map[string]string{"--ctx-size": "32768", "--n-cpu-moe": "4", "--jinja": "", "-ngl": "-1", "--temp": "-",
-		"--rope": "", "--after": "<nil>", "--absent": "<nil>"}
+		"--rope": "", "--no-mmap": "", "--warmup": "1", "--after": "<nil>", "--absent": "<nil>"}
 	for name, w := range want {
 		if str(got[name]) != w {
 			t.Errorf("%s = %q, want %q", name, str(got[name]), w)
 		}
 	}
 	// a name is matched exactly: --ctx is not --ctx-size
-	if v := profileArgs([]string{"--ctx"}, []string{"--ctx-size", "1"})["--ctx"]; v != nil {
+	if v := profileArgs(map[string]ProfileArgType{"--ctx": number}, []string{"--ctx-size", "1"})["--ctx"]; v != nil {
 		t.Errorf("--ctx matched --ctx-size: %q", *v)
+	}
+}
+
+func TestProfileValueKinds(t *testing.T) {
+	number, flag := ProfileArgType{Kind: profileNumber}, ProfileArgType{Kind: profileFlag}
+	words := ProfileArgType{Kind: profileWords, Words: []string{"on", "off", "q8_0"}}
+	for _, ok := range []string{"12", "-1", "0.95", "65536"} {
+		if why := profileTypedValueProblem(number, ok); why != "" {
+			t.Errorf("number %q refused: %s", ok, why)
+		}
+	}
+	for _, bad := range []string{"", "1e5", "12a", "1.", ".5", "0x1f", "1,2", "+1", "pw1234"} {
+		if profileTypedValueProblem(number, bad) == "" {
+			t.Errorf("number %q accepted", bad)
+		}
+	}
+	if profileTypedValueProblem(flag, "") != "" || profileTypedValueProblem(flag, "1") == "" {
+		t.Error("a flag reports only \"\" (given) and refuses a value")
+	}
+	if profileTypedValueProblem(words, "q8_0") != "" || profileTypedValueProblem(words, "Q8_0") == "" ||
+		profileTypedValueProblem(words, "") == "" {
+		t.Error("words match exactly")
+	}
+	if profileTypedValueProblem(ProfileArgType{}, "1") == "" || profileTypeProblem(ProfileArgType{}) == "" {
+		t.Error("a value without a declared type is refused")
 	}
 }
 
@@ -257,7 +314,8 @@ func TestSupervisorRecordsTheProfileOfTheUpstreamChildOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tun := TunnelCfg{UpstreamChild: "server", UpstreamProfile: &UpstreamProfileCfg{Label: "experts-12", Args: []string{"--n-cpu-moe"}}}
+	tun := TunnelCfg{UpstreamChild: "server", UpstreamProfile: &UpstreamProfileCfg{Label: "experts-12",
+		Args: map[string]ProfileArgType{"--n-cpu-moe": {Kind: profileNumber}}}}
 	s.profile = newUpstreamProfiler(tun, []ChildSpec{server, stt}, []byte("synthetic key"))
 	if _, ok := s.upstreamProfile(); ok {
 		t.Fatal("before its first start the agent reports no profile")

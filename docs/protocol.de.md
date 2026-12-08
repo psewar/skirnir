@@ -152,11 +152,13 @@ einer lokalen Rollen-Stufe mit `num_ctx` ab 32768 hält.
 Seit Agent 0.40.0 (ADR-0170) trägt der Heartbeat `upstream_profile`, wenn die Konfiguration des Agenten
 `tunnel.upstream_profile` angibt und sein OpenAI-kompatibler Server (`tunnel.upstream_child`) einmal gestartet ist: `label`
 (der Name des Betreibers für die Konfiguration), `args` (die Werte der aufgeführten Startargumente nach Namen; ein String
-ist der Wert, `""` ein ohne Wert angegebener Name, `null` ein nicht angegebener) und `digest` (16 Hex-Zeichen eines
+ist der Wert, eine Zahl oder eines der vom Betreiber aufgeführten Wörter, `""` ein gesetzter Schalter, `null` ein nicht
+angegebener Name) und `digest` (16 Hex-Zeichen eines
 HMAC-SHA-256 über Befehl, Argumente, `env` und die aufgeführten Laufdateien des Kindes, mit einem aus der Identität des
 Agenten abgeleiteten Schlüssel). Nie die rohen Argumente, die Umgebung oder eine Laufdatei. Der Agent lehnt beim Laden eine
-Angabe ab, deren Label, Argumentnamen oder Werte wie ein Geheimnis, ein Pfad oder eine Adresse aussehen (die Regeln stehen
-im Schema und im ADR); der Digest fehlt, wenn eine Laufdatei beim Start nicht lesbar war. Der Router (0.57.0) behält nur
+Angabe ab, deren Label, Argumentnamen oder Werte wie ein Geheimnis, ein Pfad oder eine Adresse aussehen oder deren Wert
+nicht die für seinen Namen angegebene Art hat (`number`, `flag` oder eine Liste erlaubter Wörter; die Arten bleiben im
+Agenten, die Formregeln stehen im Schema und im ADR); der Digest fehlt, wenn eine Laufdatei beim Start nicht lesbar war. Der Router (0.57.0) behält nur
 Teile, die denselben Regeln folgen, nennt alles andere `upstream_profile` in `implausible_fields`, zeigt den Block je Knoten
 und schickt ihn mit Antworten dieses Servers als `X-Skirnir-Upstream-Profile` (kompaktes JSON) und im Routing-Block.
 

@@ -57,7 +57,8 @@ type TunnelCfg struct {
 	// node has nothing to offer during a game; with it the small busy_ok models (voice assistant) keep running.
 	UpstreamFallback *FallbackCfg `yaml:"upstream_fallback"`
 	// UpstreamProfile (agent 0.40.0, ADR-0170): what the heartbeat reports about the configuration upstream_child was
-	// started with - a label, the values of listed start arguments and a keyed digest (upstreamprofile.go). nil = nothing.
+	// started with - a label, the values of listed start arguments, each of its declared kind (number, flag, listed
+	// words), and a keyed digest (upstreamprofile.go). nil = nothing.
 	UpstreamProfile *UpstreamProfileCfg `yaml:"upstream_profile"`
 	Routes          []RouteCfg          `yaml:"routes"` // optional: additional local services by path (routes.go); empty = all to upstream
 }

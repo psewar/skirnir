@@ -143,11 +143,12 @@ started yet). The router (0.51.0) keeps only these names with printable values, 
 
 Since agent 0.40.0 (ADR-0170) the heartbeat carries `upstream_profile` when the agent's configuration declares
 `tunnel.upstream_profile` and its OpenAI-compatible server (`tunnel.upstream_child`) has started once: `label` (the
-operator's name for the configuration), `args` (the values of the listed start arguments by name; a string is the value,
-`""` a name given without a value, `null` a name not given) and `digest` (16 hex characters of an HMAC-SHA-256 over the
+operator's name for the configuration), `args` (the values of the listed start arguments by name; a string is the value, a
+number or one of the operator's listed words, `""` a flag that is given, `null` a name not given) and `digest` (16 hex characters of an HMAC-SHA-256 over the
 child's command, arguments, `env` and the listed run files, keyed with a key derived from the agent's identity). Never the
 raw arguments, the environment or a run file. The agent refuses at load a declaration whose label, argument names or values
-look like a secret, a path or an address (the rules are in the schema and in the ADR); the digest is absent when a run file
+look like a secret, a path or an address, or whose value is not of the kind declared for its name (`number`, `flag` or a
+list of allowed words; the kinds stay in the agent, the shape rules are in the schema and in the ADR); the digest is absent when a run file
 could not be read at the start. The router (0.57.0) keeps only parts that follow the same rules, names anything else
 `upstream_profile` in `implausible_fields`, shows the block per node and sends it as `X-Skirnir-Upstream-Profile` (compact
 JSON) and in the routing block with answers of that server.

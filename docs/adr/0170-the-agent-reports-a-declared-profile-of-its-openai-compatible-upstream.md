@@ -1,7 +1,7 @@
 ---
 status: proposed
 date: 2026-12-08
-decision-makers: maintainer (proposed by Claude)
+decision-makers: kay (maintainer; proposed by Claude)
 ---
 
 # The agent reports a declared profile of its OpenAI-compatible upstream
@@ -36,9 +36,20 @@ leave the node.
 
 ## Considered Options
 
-* **An operator-declared profile: a label, a list of start argument names whose values the agent reports, and a digest
-  of the whole start configuration keyed with a secret of the node, as the heartbeat field `upstream_profile`; the router
-  shows it per node, in the routing block and as a response header on the server's answers.**
+* **An operator-declared profile: a label, start argument names each with the kind of value it may report (a number, a
+  flag or one of listed words), and a digest of the whole start configuration keyed with a secret of the node, as the
+  heartbeat field `upstream_profile`; the router shows it per node, in the routing block and as a response header on the
+  server's answers.**
+* The same profile with untyped values: any value of a listed name that passes the shape rules (length, character set, no
+  long run of letters and digits) is reported. Rejected (it was the first draft of this ADR): a short secret under an
+  innocent-looking name (`--alias s3cr3t-pw`) passes every shape rule. Declaring the kind closes that hole for everything
+  but a numeric secret, at the cost of one word per name.
+* Send the declared kinds along so that the router checks each value against them too. Rejected: the router cannot verify
+  the operator's declaration; an agent that sent a wrong value would send a matching wrong kind. The router keeps the shape
+  rules as the outer bound of what reaches the header.
+* Report every listed value as a keyed hash instead of in clear. Rejected as the default: the point is a readable profile
+  (`--n-cpu-moe 12`); the label and the digest already cover what should not be read. Could be added later for values of
+  no declared kind.
 * Report the raw start arguments (argv), or the run file. Rejected: argv and run files carry API keys (`--api-key`),
   tokens, model paths and listen addresses. A filter in the router comes too late (the secret has left the node), and a
   denylist in the agent misses every secret it does not know the name of.
@@ -61,8 +72,10 @@ starts, and the keyed digest notices every change without revealing anything.
 
 * **Configuration (agent 0.40.0).** New optional block `tunnel.upstream_profile` (needs `tunnel.upstream_child`):
   * `label`: the operator's name for the configuration, 1 to 64 characters from `A-Z a-z 0-9 . _ , : + = * -`.
-  * `args`: up to 16 names of start arguments (`--n-cpu-moe`, `-c`) whose values are reported, each `-x` or `--name` of at
-    most 48 characters. Refused: a name that names a secret, a path or an address (it contains `token`, `secret`, `passw`,
+  * `args`: a mapping of up to 16 names of start arguments (`--n-cpu-moe`, `-c`) to the kind of value each may report:
+    `number` (`-?[0-9]+(.[0-9]+)?`, e.g. `12`, `-1`, `0.95`), `flag` (given without a value or not at all) or a list of 1 to
+    16 allowed values (`[on, off, auto]`, each following the label's rule). Each name is `-x` or `--name` of at most 48
+    characters; a name listed twice is a YAML error. Refused: a name that names a secret, a path or an address (it contains `token`, `secret`, `passw`,
     `apikey`, `api-key`, `api_key`, `auth`, `credential`, `cookie` or `bearer`, or one of its words split at `-`, `_`, `.`
     is `key`, `keys`, `keyfile`, `keystore`, `pass`, `cert`, `certs`, `certfile`, `cafile`, `host`, `hostname`, `addr`,
     `address`, `url`, `uri`, `endpoint`, `path`, `file`, `filename`, `filepath`, `logfile`, `dir`, `logdir` or `folder`).
@@ -70,10 +83,12 @@ starts, and the keyed digest notices every change without revealing anything.
     and never leaves the node. Each must exist, be a regular file and hold at most 1 MiB.
   * The agent resolves each listed name in `children[<upstream_child>].args` when it loads the configuration: `--name value`
     or `--name=value`; the last occurrence counts; a following element that starts with `-` and a letter (or `--`) is the
-    next option, so the name was given without a value (`""`); a name not given is `null` (the server's default). A value
-    must have at most 64 characters from the label's set and no run of more than 24 letters and digits (a token or a key);
-    a slash, a backslash, a space or a quote (a path, a URL, an address with a scheme) is refused. **A configuration that
-    breaks one of these rules does not load**, with the field and the reason, so an unsafe declaration never runs.
+    next option, so the name was given without a value (`""`); a flag takes no value, so the element after it is the
+    server's next argument; a name not given is `null` (the server's default). A value must be of its declared kind (a
+    number; `""` for a flag; exactly one of the listed words), and in any case have at most 64 characters from the label's
+    set and no run of more than 24 letters and digits (a token or a key); a slash, a backslash, a space or a quote (a path,
+    a URL, an address with a scheme) is refused. **A configuration that breaks one of these rules does not load**, with the
+    field and the reason but never the refused value, so an unsafe declaration never runs.
 * **Digest.** At every start of the upstream child the agent computes HMAC-SHA-256 over the child's command, its
   arguments, its `children[].env` entries and the path and SHA-256 of each run file, keyed with a key derived from the
   agent's identity seed (domain-separated SHA-256), and sends the first 16 hex characters. Same configuration on the same
@@ -95,24 +110,32 @@ starts, and the keyed digest notices every change without revealing anything.
 
 * Good, because a measurement can group its results by label, by argument value or by digest, from the header alone.
 * Good, because only what the operator declared leaves the node, checked by the agent before it starts and by the router
-  again; secrets, paths and addresses are refused by name and by shape.
+  again; secrets, paths and addresses are refused by name, by shape and by the declared kind: an argument's value leaves
+  the node only as a number, as a flag or as a word the operator wrote down to be shown.
 * Good, because the digest notices a changed run file, argument or environment even when the label was not updated.
-* Bad, because the checks are heuristics: a short secret in an allowed shape under an innocent name (a label the operator
-  types, an argument such as `--alias`) would still be sent. The operator declares; the checks catch the common mistakes.
+* Bad, because a numeric secret (a PIN) under an argument declared as `number` would still be sent, and so would a secret
+  the operator types into the label or the list of allowed values. This residual risk was accepted by kay on 2026-12-08:
+  it can only be closed by sending nothing readable.
 * Bad, because a server binary replaced in place under the same path keeps the digest; name the server version in the
   label when it matters.
 * Bad, because the digest changes with a new agent identity (re-enrollment), and two nodes with the same configuration have
   different digests; compare digests per node.
-* Bad, because a flag without a value followed by a positional argument reads that argument as its value; write such flags
-  as `--flag=value` or after the positional arguments. Attached short values (`-c4096`) are not recognised.
+* Bad, because a name declared as a number or as words and given without a value but followed by a positional argument
+  reads that argument as its value (the check then refuses it unless it fits the kind); declare such names as `flag`.
+  Attached short values (`-c4096`) are not recognised.
+* Bad, because the operator writes one more word per argument, and an argument whose values change often (a model alias)
+  is better named in the label.
 * Neutral: API clients of that node see the declared profile in a header; it carries nothing the checks would refuse.
 
 ### Confirmation
 
 `agent/upstreamprofile_test.go` (Linux and Windows CI): the configuration refuses a block without `upstream_child`, a
 secret-looking, path-like, overlong or non-printable label or value, an unlisted shape of name, a secret, path or address
-name, too many names, a relative, missing, oversized or non-regular run file; arguments resolve as `--n value`, `--n=value`,
-a flag without a value, a negative number and a name not given (`null`), the last occurrence counting; the digest is
+name, too many names, a name listed twice, an unknown kind, an empty, overlong or unsafe list of allowed values, a value
+of the wrong kind (a short secret declared as a number or missing from the words, a number or words given without a value,
+a flag given a value) without showing the value, a relative, missing, oversized or non-regular run file; arguments resolve
+as `--n value`, `--n=value`, a name without a value, a flag that does not take the next element, a negative number and a
+name not given (`null`), the last occurrence counting; the digest is
 stable, keyed, changes with every input and is absent when a run file cannot be read; a real child start through the
 supervisor records the profile and the heartbeat carries it only then. `agent/protocol_conformance_test.go` and
 `test/selftest_protocol.py` keep agent, router, schema and `test/fake_agent.py` in step. `test/selftest_upstream_profile.py`

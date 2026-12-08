@@ -110,7 +110,8 @@ Profile of an OpenAI-compatible server (router 0.57.0, agent 0.40.0,
 [ADR-0170](../docs/adr/0170-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)):
 ```
 upstream_profile        heartbeat: {label, args {name: value | null}, digest} as declared in the agent's
-                        tunnel.upstream_profile, from the upstream child's last start; absent = None (unknown)
+                        tunnel.upstream_profile (each value a number, a listed word or "" for a flag, as the
+                        agent's declaration says), from the upstream child's last start; absent = None (unknown)
 note_upstream_profile   keeps label, each argument and digest only when they follow the agent's rules (value <= 64
                         chars of [A-Za-z0-9._,:+=*-], no run of 25+ letters/digits; name -x/--name <= 48 chars, not
                         naming a secret, path or address; <= 16 args; digest 16 hex); else upstream_profile in

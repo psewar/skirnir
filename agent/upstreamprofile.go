@@ -10,8 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 )
 
 // UpstreamProfile: which configuration the OpenAI-compatible server (tunnel.upstream_child) was last started with, as a
@@ -19,20 +23,50 @@ import (
 // budget or with all experts, with another context or cache type; no answer and no endpoint of the server says which.
 //
 // Only what the operator declared in tunnel.upstream_profile leaves the node: the label, the values of the listed start
-// arguments (nil = not given, "" = given without a value) and a digest of the whole start configuration keyed with a
-// secret of this node. Never the raw arguments, the environment or a run file: they can hold keys, tokens, paths and
-// addresses. loadConfig refuses a declaration whose names or values look like one of them (validateUpstreamProfile).
+// arguments (nil = not given, "" = a flag given) and a digest of the whole start configuration keyed with a secret of
+// this node. Never the raw arguments, the environment or a run file: they can hold keys, tokens, paths and addresses.
+// loadConfig refuses a declaration whose names or values look like one of them, and a value that is not of its
+// declared kind - a number, a flag or one of the listed words (validateUpstreamProfile).
 type UpstreamProfile struct {
 	Label  string             `json:"label,omitempty"`
 	Args   map[string]*string `json:"args,omitempty"`
 	Digest string             `json:"digest,omitempty"` // absent when a run file could not be read at the start
 }
 
-// UpstreamProfileCfg: tunnel.upstream_profile. An empty block ({}) reports the digest alone.
+// UpstreamProfileCfg: tunnel.upstream_profile. An empty block ({}) reports the digest alone. Args maps each start
+// argument's name to the kind of value it may report (ProfileArgType).
 type UpstreamProfileCfg struct {
-	Label    string   `yaml:"label"`
-	Args     []string `yaml:"args"`
-	RunFiles []string `yaml:"run_files"`
+	Label    string                    `yaml:"label"`
+	Args     map[string]ProfileArgType `yaml:"args"`
+	RunFiles []string                  `yaml:"run_files"`
+}
+
+// The kinds of a listed start argument's value (tunnel.upstream_profile.args.<name>).
+const (
+	profileNumber = "number" // a number such as 12, -1 or 0.95
+	profileFlag   = "flag"   // given without a value or not at all; the next element is the server's next argument
+	profileWords  = "words"  // one of the operator's listed values, written in YAML as a list: [on, off, auto]
+)
+
+// ProfileArgType: the declared kind of a listed start argument's value. Only a value of that kind leaves the node, so a
+// secret under an innocent-looking name is refused unless it is a number or one of the words the operator wrote down
+// to be shown (ADR-0170).
+type ProfileArgType struct {
+	Kind  string
+	Words []string // profileWords: the allowed values
+}
+
+// UnmarshalYAML: "number", "flag" or a list of the allowed values.
+func (t *ProfileArgType) UnmarshalYAML(n *yaml.Node) error {
+	switch {
+	case n.Kind == yaml.ScalarNode && (n.Value == profileNumber || n.Value == profileFlag):
+		t.Kind = n.Value
+		return nil
+	case n.Kind == yaml.SequenceNode:
+		t.Kind = profileWords
+		return n.Decode(&t.Words)
+	}
+	return fmt.Errorf("line %d: the type of a start argument is number, flag or a list of the allowed values", n.Line)
 }
 
 // The limits of the heartbeat schema (docs/protocol/heartbeat.schema.json, $defs/upstream_profile); the router checks the
@@ -41,6 +75,7 @@ const (
 	profileMaxValueLen  = 64
 	profileMaxNameLen   = 48
 	profileMaxArgs      = 16
+	profileMaxWords     = 16 // allowed values of one argument
 	profileMaxRunFiles  = 8
 	profileMaxFileBytes = 1 << 20
 	profileDigestHexLen = 16
@@ -53,6 +88,8 @@ var (
 	profileSecretRunRe = regexp.MustCompile(`[A-Za-z0-9]{25,}`)
 	// A start argument's name: -x or --name.
 	profileNameRe = regexp.MustCompile(`^--?[A-Za-z][A-Za-z0-9._-]*$`)
+	// A value declared as a number.
+	profileNumberRe = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 	// Name parts that say the value is a secret ...
 	profileSecretNameParts = []string{"token", "secret", "passw", "apikey", "api-key", "api_key", "auth", "credential", "cookie", "bearer"}
 	// ... and words (split at - _ .) that say it is a secret, a path or an address.
@@ -94,6 +131,69 @@ func profileNameProblem(name string) string {
 	return ""
 }
 
+// profileTypeProblem: why a declared type is not usable; "" = it is. number and flag are checked by UnmarshalYAML.
+func profileTypeProblem(t ProfileArgType) string {
+	switch t.Kind {
+	case profileNumber, profileFlag:
+		return ""
+	case profileWords:
+	default:
+		return "no type (number, flag or a list of the allowed values)"
+	}
+	if len(t.Words) == 0 || len(t.Words) > profileMaxWords {
+		return fmt.Sprintf("a list of 1 to %d allowed values", profileMaxWords)
+	}
+	seen := map[string]bool{}
+	for _, w := range t.Words {
+		if w == "" {
+			return "an empty allowed value"
+		}
+		if why := profileValueProblem(w); why != "" {
+			return "an allowed value with " + why
+		}
+		if seen[w] {
+			return fmt.Sprintf("the allowed value %q twice", w)
+		}
+		seen[w] = true
+	}
+	return ""
+}
+
+// profileTypedValueProblem: why a value found in the start arguments may not be reported under its declared type; "" =
+// it may. Never names the value: it may be the secret it refuses.
+func profileTypedValueProblem(t ProfileArgType, v string) string {
+	if why := profileValueProblem(v); why != "" {
+		return why
+	}
+	switch t.Kind {
+	case profileFlag:
+		if v != "" {
+			return "a value, but it is declared as a flag"
+		}
+	case profileNumber:
+		if !profileNumberRe.MatchString(v) {
+			return "no number, but it is declared as one"
+		}
+	case profileWords:
+		if !slices.Contains(t.Words, v) {
+			return "none of the allowed values"
+		}
+	default:
+		return "no declared type"
+	}
+	return ""
+}
+
+// profileNames: the listed names, sorted, so checks and messages do not depend on map order.
+func profileNames(args map[string]ProfileArgType) []string {
+	names := make([]string, 0, len(args))
+	for name := range args {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // isOptionArg: an element that starts the next option (--x, -x), not a value such as -1 or -.
 func isOptionArg(s string) bool {
 	if len(s) < 2 || s[0] != '-' {
@@ -104,11 +204,12 @@ func isOptionArg(s string) bool {
 }
 
 // profileArgs: the values of the listed names in a child's start arguments. --name value or --name=value; the last
-// occurrence counts; a name followed by the next option or by nothing was given without a value (""); a name not given
-// is nil (the server's default). "--" ends the options.
-func profileArgs(names, args []string) map[string]*string {
-	out := make(map[string]*string, len(names))
-	for _, name := range names {
+// occurrence counts; a name followed by the next option or by nothing was given without a value (""), and so is a name
+// declared as a flag (it takes none: the next element is the server's next argument); a name not given is nil (the
+// server's default). "--" ends the options.
+func profileArgs(decl map[string]ProfileArgType, args []string) map[string]*string {
+	out := make(map[string]*string, len(decl))
+	for name, typ := range decl {
 		var found *string
 		for i := 0; i < len(args); i++ {
 			a := args[i]
@@ -118,7 +219,7 @@ func profileArgs(names, args []string) map[string]*string {
 			switch {
 			case a == name:
 				v := ""
-				if i+1 < len(args) && args[i+1] != "--" && !isOptionArg(args[i+1]) {
+				if typ.Kind != profileFlag && i+1 < len(args) && args[i+1] != "--" && !isOptionArg(args[i+1]) {
 					v = args[i+1]
 					i++
 				}
@@ -162,22 +263,21 @@ func validateUpstreamProfile(c *Config) error {
 	if len(p.Args) > profileMaxArgs {
 		return fmt.Errorf("tunnel.upstream_profile.args: %d names, at most %d", len(p.Args), profileMaxArgs)
 	}
-	seen := map[string]bool{}
-	for _, name := range p.Args {
+	names := profileNames(p.Args) // YAML refuses a name listed twice (a mapping key defined twice)
+	for _, name := range names {
 		if why := profileNameProblem(name); why != "" {
 			return fmt.Errorf("tunnel.upstream_profile.args: %q %s; it is never reported", name, why)
 		}
-		if seen[name] {
-			return fmt.Errorf("tunnel.upstream_profile.args: %q listed twice", name)
+		if why := profileTypeProblem(p.Args[name]); why != "" {
+			return fmt.Errorf("tunnel.upstream_profile.args.%s: %s", name, why)
 		}
-		seen[name] = true
 	}
 	spec := childSpecByName(c.Children, c.Tunnel.UpstreamChild)
 	values := profileArgs(p.Args, spec.Args) // upstream_child was checked to name a child before this runs
-	for _, name := range p.Args {
+	for _, name := range names {
 		if v := values[name]; v != nil {
-			if why := profileValueProblem(*v); why != "" {
-				return fmt.Errorf("tunnel.upstream_profile.args: the value of %s in children[%s].args has %s; it would leave the node (leave the name out and say it in the label)",
+			if why := profileTypedValueProblem(p.Args[name], *v); why != "" {
+				return fmt.Errorf("tunnel.upstream_profile.args: the value of %s in children[%s].args: %s; it would leave the node (correct the declared type, or leave the name out and say it in the label)",
 					name, spec.Name, why)
 			}
 		}

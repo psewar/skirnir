@@ -171,21 +171,28 @@ tunnel:
   upstream_child: strata
   upstream_profile:                      # ohne den Block aus; {} = nur der Digest
     label: experts-12                    # Ihr Name für diese Konfiguration
-    args: [--n-cpu-moe, --ctx-size]      # Startargumente des Kindes, deren Werte gemeldet werden
+    args:                                # Startargumente des Kindes, deren Werte gemeldet werden,
+      --n-cpu-moe: number                #   je mit der Art ihres Werts
+      --flash-attn: [on, off, auto]      #   nur einer dieser Werte
+      --no-mmap: flag                    #   ohne Wert angegeben
     run_files: ['D:\models\strata\run.yaml']   # Inhalt zählt in den Digest, verlässt den Knoten nie
 ```
 
-`args` nimmt bis zu 16 Namen (`-x` oder `--name`); der Agent liest ihre Werte aus den `args` des Kindes (`--name wert`
-oder `--name=wert`, der letzte zählt; `""` = ohne Wert angegeben, `null` = nicht angegeben). `run_files` nimmt bis zu 8
+`args` ordnet bis zu 16 Namen (`-x` oder `--name`) die Art des Werts zu, den sie melden dürfen: `number` (`12`, `-1`,
+`0.95`), `flag` (ohne Wert angegeben) oder eine Liste von 1 bis 16 erlaubten Werten. Der Agent liest die Werte aus den
+`args` des Kindes (`--name wert` oder `--name=wert`, der letzte zählt; `""` = der Schalter ist gesetzt, `null` = nicht
+angegeben); nur ein Wert seiner angegebenen Art verlässt den Knoten, ein kurzes Geheimnis unter einem harmlosen Namen also
+nur, wenn es eine Zahl ist. `run_files` nimmt bis zu 8
 absolute Pfade von Dateien mit höchstens 1 MiB. Der Digest ist ein HMAC über Befehl, Argumente, `env` des Kindes und diese
 Dateien, mit einem aus der Identität des Agenten abgeleiteten Geheimnis: Er ändert sich mit jeder Änderung der
-Konfiguration, auch wenn Sie das Label vergessen, und verrät nichts. **Die Konfiguration lädt nicht**, wenn ein Label oder
-Wert länger als 64 Zeichen ist, etwas anderes als `A-Z a-z 0-9 . _ , : + = * -` enthält (Schrägstrich, Backslash,
+Konfiguration, auch wenn Sie das Label vergessen, und verrät nichts. **Die Konfiguration lädt nicht**, wenn ein Wert nicht
+seine angegebene Art hat (ein Wort nicht in der Liste, eine Zahl oder ein Wort ohne Wert, ein Schalter mit Wert), wenn ein
+Label oder Wert länger als 64 Zeichen ist, etwas anderes als `A-Z a-z 0-9 . _ , : + = * -` enthält (Schrägstrich, Backslash,
 Leerzeichen oder Anführungszeichen: ein Pfad, eine URL oder Adresse) oder mehr als 24 Buchstaben und Ziffern am Stück (ein
 Schlüssel oder Token), oder wenn ein aufgeführter Name ein Geheimnis, einen Pfad oder eine Adresse nennt (`--api-key`,
-`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): Das verließe den Knoten. Einen solchen Namen weglassen und das
-Wichtige im Label sagen. Ein Schalter ohne Wert direkt vor einem Positionsargument läse dieses als seinen Wert; ihn als
-`--schalter=wert` oder nach den Positionsargumenten schreiben.
+`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): Das verließe den Knoten. Die Meldung nennt das Feld, nie den
+abgelehnten Wert. Einen solchen Namen weglassen und das Wichtige im Label sagen. Eine Option ohne Wert als `flag` angeben:
+Das Element danach ist dann das nächste Argument des Servers, nicht ihr Wert.
 
 **Ersatz-Ollama während eines Spiels** (Router 0.12.0, Agent 0.23.0): Solange der Server angehalten ist, hat der Knoten
 nichts anzubieten, nicht einmal ein kleines `busy_ok`-Modell wie das des Sprachassistenten. Mit `tunnel.upstream_fallback`
