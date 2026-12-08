@@ -383,6 +383,40 @@ check("DELETE without credentials -> 401, without header -> 403, grant stays",
       g["delete_anon"] == 401 and g["delete_no_csrf"] == 403 and g["still"] is True, str(g))
 check("DELETE as admin -> 200", g["delete_ok"] == 200, str(g))
 
+# 12) Review fixes: a quiet is never shortened, a replaced grant keeps naming its quiet nodes, the end is audited before
+#     the record is rewritten, a record with a non-finite until does not stop the start
+reset()
+t = time.time()
+grants.start(BENCH, grants.parse({**GOOD, "until": t + 4 * 3600, "reason": "long run"}, t), t)
+long_until = node.quiet_until
+grants.start(OTHER_CLIENT, grants.parse({**GOOD, "until": t + 3600, "reason": "short run"}, t), t)
+check("another client's shorter grant does not shorten the node's quiet: until and reason stay",
+      node.quiet_until == long_until and node.quiet_reason == "long run", f"{node.quiet_until - t:.0f} s {node.quiet_reason}")
+grants.end(OTHER_CLIENT, time.time(), "revoked")
+grants.start(BENCH, grants.parse({**GOOD, "until": t + 1800, "quiet": []}, t), t)
+check("replacing the grant with no quiet nodes and an earlier until: the node's quiet keeps its end",
+      node.quiet(time.time()) and node.quiet_until == long_until, f"{node.quiet_until - t:.0f} s")
+check("... and the grant still names the node, as does its record",
+      grants.ACTIVE[BENCH]["quiet"] == [node.name] and record()["grants"][BENCH]["quiet"] == [node.name],
+      str(grants.ACTIVE[BENCH]))
+reset()
+grants.start(BENCH, grants.parse({**GOOD, "until": time.time() + 900, "quiet": []}, time.time()), time.time())
+seen = []
+real_record = grants._record
+grants._record = lambda g: (seen.append(len(audit_lines("temporary_grant_end"))), real_record(g))[1]
+ends_before = len(audit_lines("temporary_grant_end"))
+grants.end(BENCH, time.time(), "revoked")
+grants._record = real_record
+check("the end is in the audit log before the record is rewritten", seen == [ends_before + 1], f"{seen} {ends_before}")
+reset()
+with open(os.path.join(TMP, grants.FILE), "w", encoding="utf-8") as f:
+    f.write('{"version": 1, "grants": {"synthetic-bench": {"models": ["x"], "until": 1e999, "quiet": []}, '
+            '"synthetic-assistant": {"models": ["y"], "until": NaN, "quiet": []}}}')
+n_ended = grants.end_after_restart()
+last_two = audit_lines("temporary_grant_end")[-2:]
+check("a record with an infinite or NaN until: both end at start, until unknown, no exception",
+      n_ended == 2 and [x["until"] for x in last_two] == [None, None] and record()["grants"] == {}, str(last_two))
+
 shutil.rmtree(TMP, ignore_errors=True)
 print()
 print(f"{len(FAILS)} failures" if FAILS else "all passed")

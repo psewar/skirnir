@@ -15,6 +15,7 @@ the client is removed, and with the process. `temporary_grants.json` in the stat
 that the next start can write the end of each one into the audit log, also after a crash; it is never read back as a
 right.
 """
+import math
 import os
 import time
 
@@ -141,12 +142,17 @@ def _record(grants):
 
 def start(name, parsed, now):
     """Set (or replace) the client's grant and quiet its nodes. The record is written first, so every grant that starts
-    can be ended in the audit log after a crash; if it cannot be written, nothing changes (Problem 503)."""
+    can be ended in the audit log after a crash; if it cannot be written, nothing changes (Problem 503). A quiet is never
+    shortened: a node already quiet for longer (another grant, a measurement) keeps its end and reason. A replaced
+    grant's nodes that are still quiet stay in its list, so its end and DELETE still name them."""
     if name in ACTIVE and active(name, now) is None:
         end(name, now, "expired")   # passed, the tick has not seen it yet: its end comes before the new start
     old = active(name, now)
+    names = [n.name for n in parsed["nodes"]]
+    kept = [q for q in (old["quiet"] if old else []) if q not in names
+            and state.NODES.get(q) is not None and state.NODES[q].quiet(now)]
     grant = {"models": parsed["models"], "until": parsed["until"], "since": old["since"] if old else now,
-             "reason": parsed["reason"], "quiet": [n.name for n in parsed["nodes"]]}
+             "reason": parsed["reason"], "quiet": names + kept}
     if not _record({**ACTIVE, name: grant}):
         return unavailable(f"the state folder is not writable ({FILE}); without the record a crash would leave the "
                            "grant's end out of the audit log, so nothing was granted")
@@ -157,6 +163,10 @@ def start(name, parsed, now):
     log.info("client %s: temporary grant %s until %s (%s)%s", name, ", ".join(grant["models"]), facts["until_local"],
              grant["reason"], f", quiet: {', '.join(grant['quiet'])}" if grant["quiet"] else "")
     for node in parsed["nodes"]:
+        if node.quiet(now) and node.quiet_until > grant["until"]:
+            log.info("node %s: quiet until %s kept (longer than the grant of %s)", node.name,
+                     time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(node.quiet_until)), name)
+            continue
         quiet.start(node, grant["until"], grant["reason"], now)
     return grant
 
@@ -166,10 +176,10 @@ def end(name, now, why):
     grant = ACTIVE.pop(name, None)
     if grant is None:
         return None
-    _record(dict(ACTIVE))   # if this fails, the next start writes one more end for it (router_restart), never a right
     facts = _facts(name, grant)
-    auth.audit("temporary_grant_end", **facts, why=why)
+    auth.audit("temporary_grant_end", **facts, why=why)   # first: a crash before the record leaves an end, not a gap
     state.remember({"event": "temporary_grant_end", **facts, "why": why})
+    _record(dict(ACTIVE))   # if this fails, the next start writes one more end for it (router_restart), never a right
     log.info("client %s: temporary grant ends (%s): %s", name, why, ", ".join(grant["models"]))
     return grant
 
@@ -200,7 +210,7 @@ def end_after_restart():
         if not isinstance(g, dict):
             continue
         until = g.get("until")
-        known = isinstance(until, (int, float)) and not isinstance(until, bool)
+        known = isinstance(until, (int, float)) and not isinstance(until, bool) and math.isfinite(until)
         facts = {"client": str(name)[:64], "models": _text_list(g.get("models")), "until": round(until) if known else None,
                  "reason": str(g.get("reason") or "")[:quiet.REASON_MAX], "quiet": _text_list(g.get("quiet"))}
         auth.audit("temporary_grant_end", **facts, why="router_restart", until_passed=known and until <= now)
@@ -217,10 +227,11 @@ def end_after_restart():
 async def handle_start(request):
     """POST /admin/clients/{name}/temporary-grant: the grant and the quiet of the named nodes, all or nothing."""
     name = request.match_info["name"]
+    body = await read_json(request) if request.can_read_body else None
+    # the body first: no await between the client's check and the grant, so a configuration change cannot slip between
     spec = client_spec(name)
     if failed(spec):
         return quiet.problem_response(spec)
-    body = await read_json(request) if request.can_read_body else None
     now = time.time()
     parsed = parse(body, now)
     if failed(parsed):

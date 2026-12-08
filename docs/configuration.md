@@ -85,8 +85,10 @@ POST /admin/clients/<name>/temporary-grant
   permission, cloud budget, data class and limits stay as configured, and a concrete name is always served by a local
   node, so the grant never reaches a cloud tier.
 - `until` (at most 12 h ahead) and a non-empty `reason` as for the quiet of a node
-  ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md)); `quiet` (optional) lists node fingerprints that are
-  quiet until the same time with the same reason.
+  ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md)); `quiet` (optional) lists up to 16 node fingerprints
+  that are quiet until the same time with the same reason. A quiet is never shortened: a node already quiet for longer
+  (another grant, a measurement) keeps its end, which the answer shows; a replaced grant keeps naming its nodes that
+  are still quiet.
 - Everything is checked first; on a refusal nothing changes: 404 unknown client or node, 409 a client with
   `inference: false`, `expose_concrete_models` off or a node not approved and active, 400 for the body, 503 when the
   state folder cannot record the grant. A second call replaces the grant and keeps its start (`extended: true`); the

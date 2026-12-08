@@ -85,8 +85,10 @@ POST /admin/clients/<name>/temporary-grant
   und jedes andere Feld. Rollen, Cloud-Erlaubnis, Cloud-Budget, Datenklasse und Grenzen bleiben wie konfiguriert, und ein
   konkreter Name wird immer von einem lokalen Knoten bedient, die Freigabe erreicht also nie eine Cloud-Stufe.
 - `until` (höchstens 12 h voraus) und ein nicht leerer `reason` wie bei der Messruhe eines Knotens
-  ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md)); `quiet` (optional) nennt Knoten-Fingerabdrücke, die bis
-  zur selben Zeit mit demselben Grund ruhig sind.
+  ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md)); `quiet` (optional) nennt bis zu 16
+  Knoten-Fingerabdrücke, die bis zur selben Zeit mit demselben Grund ruhig sind. Eine Messruhe wird nie verkürzt: Ein
+  Knoten, der schon länger ruhig ist (eine andere Freigabe, eine Messung), behält sein Ende, das die Antwort zeigt; eine
+  ersetzte Freigabe nennt ihre noch ruhigen Knoten weiter.
 - Alles wird vorher geprüft; bei einer Ablehnung ändert sich nichts: 404 unbekannter Client oder Knoten, 409 ein Client
   mit `inference: false`, `expose_concrete_models` aus oder ein Knoten nicht freigegeben und aktiv, 400 für den Body, 503
   wenn der Zustandsordner die Freigabe nicht festhalten kann. Ein zweiter Aufruf ersetzt die Freigabe und behält ihren

@@ -65,14 +65,17 @@ cloud provider, ends by itself even across a restart, and is one approval instea
 * **Call.** `POST /admin/clients/{name}/temporary-grant` on the control port (Basic Auth, `X-Skirnir-UI: 1`,
   `router.admin_networks` as for every admin write) with `models` (1 to 200 concrete model names), `until` (epoch
   seconds, in the future, at most 12 h ahead, as the quiet), `reason` (non-empty text, control characters folded, at
-  most 200 characters) and optionally `quiet` (a list of node fingerprints). Any other field is refused with 400.
+  most 200 characters) and optionally `quiet` (a list of at most 16 node fingerprints). Any other field is refused
+  with 400.
 * **Checked before anything changes**, each with its own status and message: the client is configured (404); it has
   not `inference: false` (409, a grant would not reach it); `router.expose_concrete_models` is on (409, concrete names
   are not served otherwise); `models` is a list, not `true`, not empty, and names neither a role nor a cloud catalog
   model (400); `until` and `reason` as for the quiet (400); each fingerprint is an approved, active node (404/409).
   Only when all pass does the router set the grant and start the quiet on each node with the same `until` and
-  `reason`. A second call for the same client replaces the grant (models, until, reason, quiet nodes) and keeps its
-  start time (`extended: true`), as the quiet does.
+  `reason`. A quiet is never shortened: a node already quiet for longer (another client's grant, a measurement) keeps
+  its end and reason, and the answer shows that end. A second call for the same client replaces the grant (models,
+  until, reason, quiet nodes) and keeps its start time (`extended: true`), as the quiet does; nodes of the replaced
+  grant that are still quiet stay in its list, so its end and `quiet_still` name them.
 * **What it may contain: concrete local models only.** A concrete name is always served by a local node (the scheduler
   builds a local tier for it), so the grant never reaches a cloud tier; cloud catalog names are refused to make that
   explicit. The client's cloud permission, cloud budget, data class floor, priority, limits, memory and session grants
@@ -107,6 +110,8 @@ cloud provider, ends by itself even across a restart, and is one approval instea
 * Good, because the grant cannot widen the cloud permission, a budget, a data class or a limit; it adds named local
   models only.
 * Good, because every start has an end in the audit log, also after a crash.
+* Bad, because a quiet that is never shortened can outlast a grant that was replaced with an earlier end; it ends at
+  its own `until` or with `DELETE /admin/nodes/{fp}/quiet`.
 * Bad, because a router restart during the measurement ends the grant and (ADR-0061) the quiet; the bench gets 403 and
   the operator approves again.
 * Bad, because the end follows the host's wall clock: setting the clock back lengthens a grant by that amount (bounded by
