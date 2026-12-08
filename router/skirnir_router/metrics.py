@@ -285,7 +285,7 @@ def render():
           "clients whose recent recalls were all skipped because the request carried tools (ADR-0059, ADR-0090)",
           [({}, len(services.get("recall_skipped_for_tools") or {}))])
     gauge("skirnir_sessions", "active session affinities", [({}, len(state.SESSIONS))])
-    gauge("skirnir_prefix_affinities", "remembered prefix affinities (ADR-0170)", [({}, request_mod.prefix_count())])
+    gauge("skirnir_prefix_affinities", "remembered prefix affinities (ADR-0175)", [({}, request_mod.prefix_count())])
     rows = []
     for _exposed, role in state.CFG.roles.items():
         pick = scheduler.choose(role, role["tiers"], None, now)   # View: no probe_breakers, /metrics does not toggle any breaker

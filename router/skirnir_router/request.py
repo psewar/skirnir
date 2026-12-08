@@ -154,7 +154,7 @@ class Routing:
         # ids of the tiers left out (the failed one, those before it, those with its model), answer_check: code of the
         # retry's answer if it failed too}
         self.retry = None
-        # ADR-0170: PrefixKey (client, keyed hash of the conversation's start) when the role has prefix affinity on and no
+        # ADR-0175: PrefixKey (client, keyed hash of the conversation's start) when the role has prefix affinity on and no
         # session id was sent (prefix_key), else None. The hash is never logged, journalled or sent; the routing block
         # says only affinity: "prefix".
         self.prefix_key = None
@@ -205,7 +205,7 @@ class Routing:
             d["memory_operation"] = self.memory_operation
         if self.retry is not None:   # ADR-0169: this attempt replaces a failed answer; the code says why
             d["retry"] = self.retry["code"]
-        if self.prefix_key is not None:   # ADR-0170: the fact that the affinity was derived, never the hash
+        if self.prefix_key is not None:   # ADR-0175: the fact that the affinity was derived, never the hash
             d["affinity"] = "prefix"
         return d
 
@@ -313,6 +313,13 @@ def headers_for(info):
     return h
 
 
+def upstream_profile_header(profile):
+    """X-Skirnir-Upstream-Profile (ADR-0172): the node's server profile as compact JSON with sorted keys, the same object
+    as in /admin/state and the routing block. Its values passed poll.note_upstream_profile: printable ASCII without quotes
+    or backslashes, so the header carries them unchanged."""
+    return json.dumps(profile, sort_keys=True, separators=(",", ":"))
+
+
 def offload_gib(node, model):
     """GiB of the answering local model in system RAM, when the router's latest /api/ps view of the node has at least
     nodes.RAM_SPILL_MIN_GIB of it there (below is rounding; ADR-0161), else None: the value of X-Skirnir-Offload."""
@@ -342,7 +349,7 @@ def remember_session(session_id, node_name, model):
             state.SESSIONS.pop(k, None)
 
 
-# --- Prefix affinity (router 0.60.0, ADR-0170): without a session id, the conversation's start picks the warm node -------
+# --- Prefix affinity (router 0.60.0, ADR-0175): without a session id, the conversation's start picks the warm node -------
 # Only a keyed hash is kept: HMAC-SHA256 with a random key per process over the client's identity and the messages up to
 # and including the first user message. No content is stored, and the hash never reaches a log, header or the journal.
 # Each client has its own table with its own bound, so one client's many conversations never push out another's.

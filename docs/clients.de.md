@@ -177,16 +177,24 @@ nicht tragen. Eine Anfrage mit einem `think`-Wert trägt `X-Skirnir-Think`, den 
 ([Denkstufen](#denkstufen), Router 0.53.0). Ist für die Rolle das
 [Wiederholen einer Antwort](configuration.de.md#rollen-und-stufen) an (Router 0.55.0,
 [ADR-0169](adr/0169-a-failed-answer-is-retried-once-on-a-later-tier.md)), trägt eine Antwort, die der Router als
-gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`), und die
+gescheitert beurteilt hat, `X-Skirnir-Answer-Check: <code>` (`empty`, `thinking_only`, `toolcall_lost`, seit Router 0.56.0 `format_invalid`), und die
 Antwort einer Wiederholung auf einer späteren Stufe trägt `X-Skirnir-Retry: <code>` mit dem Code der ersetzten Antwort;
-`-Model` und `-Tier` sind dann die der Wiederholung. Ist für die Rolle die
+`-Model` und `-Tier` sind dann die der Wiederholung. Eine Antwort des OpenAI-kompatiblen Servers eines Knotens, dessen
+Agent ein Profil angibt (`tunnel.upstream_profile`, Agent 0.40.0, Router 0.57.0,
+[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)), trägt `X-Skirnir-Upstream-Profile`, die Konfiguration, mit der
+der Server gestartet ist, als kompaktes JSON, zum Beispiel `{"args":{"--n-cpu-moe":"12"},"digest":"3f2a9c1b7d4e5f60","label":"experts-12"}`: das Label des Betreibers, die Werte
+aufgeführter Startargumente (eine Zahl, eines der vom Betreiber aufgeführten Wörter, `""` = ein Schalter ist gesetzt,
+`null` = nicht angegeben) und einen Digest, der sich mit jeder
+Änderung der Startkonfiguration des Servers auf diesem Knoten ändert. Messungen danach gruppieren; eine Antwort ohne ihn kam
+von Ollama, vom Ersatz-Ollama des Knotens oder von einem Knoten ohne angegebenes Profil.
+Ist für die Rolle die
 [Präfix-Affinität](configuration.de.md#rollen-und-stufen) an (Router 0.60.0,
-[ADR-0170](adr/0170-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md)), trägt ein Chat
+[ADR-0175](adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md)), trägt ein Chat
 ohne `session_id` von einem identifizierten Client `affinity: "prefix"` im `routing`-Block, und `reason: affinity`, wenn
 der Knoten, der seinen Anfang bedient hat, wieder bedient hat; der Router hält von diesem Anfang nur einen
 geschlüsselten Hash, den keine Antwort, kein Header und kein Log zeigt. Der Block `routing` im Body (Knoten, Modell, Stufe,
 `reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`, `think`, `retry`,
-`answer_check`, `affinity`) kommt nur, wenn der
+`answer_check`, `upstream_profile`, `affinity`) kommt nur, wenn der
 Client selbst einen `routing`-Block geschickt hat – Altclients sehen einen unveränderten Body. Bei `/v1` steht er im
 `chat.completion` bzw. im letzten SSE-Chunk.
 

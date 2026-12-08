@@ -142,7 +142,7 @@ SCHEMA = {
         # since 0.55.0 (ADR-0169): a failed answer (empty, only thinking, lost tool call) is retried once on a later tier;
         # per role answer_retry
         "answer_retry": None,
-        # since 0.60.0 (ADR-0170): without routing.session_id a keyed hash of the conversation's start keeps it on its warm
+        # since 0.60.0 (ADR-0175): without routing.session_id a keyed hash of the conversation's start keeps it on its warm
         # node; per role prefix_affinity
         "prefix_affinity": None,
     },
@@ -698,7 +698,7 @@ class Config:
         self.answer_retry = m.get("answer_retry", _d("modes.answer_retry"))
         if not isinstance(self.answer_retry, bool):
             return invalid("modes.answer_retry: true or false expected")
-        # Prefix affinity (0.60.0, ADR-0170): a request without routing.session_id stays on the node whose prompt cache holds
+        # Prefix affinity (0.60.0, ADR-0175): a request without routing.session_id stays on the node whose prompt cache holds
         # its conversation's start (keyed hash, scoped by client). Off by default; per role prefix_affinity.
         self.prefix_affinity = m.get("prefix_affinity", _d("modes.prefix_affinity"))
         if not isinstance(self.prefix_affinity, bool):
@@ -866,7 +866,7 @@ class Config:
             retry = r.get("answer_retry")   # None = global modes.answer_retry (ADR-0169)
             if retry is not None and not isinstance(retry, bool):
                 return invalid(f"roles.{rname}.answer_retry: true, false or empty (global modes.answer_retry) expected")
-            prefix = r.get("prefix_affinity")   # None = global modes.prefix_affinity (ADR-0170)
+            prefix = r.get("prefix_affinity")   # None = global modes.prefix_affinity (ADR-0175)
             if prefix is not None and not isinstance(prefix, bool):
                 return invalid(f"roles.{rname}.prefix_affinity: true, false or empty (global modes.prefix_affinity) expected")
             role = {"name": rname, "exposed": exposed, "tiers": tiers,

@@ -649,7 +649,7 @@ async def handle_state(request):
                                    if request_mod.effective_caps(m) is not None},
         "limits": state.CFG.limits,
         "sessions": len(state.SESSIONS),
-        "prefix_affinities": request_mod.prefix_count(),   # ADR-0170: a count only, never the keys
+        "prefix_affinities": request_mod.prefix_count(),   # ADR-0175: a count only, never the keys
         "admission": admission.view(),
         "idempotency": ops.idem_view(),
         "cloud": cloud.view(),

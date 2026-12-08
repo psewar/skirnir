@@ -1,6 +1,7 @@
 """A GPU node: state, VRAM accounting, baseline, and `nreq` as the sole path to its Ollama."""
 
 import asyncio
+import copy
 import time
 from collections import Counter
 
@@ -189,6 +190,9 @@ class Node(Breaker):
         # the agent cannot tell. env_findings: posture.node_findings for this node (logged when they change)
         self.ollama_env = None
         self.env_findings = []
+        # Agent >= 0.40.0 (ADR-0172): the declared profile of the node's OpenAI-compatible server's last start, {"label",
+        # "args", "digest"} as far as reported and valid; None = the agent reports none (X-Skirnir-Upstream-Profile)
+        self.upstream_profile = None
         self.last_gen = None             # last warm request with enough output tokens: {"model", "tps", "ts"} (HA sensor)
         self.last_prompt = None          # last warm request with a long enough prompt: {"model", "tps", "ts"} (HA sensor)
         self.misses = 0
@@ -667,6 +671,8 @@ class Node(Breaker):
             "ollama_env": dict(self.ollama_env) if self.ollama_env is not None else None,
             "posture": [{"code": f.code, "severity": f.severity, "risk": f.risk, "text": f.text, "next_step": f.next_step}
                         for f in self.env_findings],
+            # 0.57.0 (ADR-0172): the declared configuration of the node's OpenAI-compatible server (None = not reported)
+            "upstream_profile": copy.deepcopy(self.upstream_profile),
             "upstream": ({"api": "openai", "releasable": self.upstream_releasable, "state": self.upstream_state or "answering",
                           "last_order": self.upstream_order, "fallback": self.upstream_fallback,
                           "serving": self.upstream_serving or None, "blocked": self.upstream_blocked}

@@ -63,7 +63,8 @@ und Login auf `http://127.0.0.1:21435/`.
 
 Einen einzelnen Knoten für eine Messung ruhigstellen (bis zu einer Zeit kein Entladen und kein Vorwärmen):
 `POST /admin/nodes/{fp}/quiet`, vorzeitig beendet mit `DELETE` ([ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md);
-Endpunkte in [reference.de.md](reference.de.md#schnittstellen)).
+Endpunkte in [reference.de.md](reference.de.md#schnittstellen)). Misst ein Client über den Router, gibt ihm ein Aufruf die gemessenen Modelle bis zur selben Zeit frei und stellt die
+Knoten dabei ruhig: [befristete Freigaben](configuration.de.md#befristete-freigaben-für-ein-messfenster) ([ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)).
 
 ### Einen Knoten vor einem großen Auftrag entladen
 
@@ -192,6 +193,11 @@ unbekannt, z. B. Ollama kein Kind des Agenten), und `posture`, wo `ollama_parall
 paralleler Platz auf eine Rollen-Stufe mit großem `num_ctx` auf diesem Knoten trifft; Ollama reserviert den KV-Cache dann
 einmal je Platz. Der Router loggt diesen Befund einmal, wenn er auftritt, und einmal, wenn er weg ist
 ([ADR-0162](adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).
+Auf einem Knoten mit OpenAI-kompatiblem Server zeigt dieselbe Ansicht seit Agent 0.40.0 (Router 0.57.0) `upstream_profile`:
+die Konfiguration, mit der der Server gestartet ist, soweit `tunnel.upstream_profile` des Agenten sie angibt (Label,
+aufgeführte Startargumente, Digest; `null` = nichts angegeben oder noch nicht gestartet), und die Antworten des Servers
+tragen sie als `X-Skirnir-Upstream-Profile`, sodass sich Messungen zweier Konfigurationen unterscheiden lassen
+([ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)).
 `sensor.skirnir_node_<knoten>_gen_tps` und `_prompt_tps` tragen die Erzeugungs-
 und Prompt-Rate (tok/s) der letzten warmen Anfrage auf dem Knoten, mit dem Modell als Attribut; eine Antwort unter 20 Token, ein
 Prompt unter 200 neuen Token und Benchmarks zählen nicht. Neu sind die Token, die Ollama nicht aus seinem Prompt-Cache bedient
@@ -397,6 +403,7 @@ Dateien im Zustandsordner:
 | `events.jsonl` | das Ereignis- und Entscheidungsprotokoll, das die Web-UI zeigt | nur Verlauf |
 | `requests.jsonl` | Entscheidungsbeobachtung (`decision_engine.observe_all`) | nur Beobachtungsdaten |
 | `ollama-latest.json` | zuletzt bekanntes Ollama-Release | nichts, wird neu geholt |
+| `temporary_grants.json` | die gerade laufenden befristeten Client-Freigaben, nur damit ihr Ende nach einem Absturz ins Audit-Log kommt (ADR-0173) | nichts: Freigaben werden daraus nie wiederhergestellt; nur dieser Ende-Eintrag fehlt |
 
 Die optionale Entscheidungsaufzeichnung schreibt an ihren eigenen Pfad (`decision_engine.capture.path`, Standard
 `/var/lib/skirnir-router/decisions.jsonl`), standardmässig also in den Zustandsordner.

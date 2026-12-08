@@ -165,6 +165,8 @@ READERS = [
     ("poll.py", "note_ollama_runners", "b", "heartbeat.schema.json", ""),
     ("poll.py", "note_ollama_runners", "r", "heartbeat.schema.json", "#/$defs/ollama_runners"),
     ("poll.py", "note_ollama_env", "b", "heartbeat.schema.json", ""),
+    ("poll.py", "note_upstream_profile", "b", "heartbeat.schema.json", ""),
+    ("poll.py", "note_upstream_profile", "p", "heartbeat.schema.json", "#/$defs/upstream_profile"),
     ("poll.py", "plausible_ps", "ps_entry", "ollama-state.schema.json", "#/$defs/model"),
     ("poll.py", "apply_ollama_push", "msg", "ollama-state.schema.json", ""),
     ("poll.py", "apply_ollama_push", "blocked", "ollama-state.schema.json", "#/$defs/upstream_blocked"),
@@ -446,10 +448,11 @@ class FakeAgentEndToEnd(unittest.IsolatedAsyncioTestCase):
         await self.relay_server.start_server()
         self.agent = None
 
-    def start_agent(self, gpu, unmanaged=""):
+    def start_agent(self, gpu, unmanaged="", profile=None):
         base = f"127.0.0.1:{self.relay_server.port}"
         env = {**os.environ, "FAKE_OLLAMA_MANAGED": "0" if unmanaged else "1", "FAKE_OLLAMA_PUSH": "1", "FAKE_OLLAMA_SWAP_GATE": "1",
-               "FAKE_GPU": "1" if gpu else "0", "FAKE_OLLAMA_UNMANAGED_REASON": unmanaged}
+               "FAKE_GPU": "1" if gpu else "0", "FAKE_OLLAMA_UNMANAGED_REASON": unmanaged,
+               "FAKE_UPSTREAM_PROFILE": json.dumps(profile) if profile is not None else ""}
         self.agent = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_agent.py"), f"ws://{base}", "synthetic-node",
                                        f"http://{base}", os.path.join(self.tmp, "agent.key")],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
@@ -468,6 +471,16 @@ class FakeAgentEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.start_agent(gpu=True)
         node = await self.conversation()
         self.assertTrue(node.gpu_present)
+
+    async def test_an_upstream_profile_passes_the_strict_relay_and_reaches_the_node(self):
+        # agent 0.40.0 (ADR-0172): the declared profile of the OpenAI-compatible server, checked against the schema in
+        # the relay and kept by the router as reported
+        profile = {"label": "experts-12", "args": {"--cache-type-k": None, "--flash-attn": "", "--n-cpu-moe": "12"},
+                   "digest": "3f2a9c1b7d4e5f60"}
+        self.start_agent(gpu=True, profile=profile)
+        node = await self.conversation()
+        self.assertEqual(node.upstream_profile, profile)
+        self.assertEqual(node.implausible_fields, [])
 
     async def test_a_node_without_a_gpu_speaks_the_specified_protocol(self):
         # facts gpu_present false, heartbeats without GPU values (agent 0.36.0, ADR-0102); and an agent that reports why it

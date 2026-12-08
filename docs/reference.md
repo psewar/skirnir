@@ -11,7 +11,7 @@
 | **11434 `/v1/messages`** | Anthropic Messages API: `POST /v1/messages` (streaming and not), `POST /v1/messages/count_tokens`; `GET /v1/models` answers in Anthropic form when the request carries `anthropic-version`. Translated to `/api/chat` like `/v1`, see [Anthropic clients](clients.md#anthropic-clients-claude-code). | Claude Code, Anthropic SDKs |
 | **11434 `/rerank`, `/info`** | Optional TEI-compatible reranking on a GPU node through the agent tunnel (off by default, client right `rerank`), see [rerank endpoint](#optional-rerank-endpoint). | Memory services |
 | **11434 `/v1/skirnir/…`** | Optional session and memory APIs, off by default ([below](#optional-persistent-session-api)). | Agent frameworks |
-| **11435** | Web UI (`/`), `GET /admin/state`, `GET/PUT /admin/config`, `GET /admin/roles` (role → model@context, read only, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)), `POST /admin/try`, `/admin/loadtest`, `/admin/measure`, `/admin/bench`, `/admin/decide`, `GET /admin/decision`, `/admin/usage`, `/admin/ha`, `/admin/problems` (active problems as records, [operations.md](operations.md#problems)), `/admin/nodes` (`POST`/`DELETE /admin/nodes/{fp}/quiet`: quiet one node for a measurement, no unloading or prewarming until a given time, [ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md); `POST /admin/nodes/{fp}/unload`: unload everything on one node and answer once its agent reports Ollama's runner memory released, [operations.md](operations.md#unloading-a-node-before-a-large-job), [ADR-0149](adr/0149-an-admin-unload-answers-once-the-runner-memory-is-released.md)), `/admin/clients`, `GET /metrics`. Basic Auth (PBKDF2 hashes in the configuration, a verified pair is cached for 10 min). Every non-GET request to `/admin/*` also needs the header `X-Skirnir-UI: 1` (CSRF protection, [ADR-0042](adr/0042-admin-writes-require-a-custom-header.md); the web UI sends it). Default listener `127.0.0.1:11435`; set `control_listen` for remote agents and browsers ([ADR-0040](adr/0040-authentication-fails-closed-control-port-on-loopback-by-default.md)). Without `control_auth.users` the port answers 503, also on loopback; unauthenticated loopback access only with `control_auth.allow_unauthenticated_loopback: true` for development ([ADR-0053](adr/0053-control-port-requires-users-even-on-loopback.md)). TLS with `control_tls`. With `router.admin_networks` only the listed networks reach this part, while `/v1/` stays open to the agents ([ADR-0143](adr/0143-the-admin-part-of-the-control-port-answers-only-configured-networks.md)). | Browser, scripts, Prometheus |
+| **11435** | Web UI (`/`), `GET /admin/state`, `GET/PUT /admin/config`, `GET /admin/roles` (role → model@context, read only, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)), `POST /admin/try`, `/admin/loadtest`, `/admin/measure`, `/admin/bench`, `/admin/decide`, `GET /admin/decision`, `/admin/usage`, `/admin/ha`, `/admin/problems` (active problems as records, [operations.md](operations.md#problems)), `/admin/nodes` (`POST`/`DELETE /admin/nodes/{fp}/quiet`: quiet one node for a measurement, no unloading or prewarming until a given time, [ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md); `POST /admin/nodes/{fp}/unload`: unload everything on one node and answer once its agent reports Ollama's runner memory released, [operations.md](operations.md#unloading-a-node-before-a-large-job), [ADR-0149](adr/0149-an-admin-unload-answers-once-the-runner-memory-is-released.md)), `/admin/clients` (`POST`/`DELETE /admin/clients/{name}/temporary-grant`: concrete models for a client until a given time, with the quiet of the measured nodes, [configuration.md](configuration.md#temporary-grants-for-a-measuring-window), [ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)), `GET /metrics`. Basic Auth (PBKDF2 hashes in the configuration, a verified pair is cached for 10 min). Every non-GET request to `/admin/*` also needs the header `X-Skirnir-UI: 1` (CSRF protection, [ADR-0042](adr/0042-admin-writes-require-a-custom-header.md); the web UI sends it). Default listener `127.0.0.1:11435`; set `control_listen` for remote agents and browsers ([ADR-0040](adr/0040-authentication-fails-closed-control-port-on-loopback-by-default.md)). Without `control_auth.users` the port answers 503, also on loopback; unauthenticated loopback access only with `control_auth.allow_unauthenticated_loopback: true` for development ([ADR-0053](adr/0053-control-port-requires-users-even-on-loopback.md)). TLS with `control_tls`. With `router.admin_networks` only the listed networks reach this part, while `/v1/` stays open to the agents ([ADR-0143](adr/0143-the-admin-part-of-the-control-port-answers-only-configured-networks.md)). | Browser, scripts, Prometheus |
 | **11435 `/v1/tunnel`** | WebSocket from the agent: login with an Ed25519 signature over a challenge, heartbeat, configuration package, all Ollama calls as multiplexed streams (REQ/RESP/DATA/END/ERR/CANCEL). Specified in [protocol.md](protocol.md) with JSON Schemas in `docs/protocol/`. | Agent → router |
 | MQTT 8883 | Discovery and states for Home Assistant (TLS, password from `secrets.env`). | Router → broker |
 
@@ -40,6 +40,12 @@ values the router loads the model alone at each context and writes the real use 
 integers from 2048 to 1048576). So a candidate is measured where a role would run it, without a temporary role. The
 answer names the contexts. A node without GPU values is measured by `/api/ps` at 8k and 32k only; with `contexts` it is
 refused (409).
+
+Measurement and benchmark speak Ollama's API, so they run only where a node serves the model with Ollama
+([ADR-0170](adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md), router 0.55.1). A model
+that only an OpenAI-compatible server has is refused with **409** and `reason: "openai_upstream"` plus the names in
+`nodes`, before anything is unloaded. This includes the held server's models while the standby Ollama serves. Where an
+Ollama node also has the model, the run goes there, also when a server node has the larger card.
 
 **Roles** (`GET /admin/roles`, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)): `{version, roles}`, where `roles` has the shape of `roles` in
 `GET /admin/config` reduced to `exposed_as` and, per tier in order, `model`, `num_ctx` and `cloud` for a cloud tier. No
@@ -166,6 +172,37 @@ the model is loaded, up to three minutes. The agent reports the server as *held*
 its Home Assistant device takes loaded models and GPU memory from that report. Without `upstream_child` a busy node keeps
 its model and is only skipped.
 
+**Which configuration the server runs** (agent 0.40.0, router 0.57.0,
+[ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)): the same server can run with an expert budget or with all
+experts, another context or cache type, and no answer says which. With `tunnel.upstream_profile` the agent reports what
+you declare, and every answer of the server carries it as `X-Skirnir-Upstream-Profile` ([clients](clients.md)):
+
+```yaml
+tunnel:
+  upstream_child: strata
+  upstream_profile:                      # off without the block; {} = the digest alone
+    label: experts-12                    # your name for this configuration
+    args:                                # start arguments of the child whose values are reported,
+      --n-cpu-moe: number                #   each with the kind of its value
+      --flash-attn: [on, off, auto]      #   only one of these values
+      --no-mmap: flag                    #   given without a value
+    run_files: ['D:\models\strata\run.yaml']   # content counts into the digest, never leaves the node
+```
+
+`args` maps up to 16 names (`-x` or `--name`) to the kind of value each may report: `number` (`12`, `-1`, `0.95`),
+`flag` (given without a value) or a list of 1 to 16 allowed values. The agent reads the values from the child's `args`
+(`--name value` or `--name=value`, the last one counts; `""` = the flag is given, `null` = not given); only a value of its
+declared kind leaves the node, so a short secret under an innocent-looking name is refused unless it is a number. `run_files` takes up to 8 absolute
+paths of files of at most 1 MiB. The digest is an HMAC over the child's command, arguments, `env` and those files, keyed
+with a secret derived from the agent's identity: it changes with every change of the configuration, also when you forget
+the label, and reveals nothing. **The configuration does not load** when a value is not of its declared kind (a word not in
+the list, a number or a word given without a value, a flag given one), when a label or value is longer than 64 characters,
+holds anything but `A-Z a-z 0-9 . _ , : + = * -` (a slash, backslash, space or quote: a path, URL or address) or a run of
+more than 24 letters and digits (a key or token), or when a listed name names a secret, path or address (`--api-key`,
+`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): that would leave the node. The error names the field, never the refused
+value. Leave such a name out and say what matters in the label. Declare an option that takes no value as `flag`: the
+element after it is then the server's next argument, not its value.
+
 **Standby Ollama during a game** (router 0.12.0, agent 0.23.0): while the server is held, the node has nothing to serve,
 not even a small `busy_ok` model such as the voice assistant's. With `tunnel.upstream_fallback` the agent starts an Ollama
 child in its place once the server has stopped and sends the tunnel's requests there:
@@ -241,6 +278,13 @@ serve with ✕.
 The hold stops the server at once, so since router 0.16.4 a switching request first waits until no answer is running on
 the server (an agent's tool calls leave such gaps), at most for its priority's wait budget (`modes.admission`). If no gap
 comes, it gets 503 with the reason code `server_busy` and `Retry-After` 30 s.
+Since router 0.59.0 ([ADR-0174](adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md)) the router also does
+not hold a server while the agent reports it starting and lists none of its models. Until the server's first answer
+the agent may not know its models, and a server held then would list none, so no request could release it again. This
+happens on an agent's first start, before it has written `upstream.json`. A start after a release keeps the models
+listed and is held as before. A switching request waits until the server answers, within the same wait
+budget. If the budget runs out first, the request gets 503 with the reason code `server_starting` and `Retry-After` 30 s.
+The journal records the wait as `wait_server_start`.
 
 **Only in a window or on request** (router 0.16.0, `modes.upstream_window`, off by default): such a server takes most of
 the card. With the window on, the router keeps it for the hours you set, for example 01:00 to 07:00 for unattended jobs at

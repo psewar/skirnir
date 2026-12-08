@@ -24,6 +24,11 @@ What the router does differently for such a node:
   (digest "openai:<id>"). The node is an Ollama node meanwhile (`speaks_openai` false: poll, unload and busy_ok models as
   usual); only a request for the server's model goes the OpenAI way (`serves_openai`) and releases it, and prewarm
   releases it instead of loading anything into the standby. The agent stops the standby before the server starts.
+- No hold while the server is starting with its models unknown (router 0.59.0, ADR-0174): the agent learns the
+  server's models from its first /v1/models answer and keeps listing them while it is held or starting again. A hold
+  before that answer left them unknown (an agent start without remembered models), and no request could name the model
+  to release it again. `order` refuses such a hold; `ensure_standby` and the request path (proxy.switch_wait) wait until
+  the server answers (hold_waits_for). A start after a release lists the server's models, so a hold is not held up.
 """
 
 import asyncio
@@ -40,14 +45,38 @@ CHAT_PATH = "/v1/chat/completions"
 EMBED_PATH = "/v1/embeddings"
 MODELS_PATH = "/v1/models"
 HELD, STARTING = "held", "starting"      # agent report OLLAMA.upstream_state
+ANSWERING = "answering"   # hold_waits_for: requests run on the server (0.16.4)
 SERVING_OLLAMA = nodes.openai_node_serving_ollama   # agent report OLLAMA.serving: the standby Ollama stands in (agent 0.23.0)
 START_WAIT_S = 180   # how long a request waits for a released server; a large model loads in ~25-60 s (Strata, 2026-10-23)
 
 
+def models_unknown(node):
+    """The agent reports the server starting and lists none of its models (digest "openai:<id>"): an agent start without
+    remembered models, before the server's first answer (router 0.59.0, ADR-0174). Held now, they would stay unknown. A
+    start after a release keeps listing the models the agent saw before, so it is not this case."""
+    return node.upstream_state == STARTING and not any((d or "").startswith("openai:") for d in node.digest_of.values())
+
+
+def hold_waits_for(node):
+    """What a hold of the node's server has to wait for now, as a fact: STARTING - the agent reports the server starting
+    and has not seen its models yet (models_unknown; router 0.59.0, ADR-0174: held now, they could stay unknown);
+    ANSWERING - answers run on the server, and the hold would break them off (0.16.4, ADR-0036); None - nothing."""
+    if models_unknown(node):
+        return STARTING
+    if node.server_inflight():
+        return ANSWERING
+    return None
+
+
 async def order(node, what, reason):
     """Send "hold" or "release" to the node's agent. False if this node cannot (no tunnel, agent without the fact
-    upstream_release). The agent ignores a repeated order, so sending again while its report lags is harmless."""
+    upstream_release) or, for a hold, while the server is starting with its models unknown (models_unknown, ADR-0174;
+    the callers wait for it or try again on their next check). The agent ignores a repeated order, so sending again while
+    its report lags is harmless."""
     if not node.upstream_releasable or node.tunnel is None:
+        return False
+    if what == "hold" and models_unknown(node):
+        log.info("node %s: no upstream-hold while the server is starting and its models are unknown (%s)", node.name, reason)
         return False
     from .registry import send_ctl   # registry imports poll, which imports this module
     await send_ctl(node.tunnel, {"t": f"upstream-{what}"})
@@ -94,11 +123,12 @@ async def ensure_loaded(node, model, timeout_s=START_WAIT_S):
     return False
 
 
-async def wait_for_server_gap(node, deadline):
-    """Router 0.16.4: wait until no request runs on the node's server (node.server_inflight) before holding it for the
-    standby. The hold stops the server at once and broke off running answers: on 2026-10-24 a memory write's request for
-    an Ollama model cut an overnight agent's stream after 5.8 s. True = gap, False = deadline or offline."""
-    while node.server_inflight():
+async def wait_until_holdable(node, deadline):
+    """Wait until the node's server may be held for the standby (hold_waits_for is None). Router 0.16.4: no request runs
+    on it - the hold stops the server at once and broke off running answers (2026-10-24: a memory write's request for an
+    Ollama model cut an overnight agent's stream after 5.8 s). Router 0.59.0 (ADR-0174): it has answered since its start,
+    so the agent knows its models and keeps them listed while it is held. True = holdable, False = deadline or offline."""
+    while hold_waits_for(node) is not None:
         if time.time() >= deadline or node.state == "offline":
             return False
         await asyncio.sleep(0.5)
@@ -111,9 +141,11 @@ async def ensure_standby(node, model, timeout_s=START_WAIT_S):
     request for the server's model, or prewarm once the node is idle or free again, releases the server. False = not
     serving in time or the hold could not be sent (next candidate)."""
     # 0.16.4: the hold stops the server at once; a request that started on it after the proxy found the gap would be
-    # broken off.
-    if not await wait_for_server_gap(node, time.time() + timeout_s):
-        log.info("node %s: server still answering %d request(s) - no hold for %s", node.name, node.server_inflight(), model)
+    # broken off. 0.59.0 (ADR-0174): nor while the server is starting - held before its first answer, its models stay
+    # unknown to the agent and no request could release it again.
+    if not await wait_until_holdable(node, time.time() + timeout_s):
+        log.info("node %s: server %s - no hold for %s", node.name,
+                 "still starting" if hold_waits_for(node) == STARTING else f"answering {node.server_inflight()} request(s)", model)
         return False
     if not await order(node, "hold", f"request {model}"):
         return False

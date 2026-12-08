@@ -94,6 +94,8 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	if a.id, err = loadOrCreateIdentity(cfg.Identity.Dir, log); err != nil {
 		return nil, err
 	}
+	// ADR-0172: the upstream profile's digest is keyed with a secret of this node, derived from its identity
+	sup.profile = newUpstreamProfiler(cfg.Tunnel, cfg.Children, a.id.derivedKey("upstream_profile digest"))
 	if p, err := loadProvision(cfg.Identity.Dir); err == nil {
 		a.prov = p
 	}

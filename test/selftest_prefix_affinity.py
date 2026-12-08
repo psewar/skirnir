@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (router 0.60.0, ADR-0170): node affinity derived from the conversation's prefix when no session id is sent.
+"""Self-test (router 0.60.0, ADR-0175): node affinity derived from the conversation's prefix when no session id is sent.
 
 Until router 0.60.0 a conversation stayed on the warm node, whose prompt cache holds its start, only when the client sent
 `routing.session_id`. With `prefix_affinity` on for a role, a chat without it is remembered under a keyed hash (HMAC with a
