@@ -2,117 +2,17 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "837643aac18732cca4b51ae7a6da1afde0d5d172",
- "change_digest": "da970f62ab3519b64b6e3d3bdcad87a590fd052d739c0f3a01c84f846e8e9d92",
- "summary": "Router 0.62.1: every remaining number check that called math.isfinite directly now uses values.finite (router 0.62.0), which refuses an integer beyond the float range instead of raising OverflowError. Traced each site to its input and caller: configuration validators (operator YAML: hindsight, privacy_check, rerank, session_store, wakers), the unload request (control API), the reranker's answer from a node (tunnel), a decision service's probabilities, a requested JSON Schema's numeric bounds (client request, answer check) and the persistence check of a managed session's upstream message. Each check keeps its range; only the refusal of such an integer changes. No new route, configuration key, protocol field, dependency, ADR or CI step. New guard: selftest_control_flow_rest.py fails when router code other than values.py calls isfinite.",
+ "base_sha": "374fca8a5892e3d8d9d6342b5aa45ef7d93f9859",
+ "change_digest": "6d7a547faebf8533eadadfbbb452f42ac100885e4f1ee2439871f7ef250a657f",
  "reviewed_paths": [
   "CHANGELOG.md",
-  "design/routing-algorithm.md",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/context_manager.py",
-  "router/skirnir_router/decision/base.py",
-  "router/skirnir_router/memory_config.py",
-  "router/skirnir_router/privacy.py",
-  "router/skirnir_router/quality_probes.py",
-  "router/skirnir_router/rerank.py",
-  "router/skirnir_router/rerank_config.py",
-  "router/skirnir_router/schema_check.py",
-  "router/skirnir_router/session_config.py",
-  "router/skirnir_router/unload.py",
-  "router/skirnir_router/waker_config.py",
-  "test/selftest_answer_retry.py",
-  "test/selftest_context.py",
-  "test/selftest_control_flow_rest.py",
-  "test/selftest_memory.py",
-  "test/selftest_ollama_runners.py",
-  "test/selftest_privacy_check.py",
-  "test/selftest_rerank.py",
-  "test/selftest_sessions.py",
-  "test/selftest_wakers.py",
-  "router/skirnir_router/values.py",
-  "router/skirnir_router/config.py",
-  "router/skirnir_router/answer_check.py",
-  "router/skirnir_router/managed.py",
-  "router/skirnir_router/decision/jevlike.py",
-  "router/skirnir_router/decision/tfidf.py",
-  "router/skirnir_router/decision/rules.py",
-  "docs/adr/0171-a-structured-answer-is-checked-against-its-format.md"
+  "docs/security/reviews/current.json"
  ],
- "boundaries": [
-  "B1",
-  "B2",
-  "B3",
-  "B4",
-  "B9"
- ],
- "risk_ids": [
-  "TM-07",
-  "TM-08"
- ],
- "findings": [
-  {
-   "id": "SR-FIN-01",
-   "disposition": "fixed",
-   "evidence": "operator configuration (B9): router.hindsight.timeout_s and recall_min_score, router.cloud.privacy_check.timeout_s, router.rerank.timeout_s, router.session_store.timeout_s and router.wakers.<name>.timeout_s set to 10**400 stopped router.py --check with OverflowError (run against the unfixed code); the previous record listed this as a limitation",
-   "resolution": "values.finite before the range check; each configuration now gets its validator's message (verified with router.py --check); rejected-case tests in selftest_memory, selftest_privacy_check, selftest_rerank, selftest_sessions and selftest_wakers"
-  },
-  {
-   "id": "SR-FIN-02",
-   "disposition": "fixed",
-   "evidence": "reranker answer via the tunnel (B3, TM-07: replies are assertions of that host): a score that is an integer beyond the float range raised OverflowError in rerank.check_scores, outside the Problem path",
-   "resolution": "refused as upstream_invalid like NaN; new 'huge' answer mode in selftest_rerank.py, no second attempt"
-  },
-  {
-   "id": "SR-FIN-03",
-   "disposition": "fixed",
-   "evidence": "decision service answer (B3): decision.base.normalize raised OverflowError on such a probability, after jevlike's network boundary, so the routing decision raised instead of failing over",
-   "resolution": "normalize returns {} and the engine fails over (engine_failed); check in selftest_control_flow_rest.py"
-  },
-  {
-   "id": "SR-FIN-04",
-   "disposition": "fixed",
-   "evidence": "control API (B2, TM-08): timeout_s of the unload request as such an integer raised OverflowError in unload.parse_timeout instead of returning 400",
-   "resolution": "400 with the usual message; check in selftest_ollama_runners.py"
-  },
-  {
-   "id": "SR-FIN-05",
-   "disposition": "fixed",
-   "evidence": "client request (B1, TM-08): a requested JSON Schema with minimum/maximum/exclusive* as such an integer raised OverflowError in schema_check after inference, so the client's own answer failed in the answer check",
-   "resolution": "such a bound is not judged, consistent with ADR-0171 (a rule it cannot read never fails an answer); a value of that size against an ordinary bound is still judged exactly; check in selftest_answer_retry.py. Not judging a bound only skips a retry; it bypasses no control"
-  },
-  {
-   "id": "SR-FIN-06",
-   "disposition": "fixed",
-   "evidence": "managed session (B3 to B4): an upstream message carrying such an integer passed persistable and was stored, although readers that take JSON numbers as floats (Go, JavaScript) cannot hold it when the history is sent again or shown",
-   "resolution": "persistable refuses it, AssistantCapture returns 502 before anything is stored, like NaN; an integer a float holds (2**64) is still kept; checks in selftest_context.py"
-  }
- ],
+ "risk_ids": [],
+ "boundaries": [],
+ "summary": "Documentation only, release preparation for router 0.62.1 / agent 0.41.0 (tag v0.67.1): the nine changelog rows written as 'vX (unreleased)' (v0.60.1, v0.61.0 to v0.67.0, v0.67.1) take the table's link form like every earlier row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only public release URLs of this repository.",
+ "findings": [],
  "tests": [
-  {
-   "command": "python test/selftest_memory.py ; selftest_privacy_check.py ; selftest_rerank.py ; selftest_sessions.py ; selftest_wakers.py ; selftest_ollama_runners.py ; selftest_context.py ; selftest_control_flow_rest.py ; selftest_answer_retry.py",
-   "result": "passed",
-   "evidence": "all pass with the fix; with the router changes reverted (tests kept) all nine fail, with OverflowError or the new FAIL lines. Mutation: the old unload.py alone makes the new isfinite scan in selftest_control_flow_rest.py FAIL"
-  },
-  {
-   "command": "python router/router.py --check <example configuration with one value set to 10**400> --pure",
-   "result": "passed",
-   "evidence": "six variants (hindsight timeout_s and recall_min_score, privacy_check, rerank, session_store, wakers): OverflowError before, the validator's message after"
-  },
-  {
-   "command": "every 'run: python test/... / tools/...' command of .github/workflows/*.yml except run_tests.py, lock_requirements.py outdated/verify-pypi (network) and integration_live_memory.py (live backend)",
-   "result": "passed",
-   "evidence": "120 commands, 0 failed (Python 3.12, Windows), among them check_adr_index, check_pinned_references, lock_requirements check, check_training_data, selftest_security and the SQLite store integrations"
-  },
-  {
-   "command": "python test/run_tests.py",
-   "result": "passed",
-   "evidence": "passed: 0 failures, 346 PASS lines (Windows, loopback ports)"
-  },
-  {
-   "command": "ruff check . ; python test/check_control_flow.py",
-   "result": "passed",
-   "evidence": "All checks passed; control flow ok: 0 legacy findings"
-  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
@@ -125,9 +25,6 @@
   }
  ],
  "limitations": [
-  "Not run against real models, providers, agents or decision services; all inputs are synthetic.",
-  "Local runs used Python 3.12 on Windows; CI's container job runs the router self-tests on Python 3.15. The new tests depend on no interpreter limit (10**400 has 401 digits, far below the int string limit).",
-  "The PostgreSQL session-store integrations were skipped locally (no disposable database); persistable runs before either store and the store code is unchanged.",
-  "Not fixed here, pre-existing and separate: config.py converts the plain router.* scalars (request_timeout_s, ollama_poll_s, heartbeat_stale_s, session_affinity_ttl_s and others) with bare float()/int() without a type check, so a text or an integer beyond the float range there still stops the configuration load with a traceback (verified for four keys). Operator input; left for a separate pull request."
+  "Scope is nine table cells of CHANGELOG.md; nothing else was reviewed for this change."
  ]
 }
