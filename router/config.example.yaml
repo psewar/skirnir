@@ -336,7 +336,7 @@ modes:
   # X-Skirnir-Answer-Check / X-Skirnir-Retry, journal answer_retry. Off = the previous behaviour. Per role: roles.<r>.answer_retry.
   answer_retry: false
   # Prefix affinity (router 0.60.0, ADR-0170): a chat without routing.session_id stays on the warm node that served its start
-  # (the messages up to the first user message), so that node's prompt cache is reused. Only a keyed hash per client is kept,
+  # (the messages up to and including the first user message), so that node's prompt cache is reused. Only a keyed hash per client is kept,
   # no content; same expiry as router.session_affinity_ttl_s. Off = the previous behaviour. Per role: roles.<r>.prefix_affinity.
   prefix_affinity: false
   # Rang-1-Modelle vorladen, wenn ein Knoten (wieder) frei wird, sonst bleibt die Liste nach dem Spielen beim Kleinmodell haengen

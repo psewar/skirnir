@@ -28,7 +28,7 @@ from aiohttp.test_utils import make_mocked_request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "router"))
-from skirnir_router import admin, cloud, config, metrics, nodes, proxy, request, scheduler, settings, state  # noqa: E402
+from skirnir_router import admin, cloud, config, metrics, nodes, perf, proxy, request, scheduler, settings, state  # noqa: E402
 from skirnir_router.common import ollama_error  # noqa: E402
 from skirnir_router.outcome import failed  # noqa: E402
 
@@ -298,6 +298,45 @@ cpick = scheduler.choose(ROLE, TIERS, None, time.time(), (), ctx_req)
 check("context fit: a tier too small for the prompt stays out even when the conversation was there",
       cpick[0] == 0 and cpick[1]["model"] == BIG, f"{cpick[0]}")
 check("a selection without a request (views: /metrics, HA) is unchanged", scheduler.choose(ROLE, TIERS, None, time.time()) is not None)
+
+# Review fixes: the remembered node never forces a reload, and never wins against the selection's own signals
+a, b = fleet()
+state.PREFIX_AFFINITY.clear()
+request.remember_prefix(key1, "gpu-b", BIG)
+for lc, takes in ((8192, False), (16384, False), (65536, False), (32768, True)):
+    b.loaded_context = (lambda value: (lambda model: value if model == BIG else None))(lc)
+    pick, req = choose(key1)
+    out, sent_ctx = proxy._backend_body(chat(TURN2), ROLE, pick[1], pick[2], pick[3])
+    if takes:
+        check(f"loaded with {lc} on gpu-b, the tier asks {BIG_TIER['num_ctx']}: gpu-b serves without a reload "
+              f"(num_ctx {sent_ctx})", pick[3] is b and req.reason == "affinity" and sent_ctx == lc, f"{pick[3].name} {sent_ctx}")
+    else:
+        check(f"rejected: loaded with {lc} on gpu-b, the tier asks {BIG_TIER['num_ctx']}: a reload -> the selection's node",
+              pick[3] is a and req.reason != "affinity", f"{pick[3].name} {req.reason}")
+del b.loaded_context
+guard = dict(state.CFG.gpu_guard)
+state.CFG.gpu_guard["enabled"] = True
+for gs in ("high_load", "throttled"):
+    b.guard_state = (lambda value: (lambda: value))(gs)
+    pick, req = choose(key1)
+    check(f"rejected: the GPU guard reports {gs} on the remembered node -> the selection's node",
+          pick[3] is a and req.reason != "affinity", f"{pick[3].name} {req.reason}")
+del b.guard_state
+state.CFG.gpu_guard.clear()
+state.CFG.gpu_guard.update(guard)
+b.breaker = "half_open"
+pick, req = choose(key1)
+check("rejected: the breaker probes the remembered node -> the selection's node", pick[3] is a and req.reason != "affinity",
+      f"{pick[3].name} {req.reason}")
+b.breaker = "closed"
+real_error_rate = perf.error_rate
+perf.error_rate = lambda model, name: 0.25 if name == "gpu-b" else 0.0
+pick, req = choose(key1)
+perf.error_rate = real_error_rate
+check("rejected: the model failed on the remembered node recently -> the selection's node",
+      pick[3] is a and req.reason != "affinity", f"{pick[3].name} {req.reason}")
+pick, req = choose(key1)
+check("all clear again: the remembered node serves", pick[3] is b and req.reason == "affinity", f"{pick[3].name} {req.reason}")
 
 # --- 4) Through the whole request path -----------------------------------------------------------------------------------
 LOGS = []

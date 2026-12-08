@@ -179,7 +179,8 @@ roles:
   ([clients.md](clients.md#the-routing-block)); most agent clients and SDKs send no session id. With prefix affinity on,
   the router recognises a chat by its start, the messages up to and including the first user message, and keeps it on
   the node that served it: when the tier the selection chose has the same model, that node is a candidate for it, holds
-  the model warm and has a free slot, it serves. The tier stays the one the role's order and its rules choose, and a
+  the model warm at a context the request can use without a reload, has a free slot and is not steered away from by the
+  selection (GPU guard high load or throttling, a breaker probe, recent errors), it serves. The tier stays the one the role's order and its rules choose, and a
   request never waits for a busy warm node; then the selection's own node serves. A changed system prompt or first
   message is a new conversation. An explicit `session_id` wins.
 

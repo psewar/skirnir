@@ -277,6 +277,8 @@ _prefix_node((i, tier, ctx, node), per_tier, req):
     keep the pick when: tier is cloud, no aff, aff.model != tier.model,
                         aff.node not among tier i's candidates (offline, draining, breaker, already tried),
                         model not loaded there, or admission.saturated(aff.node, model)   # never wait for the cache
+                        or loaded at a context the request cannot use as it is (reload)  # the cache would be lost
+                        or GPU guard high_load/throttled, breaker half_open, recent errors # the selection's own signals
     else (i, tier, ctx, aff.node), req.reason = affinity                               # same tier, other node
 
 _Relay._begin():                                     # the node that starts serving

@@ -185,8 +185,9 @@ roles:
   bleibt auf diesem Knoten ([clients.de.md](clients.de.md#der-routing-block)); die meisten Agenten-Clients und SDKs
   schicken keine Sitzungs-ID. Mit der Präfix-Affinität erkennt der Router einen Chat an seinem Anfang, den Nachrichten bis
   einschließlich der ersten Nutzernachricht, und hält ihn auf dem Knoten, der ihn bedient hat: Hat die Stufe, die die
-  Auswahl gewählt hat, dasselbe Modell, ist dieser Knoten ein Kandidat dafür, hält er das Modell warm und hat er einen
-  freien Platz, bedient er. Die Stufe bleibt die, die die Reihenfolge der Rolle und ihre Regeln wählen, und eine Anfrage
+  Auswahl gewählt hat, dasselbe Modell, ist dieser Knoten ein Kandidat dafür, hält er das Modell warm mit einem Kontext,
+  den die Anfrage ohne Neuladen nutzen kann, hat er einen freien Platz und spricht kein Signal der Auswahl gegen ihn
+  (GPU-Schutz unter Hochlast oder gedrosselt, ein Breaker-Versuch, frische Fehler), bedient er. Die Stufe bleibt die, die die Reihenfolge der Rolle und ihre Regeln wählen, und eine Anfrage
   wartet nie auf einen belegten warmen Knoten; dann bedient der Knoten der Auswahl. Ein geänderter Systemprompt oder eine
   andere erste Nachricht ist ein neues Gespräch. Eine ausdrückliche `session_id` geht vor.
 

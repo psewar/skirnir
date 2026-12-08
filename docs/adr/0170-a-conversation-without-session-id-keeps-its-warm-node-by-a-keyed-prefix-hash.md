@@ -68,8 +68,12 @@ How the key is formed and scoped:
 
 How it interacts with the selection:
 
-* **The remembered node serves the tier the selection chose, if it holds that tier's model warm, is a candidate and has a
-  free slot.**
+* **The remembered node serves the tier the selection chose, if it holds that tier's model warm with a context the request
+  can use without a reload, is a candidate, has a free slot, and none of the selection's signals speaks against it.**
+* **The same, without the context and signal checks.** Rejected (found in review before the merge): a node warm at
+  another context reloads the model for the request, which throws away the cache the affinity keeps, and a node the GPU
+  guard reports under high load or throttled, whose breaker probes or whose model failed recently, would serve every
+  turn of the conversation against the selection's own judgement. Both made a request slower than the selection would.
 * **Like the session id: the first tier whose model is the remembered one, on the remembered node if warm.** Rejected
   for a derived affinity: a conversation that once fell to a later tier (the first was busy) would stay there for as long
   as it is active, against the role's order, without the client asking for it.
@@ -103,8 +107,11 @@ which model answers.
   order). The key object's printed form leaves the hash out, so a stray log line cannot show it.
 * **Selection.** The selection runs as before over the tiers the request may use (requirements, `prefer`, context fit,
   the answer retry's blocked tiers, canary). If the chosen tier is local, its model is the remembered model, and the
-  remembered node is a candidate for it (not offline, draining, failing or already tried), holds the model warm and has
-  a free slot, that node serves; the routing record's `reason` is `affinity`. Otherwise the selection's own node serves.
+  remembered node is a candidate for it (not offline, draining, failing or already tried), holds the model warm with a
+  context the request can use as it is (the request's context up to the tier's `num_ctx`, as `proxy._backend_body`
+  reuses it; otherwise Ollama would reload), has a free slot, and none of the selection's signals speaks against it
+  (the GPU guard's `high_load` or `throttled`, a breaker probing, recent errors of the model there), that node serves;
+  the routing record's `reason` is `affinity`. Otherwise the selection's own node serves.
   The derived affinity never changes the tier and never makes the request wait.
 * **Explicit session id wins.** With `routing.session_id` no key is derived; the session affinity decides as before.
 * **Facts.** The `routing` block and the journal's `route` entry carry `affinity: "prefix"` when the key was derived;
@@ -135,7 +142,8 @@ which model answers.
 explicit session id, managed session, no client identity, `/api/generate`, embeddings, no user message); later turns
 give the same key, a changed system prompt, another first message or another client a different one; expiry, front
 expiry, the bound per client (one client cannot push out another's entries); the selection keeps the tier and takes the
-remembered node only when it is a warm candidate with a free slot; through the whole request path the same prefix goes
+remembered node only when it is a warm candidate with a free slot, loaded at a context it can use without a reload,
+and not under the GPU guard's high load or throttling, a breaker probe or recent errors; through the whole request path the same prefix goes
 to the same warm node, another client gets no affinity from it, the switch off changes nothing, an explicit session id
 wins, the answer retry's tier and a cloud tier are not remembered, concrete models take no part; no content and no hash
 in logs, headers, bodies, journal or metrics; default off, the per-role override both ways, invalid values refused, the
