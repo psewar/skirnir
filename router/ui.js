@@ -288,6 +288,19 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "Notiz": "Note",
   "+ Client anlegen & Secret erzeugen": "+ create client & generate secret",
   "Den Client {n} gibt es nicht (mehr).": "The client {n} does not exist (any more).",
+  "Alle Clients →": "All clients →",
+  "Ändern: Client anklicken": "To change one, open the client",
+  "Grenzen": "Limits",
+  "zuletzt gesehen": "Last seen",
+  "Standard": "default",
+  "Modelle: {m}": "Models: {m}",
+  "Budget {b}": "budget {b}",
+  "{n}/min": "{n}/min",
+  "{n} gleichzeitig": "{n} at once",
+  "max. {n} MiB": "max {n} MiB",
+  "Priorität bis {p}": "priority up to {p}",
+  "Entscheidungen zu diesem Client →": "Decisions for this client →",
+  "Interner Client des Routers: keine Einstellungen.": "Internal client of the router: no settings.",
   "keine Clients konfiguriert (client_auth.clients)": "no clients configured (client_auth.clients)",
   "noch nie gesehen": "never seen",
   "Start-Zufall im Speicher": "random at start, in memory only",
@@ -1328,13 +1341,62 @@ function viewTry() {
   ];
 }
 
-// ---- clients ----
+// ---- clients: a table to compare them, the client view to edit one (ADR-0178) ----
 const NEW_TOKENS = {};   // client -> secret shown once (only in this page's memory)
 const isClientPath = p => p.startsWith('router.client_auth.clients.');
-function viewClients(target) {
+const clientPrefix = name => `router.client_auth.clients.${name}.`;
+const clientItems = name => ((CFG.settings || {}).items || []).filter(it => it.group === 'Clients' && it.entity === name);
+const clientPending = name => Object.keys(SET_CHANGES).some(p => p.startsWith(clientPrefix(name)));
+const sourceBadge = c => badge('', c.source === 'intern' ? t('intern') : c.source === 'ui' ? t('aus der UI') : 'config.yaml');
+function clientIdent(c) {
+  if (c.source === 'intern') return t('Start-Zufall im Speicher');
+  const parts = [c.has_token ? t('Secret (sha256 {p}…{r})', { p: c.token_prefix, r: c.token_rotated ? ', ' + t('rotiert') + ' ' + tsText(c.token_rotated) : '' }) : null,
+                 (c.ip || []).length ? 'IP ' + c.ip.join(', ') : null].filter(Boolean);
+  return parts.length ? parts.join(' · ') : h('span', { class: 'warn' }, t('kein Secret'));
+}
+const grantLine = g => t('Befristete Freigabe bis {u} ({r}): {m}', { u: when(g.until), r: g.reason || '', m: (g.models || []).join(', ') });   // ADR-0173
+// The value the router uses now for one per-client setting: what config.yaml or the UI set, else the schema default.
+// An empty nullable value means something different per setting (unlimited, 4, the global default), so it stays null
+// here and the table shows "Standard" with the router's own help text. Pending edits show only in the client view.
+function clientValue(items, name, key) {
+  const it = items.find(x => x.path === clientPrefix(name) + key);
+  if (!it) return null;
+  const v = it.set ? it.value : null;
+  return v ?? (it.nullable ? null : it.default ?? null);
+}
+const stdCell = (items, name, ...keys) => h('span', { class: 'muted', title: items.filter(it => keys.some(k => it.path === clientPrefix(name) + k))
+  .map(it => `${it.label}: ${it.help || ''}`).join('\n') || null }, t('Standard'));
+const CLIENT_COLS = () => ['Client', t('Identität'), t('Rollen'), t('Datenklasse'), 'Cloud', t('Grenzen'), t('Anfragen'), t('zuletzt gesehen')];
+// one cell: its column name travels along as data-label, so at phone width each row becomes label: value lines
+const td = (label, ...kids) => h('td', { 'data-label': label }, h('div', null, ...kids));
+function clientRow(name, c, s, items) {
+  const internal = c.source === 'intern', [L1, L2, L3, L4, L5, L6, L7, L8] = CLIENT_COLS(), val = key => clientValue(items, name, key);
+  const none = () => h('span', { class: 'muted' }, '–');   // a fresh node per cell: one node can stand in one place only
+  const roles = val('roles'), models = grantText(val('models')), dataClass = val('data_class'), budget = val('cloud_budget_month');
+  const limits = [val('requests_per_minute') != null ? t('{n}/min', { n: val('requests_per_minute') }) : null,
+                  val('max_concurrent') != null ? t('{n} gleichzeitig', { n: val('max_concurrent') }) : null,
+                  val('max_body_mib') != null ? t('max. {n} MiB', { n: val('max_body_mib') }) : null,
+                  val('max_priority') != null ? t('Priorität bis {p}', { p: val('max_priority') }) : null].filter(Boolean);
+  return h('tr', { sec: 'c:' + name },
+    td(L1, h('span', { class: 'nowrap' }, internal ? '🐦 ' : '👥 ', link(['client', name], name),
+      clientPending(name) ? h('span', { class: 'warn', title: t('ungespeicherte Änderungen') }, ' ●') : null), ' ', sourceBadge(c),
+      c.note ? h('div', { class: 'muted' }, c.note) : null),
+    td(L2, clientIdent(c)),
+    td(L3, internal ? none() : roles ? roles.join(', ') : stdCell(items, name, 'roles'),
+      !internal && models ? h('div', { class: 'muted' }, t('Modelle: {m}', { m: models })) : null,
+      s.temporary_grant ? h('div', null, badge('warn', '⏳ ' + t('befristet'), grantLine(s.temporary_grant))) : null),
+    td(L4, internal ? none() : dataClass ?? stdCell(items, name, 'data_class')),
+    td(L5, internal ? none() : t(val('cloud') ? 'an' : 'aus'),
+      !internal && budget > 0 ? h('div', { class: 'muted' }, t('Budget {b}', { b: fmtCost(budget) })) : null),
+    td(L6, internal ? none() : limits.length ? limits.join(' · ') : stdCell(items, name, 'requests_per_minute', 'max_concurrent', 'max_body_mib', 'max_priority')),
+    td(L7, String(s.total ?? 0),
+      s.forbidden ? h('div', { class: 'warn' }, t('{n} verboten', { n: s.forbidden })) : null,
+      s.rate_limited ? h('div', { class: 'warn' }, t('{n} gedrosselt', { n: s.rate_limited })) : null),
+    td(L8, s.last_seen_s != null ? ago(s.last_seen_s) : h('span', { class: 'muted' }, t('noch nie gesehen')), s.via ? h('div', { class: 'muted' }, 'via ' + s.via) : null));
+}
+function viewClients() {
   if (!CFG) return [viewHead('Clients'), sec('l', null, null, errLine('config') || empty(t('Lädt …')))];
   const cls = CFG.clients || {}, stats = (D.state.client_auth || {}).clients || {};
-  const items = ((CFG.settings || {}).items || []).filter(it => it.group === 'Clients');
   const N = FORMS.nc;
   return [
     viewHead('Clients', { intro: t('Wer den API-Port rufen darf. Identität über Secret (Bearer) und/oder Quell-IP; Rollen, Datenklasse und Cloud-Freigabe je Client. Ein neues Secret zeigt der Router genau einmal im Klartext, gespeichert wird nur der Hash.') }),
@@ -1343,30 +1405,40 @@ function viewClients(target) {
       h('input', { type: 'text', placeholder: t('Quell-IP(s), optional, Komma-getrennt'), value: N.ip, input: ['field', 'nc', 'ip', 'text'], fk: 'nc:ip', 'aria-label': t('Quell-IP(s)') }),
       h('input', { type: 'text', placeholder: t('Notiz, optional'), value: N.note, input: ['field', 'nc', 'note', 'text'], fk: 'nc:note', 'aria-label': t('Notiz') }),
       h('button', { class: 'primary', click: ['addClient'], fk: 'nc:add' }, t('+ Client anlegen & Secret erzeugen'))))),
-    target && !Object.hasOwn(cls, target) ? sec('nf', null, null, empty(t('Den Client {n} gibt es nicht (mehr).', { n: target }))) : null,
-    sec('list', null, null, Object.keys(cls).length ? h('div', { class: 'grid wide' }, Object.entries(cls).map(([name, c]) => clientCard(name, c, stats[name] || {}, items, name === target)))
-      : empty(t('keine Clients konfiguriert (client_auth.clients)'))),
+    sec('list', null, Object.keys(cls).length ? h('span', { class: 'muted small' }, t('Ändern: Client anklicken')) : null,
+      Object.keys(cls).length ? card(null, h('div', { class: 'scroll-x' }, h('table', { class: 'ctable' },
+        h('thead', null, h('tr', null, CLIENT_COLS().map(c => h('th', { scope: 'col' }, c)))),
+        h('tbody', null, Object.entries(cls).map(([name, c]) => clientRow(name, c, stats[name] || {}, clientItems(name)))))))
+        : empty(t('keine Clients konfiguriert (client_auth.clients)'))),
   ];
 }
-function clientCard(name, c, s, items, isTarget) {
-  const internal = c.source === 'intern';
-  const seen = s.last_seen_s != null ? ago(s.last_seen_s) : t('noch nie gesehen');
-  const ident = [internal ? t('Start-Zufall im Speicher') : c.has_token ? t('Secret (sha256 {p}…{r})', { p: c.token_prefix, r: c.token_rotated ? ', ' + t('rotiert') + ' ' + tsText(c.token_rotated) : '' }) : null,
-                 (c.ip || []).length ? 'IP ' + c.ip.join(', ') : null].filter(Boolean).join(' · ');
-  return h('div', { class: ['card', isTarget ? 'target' : ''], sec: 'client:' + name },
-    h('header', null, h('h3', null, (internal ? '🐦 ' : '👥 '), link(['client', name], name)), badge('', internal ? t('intern') : c.source === 'ui' ? t('aus der UI') : 'config.yaml'),
-      h('span', { class: 'ml-auto row' }, internal ? null : h('button', { class: 'small', click: ['rotateToken', name], fk: 'rot:' + name, title: t('neues zufälliges Secret; das alte gilt sofort nicht mehr') }, t(c.has_token ? '🔑 Secret erneuern' : '🔑 Secret erzeugen')),
-        c.source === 'ui' ? h('button', { class: 'small', click: ['delClient', name], fk: 'del:' + name }, t('Client löschen')) : null)),
-    h('div', { class: 'sub' }, t('{n} Anfragen', { n: s.total ?? 0 }), ' · ', seen, s.via ? ' · via ' + s.via : '',
-      s.forbidden ? h('span', { class: 'warn' }, ' · ' + t('{n} verboten', { n: s.forbidden })) : null,
-      s.rate_limited ? h('span', { class: 'warn' }, ' · ' + t('{n} gedrosselt', { n: s.rate_limited })) : null),
-    h('div', { class: 'sub' }, t('Identität') + ': ', ident || h('span', { class: 'warn' }, t('kein Secret')), c.note ? ' · ' + c.note : ''),
-    s.temporary_grant ? h('div', { class: 'sub' }, badge('warn', '⏳ ' + t('befristet')), ' ',   // ADR-0173: ends by itself at until
-      t('Befristete Freigabe bis {u} ({r}): {m}', { u: when(s.temporary_grant.until), r: s.temporary_grant.reason || '', m: (s.temporary_grant.models || []).join(', ') })) : null,
-    NEW_TOKENS[name] ? h('div', { class: 'tok', role: 'alert' }, h('b', { class: 'warn' }, t('Neues Secret – nur jetzt sichtbar:')), ' ', h('code', null, NEW_TOKENS[name]), ' ',
+function viewClient(name) {
+  const head = (badges) => viewHead(name, { crumbs: link(['clients'], 'Clients'), badges });
+  if (!CFG) return [head(null), sec('l', null, null, errLine('config') || empty(t('Lädt …')))];
+  const cls = CFG.clients || {};
+  if (!Object.hasOwn(cls, name)) return [head(null), sec('nf', null, null, empty(t('Den Client {n} gibt es nicht (mehr).', { n: name })), link(['clients'], t('Alle Clients →')))];
+  const c = cls[name], s = ((D.state.client_auth || {}).clients || {})[name] || {}, internal = c.source === 'intern';
+  return [
+    head([sourceBadge(c), s.temporary_grant ? badge('warn', '⏳ ' + t('befristet')) : null]),
+    NEW_TOKENS[name] ? sec('tok', null, null, h('div', { class: 'tok', role: 'alert' }, h('b', { class: 'warn' }, t('Neues Secret – nur jetzt sichtbar:')), ' ', h('code', null, NEW_TOKENS[name]), ' ',
       h('button', { class: 'small', click: ['copyToken', name], fk: 'copy:' + name }, t('kopieren')),
-      h('div', { class: 'muted' }, t('In den Client eintragen (HA: API-Key im Ollama-Eintrag, Node-RED: apiKey der llm-config, sonst Authorization: Bearer …) und im Secret-Store ablegen. Der Router kennt nur den Hash; das alte Secret ist ab sofort ungültig.'))) : null,
-    internal ? null : items.filter(it => it.entity === name).map(settingRow));
+      h('div', { class: 'muted' }, t('In den Client eintragen (HA: API-Key im Ollama-Eintrag, Node-RED: apiKey der llm-config, sonst Authorization: Bearer …) und im Secret-Store ablegen. Der Router kennt nur den Hash; das alte Secret ist ab sofort ungültig.')))) : null,
+    sec('state', t('Betrieb'), link(['decisions', { q: name }], t('Entscheidungen zu diesem Client →')), card(null,
+      kv([
+        [t('Identität'), clientIdent(c)],
+        c.note ? [t('Notiz'), c.note] : null,
+        [t('Anfragen'), [t('{n} Anfragen', { n: s.total ?? 0 }),
+          s.forbidden ? h('span', { class: 'warn' }, ' · ' + t('{n} verboten', { n: s.forbidden })) : null,
+          s.rate_limited ? h('span', { class: 'warn' }, ' · ' + t('{n} gedrosselt', { n: s.rate_limited })) : null]],
+        [t('zuletzt gesehen'), [s.last_seen_s != null ? ago(s.last_seen_s) : t('noch nie gesehen'), s.via ? ' · via ' + s.via : '']],
+        s.temporary_grant ? [t('befristet'), grantLine(s.temporary_grant)] : null,
+      ]),
+      internal ? null : h('div', { class: 'row mt-10' },
+        h('button', { click: ['rotateToken', name], fk: 'rot:' + name, title: t('neues zufälliges Secret; das alte gilt sofort nicht mehr') }, t(c.has_token ? '🔑 Secret erneuern' : '🔑 Secret erzeugen')),
+        c.source === 'ui' ? h('button', { class: 'danger', click: ['delClient', name], fk: 'del:' + name }, t('Client löschen')) : null))),
+    internal ? sec('int', null, null, empty(t('Interner Client des Routers: keine Einstellungen.')))
+      : sec('settings', t('Einstellungen'), null, card(null, clientItems(name).map(settingRow))),
+  ];
 }
 
 // ---- models ----
@@ -1663,7 +1735,7 @@ function viewProblems(code) {
 }
 const VIEW_FN = {
   overview: viewOverview, nodes: viewNodes, node: viewNode, updates: viewUpdates, roles: viewRoles, role: viewRoles, try: viewTry,
-  clients: viewClients, client: viewClients, models: viewModels, model: viewModels, cloud: viewCloud, traffic: viewTraffic,
+  clients: viewClients, client: viewClient, models: viewModels, model: viewModels, cloud: viewCloud, traffic: viewTraffic,
   decisions: viewDecisions, settings: viewSettings, system: viewSystem, problems: viewProblems, problem: viewProblems,
 };
 
