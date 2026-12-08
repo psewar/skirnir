@@ -2,21 +2,44 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "374fca8a5892e3d8d9d6342b5aa45ef7d93f9859",
- "change_digest": "6d7a547faebf8533eadadfbbb452f42ac100885e4f1ee2439871f7ef250a657f",
+ "base_sha": "c0a68d5302dd77724f6fdd620fb100547303486b",
+ "change_digest": "fd484a92d143e05959f43332002abc464132ffdd3fdf5e095729f39ee180f3e8",
  "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "docs/adr/0177-the-windows-agent-binary-is-authenticode-signed-as-a-release-step.md",
+  "docs/adr/README.md",
+  "docs/security/reviews/current.json",
+  ".github/workflows/release-provenance.yml",
+  "tools/security/rebuild_agent.sh",
+  "tools/security/sbom.py",
+  "agent/sign.ps1",
+  "agent/README.md",
+  "deploy/deploy.py",
+  "docs/operations.md",
+  "docs/adr/0020-signed-agent-updates-through-the-router.md",
+  "docs/adr/0075-release-provenance-by-reproducible-rebuild.md",
+  "docs/adr/0141-an-agent-shipped-again-is-rebuilt-from-the-release-that-first-published-it.md",
+  "docs/security/threat-model.md"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.62.1 / agent 0.41.0 (tag v0.67.1): the nine changelog rows written as 'vX (unreleased)' (v0.60.1, v0.61.0 to v0.67.0, v0.67.1) take the table's link form like every earlier row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only public release URLs of this repository.",
+ "risk_ids": [
+  "TM-13",
+  "TM-16"
+ ],
+ "boundaries": [
+  "B8",
+  "B9"
+ ],
+ "summary": "Documentation only: a proposed ADR-0177 (status proposed, decision left to the maintainer) on Authenticode-signing the Windows agent release asset, plus its row in the ADR index. No code, workflow, configuration, dependency, threat-model text or review tooling changes, so no trust boundary changes with this PR. The ADR proposes a future change to the release path (B8, B9; TM-13, TM-16) and is flagged for explicit maintainer review. Traced against the release path as it is: release-provenance.yml and rebuild_agent.sh compare SHA-256 over all bytes and attest the rebuilt files, sbom.py hashes the whole file, agent/sign.ps1 and deploy.py --agent sign and check copies outside the release, and the Ed25519 manifest (ADR-0020/0054/0068) remains the update trust anchor. Checked that the proposal does not weaken provenance: outside exactly the three regions the Authenticode image hash excludes (CheckSum, Certificate Table directory entry, attribute certificate table with alignment), the comparison stays byte for byte; the excluded table is constrained (one WIN_CERTIFICATE, one signer, no nested signature, no trailing data except zero padding) against the CVE-2013-3900 padding gap; signing happens before the Ed25519 manifest so agents only see signed bytes; a missing or unexpected signature fails without attestation; an unsigned release needs an explicit recorded reason. Stated what a stolen Authenticode key allows (signing arbitrary programs that Smart App Control runs on any Windows machine) and does not allow (agent updates, passing the rebuild), and the revocation consequences. The added lines name only public vendor and standards URLs and the repository's own release numbers; no hostnames, machine names or personal details.",
  "findings": [],
  "tests": [
   {
+   "command": "python test/check_adr_index.py",
+   "result": "passed",
+   "evidence": "ADR index ok: 177 ADRs, after python test/check_adr_index.py --write added the row for 0177."
+  },
+  {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "0 findings after rewording a CA/Browser Forum section number the scan read as an IP address; run again after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -25,6 +48,9 @@
   }
  ],
  "limitations": [
-  "Scope is nine table cells of CHANGELOG.md; nothing else was reviewed for this change."
+  "The ADR describes a proposed future implementation (the region comparison, the Windows signature check, attesting the signed file); none of it is implemented or tested in this PR, and it has not been run against a real signed release.",
+  "Vendor facts (eligibility, prices, terms of Azure Artifact Signing, SignPath Foundation, Certum) were read from public pages on 2026-12-08 and can change; the ADR lists what could not be verified.",
+  "No workflow, signing tool or certificate was exercised; no account was created and nothing was bought.",
+  "Pre-existing: docs/operations.md and ADR-0020 say the release binary is Authenticode-signed while release notes since v0.32.0 say it is not; this PR records the inconsistency in the ADR and leaves the documents unchanged until the maintainer decides."
  ]
 }
