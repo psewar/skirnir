@@ -302,6 +302,47 @@ start     grants.end_after_restart(): each grant in the record -> temporary_gran
 `test/selftest_temporary_grants.py` covers the accepted call, every refusal, the combination with the permanent
 setting, the ends and a restart in a new process.
 
+### Prefix affinity without a session id (router 0.60.0, ADR-0175)
+
+Off by default (`modes.prefix_affinity`, per role `prefix_affinity`). Until then only `routing.session_id` kept a
+conversation on the node whose prompt cache holds its start. Why, and the options left out: [ADR-0175](../docs/adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md).
+
+```
+_prepare(request):                                   # after role and grant, before managed session and recall
+    req.prefix_key = request.prefix_key(body, path, role, client, req)
+        None when: role.prefix_affinity off (concrete models: no role, no switch), routing.session_id, managed session,
+                   no client identity, path not /api/chat, messages not a list, no message with role user
+        else PrefixKey(client, HMAC-SHA256(process key, JSON [client, messages[:first user + 1]], keys sorted, ASCII))
+             process key: 32 random bytes at start, memory only; the key's repr leaves the hash out
+
+choose(role, tiers, ...):
+    per_tier = _per_tier(...)                        # tier_blocked, context fit -> skipped (unchanged)
+    pick = _pick(role, per_tier, ...)                # canary, prefer, session affinity, interactive, warm first, rank
+    if req.prefix_key: pick = _prefix_node(pick, per_tier, req)
+
+_prefix_node((i, tier, ctx, node), per_tier, req):
+    aff = PREFIX_AFFINITY[key.client][key.digest] if not older than router.session_affinity_ttl_s (expired: dropped)
+    keep the pick when: tier is cloud, no aff, aff.model != tier.model,
+                        aff.node not among tier i's candidates (offline, draining, breaker, already tried),
+                        model not loaded there, or admission.saturated(aff.node, model)   # never wait for the cache
+                        or loaded at a context the request cannot use as it is (reload)  # the cache would be lost
+                        or GPU guard high_load/throttled, breaker half_open, recent errors # the selection's own signals
+    else (i, tier, ctx, aff.node), req.reason = affinity                               # same tier, other node
+
+_Relay._begin():                                     # the node that starts serving
+    remember_prefix(key, node, model) unless the node is a cloud provider or req.retry (the answer retry's attempt)
+        PREFIX_AFFINITY: client -> {digest -> {node, model, t}}, each table ordered oldest first; an update moves to
+        the end; above 1000 entries the client's oldest go (one client never pushes out another's); expired entries
+        at the front of every client's table are dropped, and a table left empty
+    info.affinity = "prefix", route event affinity: "prefix"   # whenever a key was derived; never the key
+```
+
+Session affinity (`routing.session_id`) is unchanged: it is checked inside `_pick` and may follow its model to a later
+tier and wait at a busy warm node; a request with a session id derives no prefix key. `/admin/state` has
+`prefix_affinities` (count), `/metrics` the gauge `skirnir_prefix_affinities`. `test/selftest_prefix_affinity.py` covers
+the key, the table, the selection, the request path, the absence of content and hash in every output, and the
+configuration.
+
 ## 3. Weiterleitung
 
 ```

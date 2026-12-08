@@ -205,6 +205,8 @@ async def _prepare(request, path, body):
     denied = auth.client_allows(request, role, concrete=not _is_role(role))
     if denied:
         return Refusal(403, denied)
+    # ADR-0175: from the client's own messages, before a managed session or recall changes the body
+    req.prefix_key = request_mod.prefix_key(body, path, role, request.get("client"), req)
     started = await managed.begin(request, path, body, req)
     if failed(started):
         return Refusal(started.status, "invalid managed session request" if started.status == 400 else started.message)
@@ -635,6 +637,9 @@ class _Relay:
         self.shape.bind(self.req.request_id, self.exposed)   # Anthropic: Message-ID = Request-ID, model = Name known to the client
         self.obs_task = None if self.context_sensitive else fallback_observation.begin(self.path, self.out)
         request_mod.remember_session(self.req.session_id, node.name, model)
+        if self.req.retry is None and not self.is_cloud:
+            # ADR-0175: a local node only, and not the answer retry's one-off tier: the next turn starts from the role's order
+            request_mod.remember_prefix(self.req.prefix_key, node.name, model)
         reason = "loaded" if self.warm else "cold"
         log.info("route %s %s -> tier%d %s ctx=%s node=%s(%s,%s) inflight=%d req=%s%s", self.path, self.role["name"], self.tier_idx,
                  model, self.ctx, node.name, node.state, reason, node.inflight, self.req.request_id,
@@ -650,6 +655,8 @@ class _Relay:
             entry.update(memory_state=self.req.memory_state, memory_facts=len(self.req.memory_items))
         if self.req.retry is not None:   # ADR-0169: this attempt replaces a failed answer
             entry["retry"] = self.req.retry["code"]
+        if self.req.prefix_key is not None:   # ADR-0175: that the affinity was derived, never the hash
+            entry["affinity"] = "prefix"
         state.remember(entry)
 
     def _finish(self):

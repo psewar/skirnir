@@ -16,6 +16,7 @@ import time
 
 from . import admission, perf, problems, scheduler, state
 from . import nodes as nodes_mod
+from . import request as request_mod
 from .common import VERSION, load_json_file, save_json_file, state_dir
 
 DURATION_BUCKETS = (0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300)
@@ -284,6 +285,7 @@ def render():
           "clients whose recent recalls were all skipped because the request carried tools (ADR-0059, ADR-0090)",
           [({}, len(services.get("recall_skipped_for_tools") or {}))])
     gauge("skirnir_sessions", "active session affinities", [({}, len(state.SESSIONS))])
+    gauge("skirnir_prefix_affinities", "remembered prefix affinities (ADR-0175)", [({}, request_mod.prefix_count())])
     rows = []
     for _exposed, role in state.CFG.roles.items():
         pick = scheduler.choose(role, role["tiers"], None, now)   # View: no probe_breakers, /metrics does not toggle any breaker

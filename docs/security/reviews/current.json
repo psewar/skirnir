@@ -2,29 +2,38 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "ee4558fd93e2926bef7825128ece3407c0139143",
- "change_digest": "20e278cdb74eb1d18f4294ba4e79be77038a677f486176a774e2a58d1c4f26a9",
+ "base_sha": "cfaf1ce541cbfbdbb73fc0ea6dc7951333f9aad0",
+ "change_digest": "da0528aeeeeaa012a1867592f64267d9c9979ea6b5b461503fbc14487157275d",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
+  "README.de.md",
+  "README.md",
   "design/routing-algorithm.md",
-  "docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md",
+  "docs/adr/0175-a-conversation-without-session-id-keeps-its-warm-node-by-a-keyed-prefix-hash.md",
   "docs/adr/README.md",
-  "docs/reference.de.md",
-  "docs/reference.md",
+  "docs/clients.de.md",
+  "docs/clients.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
   "docs/security/reviews/current.json",
   "docs/troubleshooting.de.md",
   "docs/troubleshooting.md",
+  "router/config.example.yaml",
+  "router/skirnir_router/admin.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/openai_node.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/metrics.py",
   "router/skirnir_router/proxy.py",
+  "router/skirnir_router/request.py",
   "router/skirnir_router/scheduler.py",
-  "test/selftest_hold_waits_for_server_start.py",
-  "test/selftest_switch_waits_for_gap.py"
+  "router/skirnir_router/settings.py",
+  "router/skirnir_router/state.py",
+  "test/selftest_prefix_affinity.py"
  ],
  "risk_ids": [
+  "TM-01",
   "TM-04",
-  "TM-07",
   "TM-08",
   "TM-15"
  ],
@@ -33,46 +42,52 @@
   "B3",
   "B9"
  ],
- "summary": "Router 0.59.0 (ADR-0174, proposed): the router no longer holds (stops) a node's OpenAI-compatible server while the agent reports it starting. openai_node.order refuses such a hold on every path; openai_node.ensure_standby and the request path (new proxy.switch_wait, which also carries the existing ADR-0036 gap wait) wait until the server has answered, the request path at most until its admission deadline, then 503 with the new reason code server_starting and Retry-After 30 s. No new route, no configuration, no change to authentication, client rights, data classes, cloud guards, the tunnel protocol or the agent. Inspected: (1) B1/TM-04 concrete-model rights: switch_wait runs in _route_inner after _prepare, where auth.client_allows has already admitted the role or concrete name; it only delays or refuses a pick the scheduler made from the request's own tiers, so it cannot widen what a client reaches. The fix makes a held server's models stay listed in the one case where they were lost; it adds no name the node did not report (no catalog or router-side memory of model names, an option ADR-0174 rejects for that reason). (2) B3/TM-07 agent facts: upstream_state is taken from the agent's OLLAMA frame only as 'held' or 'starting' (unchanged validation in poll.apply_ollama_push). A compromised or broken agent that reports 'starting' for ever keeps the router from holding its own server and makes requests that would switch to its standby wait until their admission deadline and get 503; the impact stays on requests routed to that node, as with the existing ways a compromised agent can stall its own node, and the agent itself already decides whether a hold takes effect. A real starting server ends after the agent's start grace (3 min): reported down, the node goes offline and the wait ends. Fewer control messages are sent, none new. (3) B3/TM-08 waiting: the new wait is bounded by the request's admission deadline in the proxy (and ensure_standby's existing timeout), sleeps 0.5 s between checks, holds no admission slot of the node and allocates nothing per iteration; it uses the same pattern and bound as the ADR-0036 gap wait it extends. (4) B9/TM-15 logs: the journal event wait_server_start and the log line 'no upstream-hold while the server is starting' carry role, node, model, request id and the router's own reason string, never prompt or answer text; the metric skirnir_events_total gets one more fixed event label value. (5) Control flow: hold_waits_for reports the blocker as a fixed value, the verdict is a returned dict with a fixed code; no new try/except or raise; check_control_flow.py passes with an empty baseline. After the review fixes, origin/main (router 0.58.0, ADR-0173 from psewar/skirnir#242) was merged; this change's ADR becomes ADR-0174 and its changelog row names agent 0.40.0. Review findings SR-0174-R1 and R2 are fixed. Two nits stay recorded for the follow-up review pull request: the server_starting and server_busy blockers name tier 0, and two test names suggest they guard the new check in order.",
+ "summary": "Router 0.60.0 (ADR-0175, proposed): with the new switch modes.prefix_affinity (default false, web UI) or roles.<r>.prefix_affinity, a chat from an identified client without routing.session_id is remembered under PrefixKey(client, HMAC-SHA256(random per-process key, JSON [client, messages up to and including the first user message])), in one table per client (at most 1000 entries, LRU, expiry router.session_affinity_ttl_s); when the tier the unchanged selection chose has the remembered model and the remembered node is a candidate for it, holds it warm and has a free slot, that node serves. No new route, no change to authentication, CSRF, client rights, data classes, privacy check, cloud guards, the tunnel protocol or the agent. Inspected: (1) B1/TM-01 identity and isolation: the key's scope is request['client'], which only auth.client_auth_middleware sets, to a configured client name or the internal UI identity after its credential checks; requests without identity (observe mode, unknown callers) derive no key, so anonymous callers cannot share or probe entries. The client name is inside the HMAC input and is also the table index, so one client's prefix never addresses another client's entry (tested: another client's key and a forged PrefixKey with the other client's name and this client's digest find nothing; through the request path another client with the same conversation gets no affinity). A client identity shared by several people is one scope; within it a person could learn from reason: affinity that the same system prompt and first message were sent recently - the node's own prompt cache already exposes the same through timing, and the posture report flags shared tokens (TM-01); documented in configuration.md and the ADR. (2) B1/TM-04 role rights: the derived affinity only replaces the node within the tier the selection chose from the request's own tier list, after auth.client_allows; it never changes the tier, so it cannot reach a model the client is not granted, a tier its requirements or context fit exclude, or the answer retry's blocked tiers (tested: remembered small model, big tier stays; context fit not overridden). Concrete models take no part (no role, no switch; tested with the global switch on and a models grant). (3) B3 node telemetry: the node choice relies on is_loaded and admission.saturated from agent reports like warm-first already does; a compromised agent claiming a loaded model gains no more traffic than through warm-first. (4) B1/TM-08 cost and resources: one extra JSON serialisation and HMAC of the prefix per chat when the switch is on (bounded by the client's body limit); memory bounded by 1000 entries per configured identity; a busy remembered node never makes a request wait (tested). Found and fixed during the review: the draft's single global table let one client's many conversations push out every other client's entries. (5) B9/TM-15 logs: the hash never leaves the process - the routing block and journal route entry carry only affinity: 'prefix', /admin/state and /metrics only a count, no header is added, PrefixKey's repr omits the digest; no message content is stored (tested: no content marker and no hex, base64, repr or truncated form of any digest in logs at DEBUG, journal, headers, bodies or metrics). A cloud tier and the answer retry's attempt are not remembered. (6) Robustness: json.dumps of the prefix uses ASCII output, so lone surrogates from JSON cannot raise; on Python 3.12 it succeeds at every nesting depth json.loads accepts (probed up to the parse limit of about 3000 levels). (7) Control flow: no new try/except or raise; check_control_flow.py passes with an empty baseline. After the review fixes, origin/main (router 0.59.0, ADR-0173 and ADR-0174 from psewar/skirnir#242 and psewar/skirnir#245) was merged; this change's ADR becomes ADR-0175 and its changelog row names agent 0.40.0. The merge kept both sides in docs/clients.md, docs/clients.de.md, troubleshooting and the design document; the routing field list now names upstream_profile and affinity in both languages. Review findings SR-0175-R1 and R2 are fixed. Two low findings stay recorded for the follow-up review pull request: no warning when prefix_affinity is on but no client has an identity, and expired entries are counted and kept until the next remember.",
  "findings": [
   {
-   "id": "SR-0174-R1",
+   "id": "TM-08",
    "disposition": "fixed",
-   "evidence": "independent review before the merge: the guard blocked a hold during every start of the server, also after a release, where the agent keeps listing the server's models (heldTags) and a hold is safe; a request for a standby model then waited for the server's whole load and got 503 server_starting with no fallback, and a large server loaded fully only to be stopped again",
-   "resolution": "openai_node.models_unknown: a hold waits only while the agent reports the server starting and lists none of its models (digest openai:<id>); order, hold_waits_for and the request path use it; tested (section 8) with a mutation that restores the broad rule (4 FAIL)"
+   "evidence": "Draft of this change: state.PREFIX_AFFINITY was one table for all clients, bounded at 5000 entries least recently used first. A client sending many one-shot conversations (a batch job, or a deliberate flood within its request limits) pushed out the entries of every other client, so it could influence other clients' node choice, against the isolation requirement.",
+   "resolution": "One table per client (state.PREFIX_AFFINITY[client]), each bounded to request.PREFIX_MAX = 1000 entries; expired entries at the front of every table and empty tables are dropped when a conversation is remembered. Rejected-case test in test/selftest_prefix_affinity.py: after one client floods its table, another client's entry is still there."
   },
   {
-   "id": "SR-0174-R2",
+   "id": "SR-0175-R1",
    "disposition": "fixed",
-   "evidence": "the ADR said a server that never finishes starting delays the switch until the agent reports it down; in fact the node then goes offline, standby included, until the server answers",
-   "resolution": "the ADR states that consequence for the first start, which is the only case left after SR-0174-R1"
+   "evidence": "independent review before the merge: the remembered node counted as warm whatever context the model was loaded with; with a context ladder (64k and 32k tiers of one model) the override sent num_ctx 65536 to a node loaded at 32768, so Ollama reloaded and the cache the affinity keeps was lost",
+   "resolution": "scheduler._serves_without_reload: the remembered node serves only when its loaded context fits the request as proxy._backend_body reuses it (ctx <= loaded <= tier num_ctx, unknown counts as fitting); tested with four loaded contexts"
+  },
+  {
+   "id": "SR-0175-R2",
+   "disposition": "fixed",
+   "evidence": "the override ignored the selection's signals against a node: the GPU guard's high_load/throttled penalty, a breaker probing (half_open), recent errors of the model; every turn of a conversation stayed on a power-capped or failing node",
+   "resolution": "scheduler._steered_away keeps the selection's node in those cases; tested for high_load, throttled, half_open and an error rate; a mutation without both checks gives 7 FAIL"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_hold_waits_for_server_start.py",
+   "command": "python test/selftest_prefix_affinity.py",
    "result": "passed",
-   "evidence": "23 PASS, 0 failures: order refuses a hold while starting and still sends a release; ensure_standby sends no hold until the server answered and gives up in time; after the hold the server's model stays listed and a concrete name and a role both find the node; a name the server does not have stays unknown; request path gives server_starting with Retry-After 30, journal wait_server_start and no hold, goes ahead once the server answers, keeps server_busy for running answers; busy safety net and night window send no hold to a starting server; an agent without upstream_release is refused. Against main's router code the same test fails (order and ensure_standby send the hold at once)."
+   "evidence": "all PASS (83 checks): key derivation and exclusions, repr without digest, per-client tables, expiry, front expiry, bound and flood isolation, selection (tier kept; busy, cold, excluded, offline node refused; context fit kept), request path (same node across turns, other client and anonymous get none, switch off unchanged, explicit session_id wins, retry and cloud not remembered, concrete model excluded), no content or hash in logs, journal, headers, bodies, metrics, configuration."
   },
   {
-   "command": "mutation runs of selftest_hold_waits_for_server_start.py against modified router code",
+   "command": "mutation runs of selftest_prefix_affinity.py against modified router code",
    "result": "passed",
-   "evidence": "5 of 5 caught: order without the starting check (4 FAIL), hold_waits_for without starting (9 FAIL), ensure_standby without the wait (7 FAIL), switch_wait returning server_busy for a starting server (2 FAIL), switch_wait without the wait_server_start event (1 FAIL). The unmodified code passes."
+   "evidence": "affinity never applied: 5 FAIL; client not in the hash: 2 FAIL; busy warm node not refused: 1 FAIL; explicit session id not winning: 2 FAIL; retry remembered: 1 FAIL; whole history hashed: 7 FAIL; digest written to the journal: 2 FAIL. The unmodified code passes."
   },
   {
-   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
+   "command": "self-tests and integration tests named in .github/workflows/ci.yml and security.yml, run locally",
    "result": "passed",
-   "evidence": "116 single-line python steps on Windows, Python 3.12, including selftest_switch_waits_for_gap.py (renamed function), selftest_standby_switch.py, selftest_openai_node_release.py, selftest_upstream_window.py and selftest_security.py; two steps that need shell expansion (check_public_changes with $PUBLIC_CHANGES_BASE, the && pair of the control-flow checks) were run separately and passed. Not run locally: pip installs, review.py ai, restore_coverage.py, trusted_gate.py, the IIS package build, lock outdated / verify-pypi (network) and integration_live_memory.py (live)."
+   "evidence": "113 of 113 on Windows, Python 3.12 (integration_live_memory excluded: needs a live memory service); the CI-environment scripts that need GitHub variables were not run locally."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "0 failures (346 PASS lines), Windows, Python 3.12, loopback ports; the suite's fake agents front Ollama only, so it shows the default path unchanged, not the starting server."
+   "evidence": "0 failures (346 PASS lines), Windows, Python 3.12, loopback ports; the suite does not enable prefix_affinity, so it shows the default path and the refactored scheduler.choose unchanged."
   },
   {
-   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
+   "command": "ruff check . ; python router/router.py --check router/config.example.yaml --pure ; python test/check_control_flow.py ; python test/check_adr_index.py ; python test/check_pinned_references.py ; python tools/security/lock_requirements.py check",
    "result": "passed",
-   "evidence": "no findings; control flow baseline empty; 170 ADRs indexed."
+   "evidence": "no findings; configuration ok; control flow baseline empty; 170 ADRs indexed; 0 pinned-reference findings; 0 lock problems."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -85,9 +100,9 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "python test/selftest_hold_waits_for_server_start.py (review fix)",
+   "command": "python test/selftest_prefix_affinity.py (review fixes)",
    "result": "passed",
-   "evidence": "section 8: starting with the server's model listed -> hold_waits_for None, ensure_standby holds at once, the request path goes ahead, order sends the hold; the first-start cases of sections 1-4 unchanged. selftest_switch_waits_for_gap.py passes."
+   "evidence": "loaded contexts 8192, 16384 and 65536 against a 32768 tier keep the selection's node, 32768 is served by the remembered node with num_ctx 32768; GPU guard high_load and throttled, breaker half_open and a recent error rate keep the selection's node; all clear again serves the remembered node."
   },
   {
    "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
@@ -96,8 +111,10 @@
   }
  ],
  "limitations": [
-  "No live node, agent, Ollama or OpenAI-compatible server was called; the agent is a stand-in in the self-test that reports as agent/ollamawatch.go does. The agent-side behaviour (a hold while the upstream does not answer leaves only the standby's tags) was reproduced once with a temporary Go test against the unchanged agent, not committed.",
-  "upstream_state is the agent's report: a lying agent can keep the router from holding its own server and make switching requests to its node wait until their admission deadline (TM-07 residual, own node only).",
-  "A request that waits in vain gets 503 server_starting like server_busy (ADR-0036) instead of trying a lower tier; a voice command's 60 s budget can run out during a server start of a large model."
+  "No live node, Ollama, OpenAI-compatible server or cloud provider was called; node answers are fakes in the self-test, and the prompt-cache gain itself was not measured on hardware.",
+  "A client identity shared by several people is one scope (documented); the node's own prompt cache remains a timing side channel independent of this change.",
+  "Expired entries are dropped on lookup and whenever a conversation is remembered; with no prefix-affinity traffic at all they stay in memory (hashes only, no content) until then.",
+  "The nesting-depth probe ran on Python 3.12; on Python 3.11 a body nested near the parse limit could fail here as it already fails when the router forwards it to the node.",
+  "The web UI shows the global switch through settings.EDITABLE; it was not checked in a browser here."
  ]
 }
