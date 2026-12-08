@@ -86,7 +86,7 @@ try:
         raised = "anthropic.think" in str(e)
     check("... ValueError with the same message", raised)
 
-    # Router 0.62.2: every number of the configuration file is checked before it is converted. Before, float()/int() raised
+    # Router 0.63.0: every number of the configuration file is checked before it is converted. Before, float()/int() raised
     # ValueError, TypeError or OverflowError out of Config.load (a traceback from --check), and the catalog's and the cloud
     # providers' numbers only in the first request that read them. Every number key the web UI may change (settings.EDITABLE,
     # the same keys the parsers read) is tried with each class of bad value, so a key added later with a bare float() fails here.

@@ -37,7 +37,7 @@ def _number(section, key, where, *, integer=False):
     """The number under `key` of a configuration section, or its default from settings.EDITABLE (`where.key`) when the
     key is absent. A Problem 400 naming the key when the value is no finite number of that kind: text that is no number,
     a boolean, null, infinity, NaN, an integer beyond the float range, a fraction for a whole-number key. Checked before
-    any conversion (router 0.62.2); the web UI's ranges in EDITABLE do not apply to the configuration file (ADR-0177)."""
+    any conversion (router 0.63.0); the web UI's ranges in EDITABLE do not apply to the configuration file (ADR-0177)."""
     path = f"{where}.{key}"
     return number(section[key] if key in section else _d(path), path, integer=integer)
 

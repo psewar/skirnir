@@ -16,7 +16,7 @@ LOOPBACK_HOSTS = ("127.0.0.1", "::1")   # literal loopback only (ADR-0048), neve
 
 def number(value, what, *, integer=False):
     """Number from int, float, or numeric text (1e3, -0.5); bool does not count, nor do infinity, NaN and an integer beyond
-    the float range (router 0.62.2 also with integer=True). integer=True requires an integer (3.0 yes, 3.5 no) and returns
+    the float range (router 0.63.0 also with integer=True). integer=True requires an integer (3.0 yes, 3.5 no) and returns
     int."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return invalid(f"{what}: number expected")

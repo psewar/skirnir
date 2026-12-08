@@ -70,7 +70,7 @@ float range also when it asks for a whole number.
 * Bad, because a few values that loaded before are refused now: `true` or `false` (read as 1 or 0), `.inf` or `.nan` (an
   `.inf` timeout or delay meant "never"), a fraction for a count (cut to the whole number below), and `null` for a key that
   had no meaning for it (that one raised TypeError before, or failed in a request). Such a configuration has to write the
-  number it meant.
+  number it meant, so the change is released as breaking (router 0.63.0, decided by the maintainer on 2026-12-08).
 * Neutral, because the file and the UI still accept different ranges, as before; the UI's ranges stay a guard for clicks.
 
 ### Confirmation

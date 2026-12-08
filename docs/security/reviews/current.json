@@ -3,8 +3,8 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "c0a68d5302dd77724f6fdd620fb100547303486b",
- "change_digest": "c908d736d93de05cc536663438d2a7d0beed394c9e13b6ff1b60438afe1cd1f6",
- "summary": "Router 0.62.2: every number of the configuration file goes through values.number before it is converted (check first, no try), so text, booleans, null, infinity, NaN, integers beyond the float range and fractions for counts are refused with a Problem 400 naming the key instead of a ValueError/TypeError/OverflowError traceback from Config.load (router.py --check, start, reload). Covers config.py's plain router.* numbers, router.limits/anthropic/wol, every number of modes, decision_engine.policy, a client's requests_per_minute, a cloud provider's budget_month/warn_at_percent/timeout_s/max_inflight and a model's weights_gib/kv_gib_per_1k/max_parallel and its price_per_m.input/output, and mqtt.port/interval_s (the last groups were converted only in a request or when MQTT started). values.number now refuses an integer beyond the float range also with integer=True (admin API, settings, node policy). No new range: the web UI's ranges stay UI-only (ADR-0177, proposed). The new messages name the key and a fixed reason, never the value, so a secret pasted into a number key does not reach the log or the --check output (TM-15). Traced the callers: Config.load/reload (start, SIGHUP, --check, deploy.py's pre-restart check), settings.apply over roles.yaml (UI values are coerced by the same values.number first, so a UI-written override still loads), the admin catalogue and client paths (same helper) and perf.py's measured catalogue entries (floats). No new route, configuration key, protocol field, dependency or CI step.",
+ "change_digest": "6f689f44068f24fcfbca0ebdd0193cc982953e1bb221266dbcb40e40799dede0",
+ "summary": "Router 0.63.0 (minor instead of patch, decided by the maintainer: values that loaded before and are refused now make it breaking): every number of the configuration file goes through values.number before it is converted (check first, no try), so text, booleans, null, infinity, NaN, integers beyond the float range and fractions for counts are refused with a Problem 400 naming the key instead of a ValueError/TypeError/OverflowError traceback from Config.load (router.py --check, start, reload). Covers config.py's plain router.* numbers, router.limits/anthropic/wol, every number of modes, decision_engine.policy, a client's requests_per_minute, a cloud provider's budget_month/warn_at_percent/timeout_s/max_inflight and a model's weights_gib/kv_gib_per_1k/max_parallel and its price_per_m.input/output, and mqtt.port/interval_s (the last groups were converted only in a request or when MQTT started). values.number now refuses an integer beyond the float range also with integer=True (admin API, settings, node policy). No new range: the web UI's ranges stay UI-only (ADR-0177, proposed). The new messages name the key and a fixed reason, never the value, so a secret pasted into a number key does not reach the log or the --check output (TM-15). Traced the callers: Config.load/reload (start, SIGHUP, --check, deploy.py's pre-restart check), settings.apply over roles.yaml (UI values are coerced by the same values.number first, so a UI-written override still loads), the admin catalogue and client paths (same helper) and perf.py's measured catalogue entries (floats). Re-reviewed after the version change (only the version string, its mentions and the changelog/ADR wording changed). No new route, configuration key, protocol field, dependency or CI step.",
  "reviewed_paths": [
   "router/skirnir_router/config.py",
   "router/skirnir_router/values.py",
@@ -80,12 +80,12 @@
   {
    "command": "every 'run: python test/selftest_*|check_*|integration_*|benchmark_*' and 'router/router.py --check' command of .github/workflows/*.yml (121), except run_tests.py (run separately) and integration_live_memory.py (live backend)",
    "result": "passed",
-   "evidence": "120 passed on the final staged code (Python 3.12, Windows); the one failure is 'check_public_changes.py --base \"$PUBLIC_CHANGES_BASE\"', which needs that CI variable; run without it (same scan against origin/main) it reports 0 findings. Among them check_adr_index, check_pinned_references, lock_requirements check, check_training_data, selftest_security, selftest_threat_review and the SQLite store integrations"
+   "evidence": "120 passed on the final staged code (router 0.63.0; Python 3.12, Windows); the one failure is 'check_public_changes.py --base \"$PUBLIC_CHANGES_BASE\"', which needs that CI variable; run without it (same scan against origin/main) it reports 0 findings. Among them check_adr_index, check_pinned_references, lock_requirements check, check_training_data, selftest_security, selftest_threat_review, selftest_install, selftest_release_source and the SQLite store integrations"
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "0 failures, 346 PASS lines (Windows, Python 3.12, loopback ports)"
+   "evidence": "0 failures, 346 PASS lines on router 0.63.0 (Windows, Python 3.12, loopback ports)"
   },
   {
    "command": "ruff check . ; python test/check_control_flow.py ; python test/selftest_control_flow.py ; python test/check_adr_index.py",
@@ -104,11 +104,11 @@
   }
  ],
  "limitations": [
-  "Not run against a real deployment's configuration; an operator configuration that used true/false, .inf/.nan or a fraction for a count no longer loads (named in the changelog and ADR-0177). deploy.py validates before it restarts anything, so such a configuration is refused before the running router is touched.",
+  "Not run against a real deployment's configuration; an operator configuration that used true/false, .inf/.nan or a fraction for a count no longer loads (marked breaking in the changelog, router 0.63.0, and in ADR-0177). deploy.py validates before it restarts anything, so such a configuration is refused before the running router is touched.",
   "No new ranges: negative durations and sizes still load as before (ADR-0177 leaves a lower bound of 0 for its own decision).",
   "Local runs used Python 3.12 on Windows; CI's container job runs the router self-tests on Python 3.15. The tests depend on no interpreter limit (10**400 has 401 digits, below the int string limit).",
   "The PostgreSQL session-store integrations were skipped locally (no disposable database); the store code is unchanged.",
   "Other catalogue fields read by other modules (reasoning levels, context_tokens, capabilities) keep their own checks (reasoning.check_entry and the admin API); not re-audited here beyond the numbers listed.",
-  "Rebased onto c0a68d5 (psewar/skirnir#248, release preparation: CHANGELOG links and this record only) after the test runs; the code and tests under review are byte-identical to what was run."
+  "Rebased onto c0a68d5 (psewar/skirnir#248, release preparation: CHANGELOG links and this record only) before the first push; all runs listed here were repeated on router 0.63.0 at this digest."
  ]
 }
