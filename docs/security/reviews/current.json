@@ -2,16 +2,17 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "4582aeb0db0679d1e464b2ba81943750a103a601",
- "change_digest": "510ffaad52d3eb0f6da4cc073ef5f4150ad13e8d171dff26cd4f1c0c92cde563",
+ "base_sha": "ee4558fd93e2926bef7825128ece3407c0139143",
+ "change_digest": "20e278cdb74eb1d18f4294ba4e79be77038a677f486176a774e2a58d1c4f26a9",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
   "design/routing-algorithm.md",
-  "docs/adr/0170-no-hold-while-the-openai-compatible-server-is-starting.md",
+  "docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md",
   "docs/adr/README.md",
   "docs/reference.de.md",
   "docs/reference.md",
+  "docs/security/reviews/current.json",
   "docs/troubleshooting.de.md",
   "docs/troubleshooting.md",
   "router/skirnir_router/common.py",
@@ -19,8 +20,7 @@
   "router/skirnir_router/proxy.py",
   "router/skirnir_router/scheduler.py",
   "test/selftest_hold_waits_for_server_start.py",
-  "test/selftest_switch_waits_for_gap.py",
-  "docs/security/reviews/current.json"
+  "test/selftest_switch_waits_for_gap.py"
  ],
  "risk_ids": [
   "TM-04",
@@ -33,8 +33,21 @@
   "B3",
   "B9"
  ],
- "summary": "Router 0.59.0 (ADR-0170, proposed): the router no longer holds (stops) a node's OpenAI-compatible server while the agent reports it starting. openai_node.order refuses such a hold on every path; openai_node.ensure_standby and the request path (new proxy.switch_wait, which also carries the existing ADR-0036 gap wait) wait until the server has answered, the request path at most until its admission deadline, then 503 with the new reason code server_starting and Retry-After 30 s. No new route, no configuration, no change to authentication, client rights, data classes, cloud guards, the tunnel protocol or the agent. Inspected: (1) B1/TM-04 concrete-model rights: switch_wait runs in _route_inner after _prepare, where auth.client_allows has already admitted the role or concrete name; it only delays or refuses a pick the scheduler made from the request's own tiers, so it cannot widen what a client reaches. The fix makes a held server's models stay listed in the one case where they were lost; it adds no name the node did not report (no catalog or router-side memory of model names, an option ADR-0170 rejects for that reason). (2) B3/TM-07 agent facts: upstream_state is taken from the agent's OLLAMA frame only as 'held' or 'starting' (unchanged validation in poll.apply_ollama_push). A compromised or broken agent that reports 'starting' for ever keeps the router from holding its own server and makes requests that would switch to its standby wait until their admission deadline and get 503; the impact stays on requests routed to that node, as with the existing ways a compromised agent can stall its own node, and the agent itself already decides whether a hold takes effect. A real starting server ends after the agent's start grace (3 min): reported down, the node goes offline and the wait ends. Fewer control messages are sent, none new. (3) B3/TM-08 waiting: the new wait is bounded by the request's admission deadline in the proxy (and ensure_standby's existing timeout), sleeps 0.5 s between checks, holds no admission slot of the node and allocates nothing per iteration; it uses the same pattern and bound as the ADR-0036 gap wait it extends. (4) B9/TM-15 logs: the journal event wait_server_start and the log line 'no upstream-hold while the server is starting' carry role, node, model, request id and the router's own reason string, never prompt or answer text; the metric skirnir_events_total gets one more fixed event label value. (5) Control flow: hold_waits_for reports the blocker as a fixed value, the verdict is a returned dict with a fixed code; no new try/except or raise; check_control_flow.py passes with an empty baseline.",
- "findings": [],
+ "summary": "Router 0.59.0 (ADR-0174, proposed): the router no longer holds (stops) a node's OpenAI-compatible server while the agent reports it starting. openai_node.order refuses such a hold on every path; openai_node.ensure_standby and the request path (new proxy.switch_wait, which also carries the existing ADR-0036 gap wait) wait until the server has answered, the request path at most until its admission deadline, then 503 with the new reason code server_starting and Retry-After 30 s. No new route, no configuration, no change to authentication, client rights, data classes, cloud guards, the tunnel protocol or the agent. Inspected: (1) B1/TM-04 concrete-model rights: switch_wait runs in _route_inner after _prepare, where auth.client_allows has already admitted the role or concrete name; it only delays or refuses a pick the scheduler made from the request's own tiers, so it cannot widen what a client reaches. The fix makes a held server's models stay listed in the one case where they were lost; it adds no name the node did not report (no catalog or router-side memory of model names, an option ADR-0174 rejects for that reason). (2) B3/TM-07 agent facts: upstream_state is taken from the agent's OLLAMA frame only as 'held' or 'starting' (unchanged validation in poll.apply_ollama_push). A compromised or broken agent that reports 'starting' for ever keeps the router from holding its own server and makes requests that would switch to its standby wait until their admission deadline and get 503; the impact stays on requests routed to that node, as with the existing ways a compromised agent can stall its own node, and the agent itself already decides whether a hold takes effect. A real starting server ends after the agent's start grace (3 min): reported down, the node goes offline and the wait ends. Fewer control messages are sent, none new. (3) B3/TM-08 waiting: the new wait is bounded by the request's admission deadline in the proxy (and ensure_standby's existing timeout), sleeps 0.5 s between checks, holds no admission slot of the node and allocates nothing per iteration; it uses the same pattern and bound as the ADR-0036 gap wait it extends. (4) B9/TM-15 logs: the journal event wait_server_start and the log line 'no upstream-hold while the server is starting' carry role, node, model, request id and the router's own reason string, never prompt or answer text; the metric skirnir_events_total gets one more fixed event label value. (5) Control flow: hold_waits_for reports the blocker as a fixed value, the verdict is a returned dict with a fixed code; no new try/except or raise; check_control_flow.py passes with an empty baseline. After the review fixes, origin/main (router 0.58.0, ADR-0173 from psewar/skirnir#242) was merged; this change's ADR becomes ADR-0174 and its changelog row names agent 0.40.0. Review findings SR-0174-R1 and R2 are fixed. Two nits stay recorded for the follow-up review pull request: the server_starting and server_busy blockers name tier 0, and two test names suggest they guard the new check in order.",
+ "findings": [
+  {
+   "id": "SR-0174-R1",
+   "disposition": "fixed",
+   "evidence": "independent review before the merge: the guard blocked a hold during every start of the server, also after a release, where the agent keeps listing the server's models (heldTags) and a hold is safe; a request for a standby model then waited for the server's whole load and got 503 server_starting with no fallback, and a large server loaded fully only to be stopped again",
+   "resolution": "openai_node.models_unknown: a hold waits only while the agent reports the server starting and lists none of its models (digest openai:<id>); order, hold_waits_for and the request path use it; tested (section 8) with a mutation that restores the broad rule (4 FAIL)"
+  },
+  {
+   "id": "SR-0174-R2",
+   "disposition": "fixed",
+   "evidence": "the ADR said a server that never finishes starting delays the switch until the agent reports it down; in fact the node then goes offline, standby included, until the server answers",
+   "resolution": "the ADR states that consequence for the first start, which is the only case left after SR-0174-R1"
+  }
+ ],
  "tests": [
   {
    "command": "python test/selftest_hold_waits_for_server_start.py",
@@ -70,6 +83,16 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
+  },
+  {
+   "command": "python test/selftest_hold_waits_for_server_start.py (review fix)",
+   "result": "passed",
+   "evidence": "section 8: starting with the server's model listed -> hold_waits_for None, ensure_standby holds at once, the request path goes ahead, order sends the hold; the first-start cases of sections 1-4 unchanged. selftest_switch_waits_for_gap.py passes."
+  },
+  {
+   "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
+   "result": "passed",
+   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; e2e: exit 0, 346 PASS, 0 failures: []"
   }
  ],
  "limitations": [
