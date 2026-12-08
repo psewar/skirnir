@@ -67,7 +67,7 @@ def refusal(node, now):
                 "next": "needs agent 0.37.0 or later on Windows with Ollama started by the agent"}
     if node.name in RUNNING:
         return {"error": "an unload is already running on this node", "next": "wait for its answer"}
-    running = sorted(m for jobs in (state.MEASURING, state.BENCHING) for m, e in jobs.items() if e.get("node") == node.name)
+    running = node.jobs_running()
     if running:
         return {"error": f"a measurement or benchmark runs on this node ({', '.join(running)})",
                 "next": "wait until it has finished (GET /admin/state: measuring, benching)"}

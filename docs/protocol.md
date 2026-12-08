@@ -144,8 +144,10 @@ started yet). The router (0.51.0) keeps only these names with printable values, 
 Since agent 0.40.0 (ADR-0172) the heartbeat carries `upstream_profile` when the agent's configuration declares
 `tunnel.upstream_profile` and its OpenAI-compatible server (`tunnel.upstream_child`) has started once: `label` (the
 operator's name for the configuration), `args` (the values of the listed start arguments by name; a string is the value, a
-number or one of the operator's listed words, `""` a flag that is given, `null` a name not given) and `digest` (16 hex characters of an HMAC-SHA-256 over the
-child's command, arguments, `env` and the listed run files, keyed with a key derived from the agent's identity). Never the
+number or one of the operator's listed words, `""` a flag that is given, `null` a name not given under any listed spelling; since agent 0.41.0 one name may list
+several spellings, `--ctx-size|-c`, and the value is reported under the first) and `digest` (16 hex characters of an HMAC-SHA-256 over the
+child's command, folder (`cwd`, since agent 0.41.0), arguments, `env` and the listed run files, keyed with a key
+derived from the agent's identity; the environment the child inherits and unlisted files are not covered). Never the
 raw arguments, the environment or a run file. The agent refuses at load a declaration whose label, argument names or values
 look like a secret, a path or an address, or whose value is not of the kind declared for its name (`number`, `flag` or a
 list of allowed words; the kinds stay in the agent, the shape rules are in the schema and in the ADR); the digest is absent when a run file

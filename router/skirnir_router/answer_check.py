@@ -20,6 +20,7 @@ CODES = (EMPTY, THINKING_ONLY, TOOLCALL_LOST, FORMAT_INVALID)
 
 PATHS = ("/api/chat", "/api/generate")    # the native paths whose answers say something (not embeddings)
 NO_ANSWER = ("load", "unload")            # Ollama's done_reason for a call that only loads or unloads a model
+CUT = "length"                            # done_reason of an answer the token limit cut (cloud max_tokens/length too)
 SKIPPED = "answer_retry"                  # reason of a tier left out of the retry, in the routing record's `skipped`
 
 # Result of a retried request (journal event answer_retry, metric skirnir_answer_retry_total)
@@ -53,10 +54,15 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
-def verdict(path, body, answer, lost=False):
+def verdict(path, body, answer, lost=False, format_sent=True):
     """Code of a failed answer (EMPTY, THINKING_ONLY, TOOLCALL_LOST, FORMAT_INVALID), or None for a good answer and for
     one that is not judged. `body` is the request as the node got it, `answer` the node's answer in native form, `lost` whether the tool
-    call rescue judged its text a call it could not extract (proxy._Relay._rescue_unary)."""
+    call rescue judged its text a call it could not extract (proxy._Relay._rescue_unary), `format_sent` whether the
+    target got the request's `format` (cloud.carries_format: an Anthropic provider does not).
+
+    The format is not judged when the target did not get it, nor for an answer the token limit cut (done_reason
+    `length`): the cut is the limit's doing, a later tier gets the same limit, and the client sees the cut in the answer
+    (ADR-0171)."""
     if path not in PATHS or not isinstance(answer, dict) or not asks_for_answer(path, body):
         return None
     if answer.get("done_reason") in NO_ANSWER:
@@ -75,6 +81,6 @@ def verdict(path, body, answer, lost=False):
     if not _text(text):
         return THINKING_ONLY if _text(part.get("thinking")) else EMPTY
     fmt = body.get("format")
-    if schema_check.asks_for_json(fmt) and schema_check.verdict(fmt, text) == schema_check.MISMATCH:
-        return FORMAT_INVALID
-    return None
+    if not format_sent or answer.get("done_reason") == CUT or not schema_check.asks_for_json(fmt):
+        return None
+    return FORMAT_INVALID if schema_check.verdict(fmt, text) == schema_check.MISMATCH else None

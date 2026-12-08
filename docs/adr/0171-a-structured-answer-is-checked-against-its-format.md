@@ -14,7 +14,8 @@ decision-makers: maintainer
 
 A client asks for structured output with `format: "json"` or a JSON Schema in `format` (native API). On `/v1` it uses
 `response_format` (`json_object` or `json_schema`), which the router translates to `format`. The router passes the format
-on to Ollama, to an OpenAI-compatible node or to a cloud provider. It does not look at the answer.
+on to Ollama, to an OpenAI-compatible node or to an OpenAI-kind cloud provider (the Anthropic adapter has no
+translation for it). It does not look at the answer.
 
 Ollama enforces a schema with a grammar, but not every target does:
 * a cloud provider or an OpenAI-compatible server may ignore the schema, or support only part of it;
@@ -47,6 +48,11 @@ called from `answer_check.verdict`.
 * **When the check runs:** only where the answer retry already judges an answer. That means the role's `answer_retry` is
   on, the request is not streamed, and it has no memory retain or managed session. An answer that is empty or only
   thinking keeps its code.
+* **When it does not judge the format** (added after the follow-up review, router 0.62.0):
+  * an answer the token limit cut (`done_reason: length`, a cloud `length` or `max_tokens`): the limit caused the cut,
+    a later tier gets the same limit, and the client sees the cut in the answer;
+  * an answer of a provider of kind `anthropic`, whose adapter never sends the format. An operator keeps schema
+    requests away from such a model with `capabilities: {structured: false}`.
 * **When an answer fails:**
   * `format: "json"` and the text is not JSON;
   * `format` is a schema, and the text is not JSON or certainly breaks a rule of the schema;
@@ -55,14 +61,21 @@ called from `answer_check.verdict`.
 * **Rules the check knows:**
   * `type` (also as a list), `enum`, `const`;
   * `required`, `properties`, `additionalProperties` (false or a schema), `items`;
+  * beside `prefixItems`, `items` judges only the elements after the prefix (a `prefixItems` that is not a list means
+    `items` is not judged); beside `patternProperties`, `additionalProperties` is not judged; OpenAPI's
+    `nullable: true` lets `null` pass;
   * `minLength`/`maxLength`, `minItems`/`maxItems`, `minimum`/`maximum` and their exclusive forms;
   * `anyOf`, `oneOf` (held to "at least one"), `allOf`;
   * a `false` schema.
 * **Rules not judged, so they never fail an answer:** every other keyword (`pattern`, `format`, `$ref`, `not`,
   `prefixItems`, `if`/`then`, ...) and a malformed rule. `pattern` is left out on purpose: a client's regular expression
   could take the router's time.
-* **Bounds:** 32 levels of nesting, 10,000 schema/value steps and 4 Mi characters of text. Past a bound the answer is
-  not judged.
+* **Bounds:** 32 levels of nesting (also inside `const` and `enum` values), 20,000 steps and 4 Mi characters of text.
+  A step is a schema/value pair visited, a rule entry read (`required`, a type list, the properties scan) or a value
+  compared (`enum`, `const`). Past a bound the answer is not judged, and so is valid JSON the parser cannot hold as
+  a value: an integer longer than Python's digit limit, a number beyond the float range (`1e400`), nesting too deep
+  for the parser. The follow-up review raised the bound from 10,000: with every comparison counted, 10,000 steps no
+  longer covered an array of 1,000 small objects; 20,000 cost under 20 ms in the worst case measured.
 * **A failed answer** is retried once on a later tier with another model, exactly as in ADR-0169. That tier must also
   support `structured`, as before. The answer carries `X-Skirnir-Answer-Check: format_invalid` or
   `X-Skirnir-Retry: format_invalid`, and the journal and the metric name the code.
@@ -91,10 +104,13 @@ The other options were rejected:
 `test/selftest_answer_retry.py` (in CI) checks:
 * the subset check on a synthetic schema, in good and broken cases (missing field, wrong type, `36.5` as integer, `true`
   as integer, extra property, item type, `maxItems`, `enum`, code fence, prose before JSON, `NaN`);
-* that unknown and malformed rules are not judged;
-* `anyOf`/`allOf`/`const`, and the depth, step and length bounds;
+* that unknown and malformed rules are not judged, `items` beside `prefixItems`, `additionalProperties` beside
+  `patternProperties`, `nullable`, and a type list with an entry that is no name;
+* `anyOf`/`allOf`/`const`, and the depth, step and length bounds, also for large `enum`/`required` lists and a deep
+  `const`; an over-long integer and `1e400` are not judged;
+* an answer cut by the token limit and an answer of an Anthropic provider are not judged; an OpenAI-kind provider is;
 * JSON nested too deep for the parser, without a crash;
-* through the request path: retry and journal and metric, the retry failing too, the OpenAI form, and the role switched
-  off.
+* through the request path: retry and journal and metric, the retry failing too, the OpenAI form (`json_schema` and
+  `json_object` through the `/v1` translation), tool calls with a format, a cut answer, and the role switched off.
 
 Without the format verdict, six of these checks fail.

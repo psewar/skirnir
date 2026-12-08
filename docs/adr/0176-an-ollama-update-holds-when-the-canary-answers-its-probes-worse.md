@@ -63,12 +63,15 @@ change, and gives a verdict anyone can reproduce with the same probe.
 
 * **Probe file.** `modes.ollama_update.quality_probes` names a YAML file (relative to `config.yaml`, at most 1 MiB and
   200 probes). Each probe names a concrete model, says whether it thinks (`think` is required), may set `options`,
-  `format` and `tools` (plain JSON values only: a YAML date is refused), has messages and one expectation: `tool_call` (name, and arguments that must match; texts without
+  `format` and `tools` (plain JSON values only: a YAML date is refused; since router 0.62.0 at most 20,000 values per
+  probe, counted with YAML aliases expanded, so a few lines of aliases cannot stand for millions), has messages and one expectation: `tool_call` (name, and arguments that must match; texts without
   case), `no_tool_call`, or the answer by `answer_regex`, `answer_equals`, `answer_contains` or `json_equals`. `fill`
   inserts deterministic neutral filler before the last message, so a long-context probe needs no real text in the file;
   `min_prompt_tokens` turns a probe whose prompt arrived shorter into an invalid one. A bad file refuses the configuration.
-  The file needs a canary (`ollama_update.canary` or `agent_update.canary`). A digest of the file binds a baseline to the
-  probes it was made with.
+  The file needs a canary (`ollama_update.canary` or `agent_update.canary`). A digest of the probes binds a baseline to
+  the probes it was made with: it covers their checked values as canonical JSON, so a comment, the key order or the
+  YAML layout does not change it, while any change to a probe does (router 0.62.0, after the follow-up review; before,
+  the file's bytes counted).
 * **Baseline (A/A).** Before the canary is updated (only a canary with `ollama_auto_update`), the router runs the whole
   set on it twice under the running version and stores both runs as outcome codes (`ollama_quality_baseline`). The
   canary is not updated until a baseline for its running version and the current probes exists. A probe whose two runs
@@ -83,7 +86,9 @@ change, and gives a verdict anyone can reproduce with the same probe.
   and invalid after says nothing and is not judged.
 * **Verdict.** Per model, over the probes valid in both baseline runs and not noisy: `lost` (ok before, not after) and
   `gained` (the reverse). The model holds the rollout when `lost >= quality_min_lost` and `lost - gained >=
-  quality_min_lost` (default 4), with the threshold as it is set now (a change applies to stored counts at once). This
+  quality_min_lost` (default 4), with the threshold as it is set now (a change applies to stored counts at once; a
+  done result that a raised threshold leaves without a hold is unclear when a model could not be compared, as if
+  nothing had held when it was written, router 0.62.0). This
   is a sign test on the probes that changed: 4:0 has p of about 0.06, 5:0 about 0.03;
   it assumes nothing about the distribution of answers.
 * **Unclear is not clean.** A pass that runs past `quality_pass_budget_min` (default 15 minutes, the baseline twice that),
@@ -96,7 +101,10 @@ change, and gives a verdict anyone can reproduce with the same probe.
   shorter than twice the pass budget plus 10 minutes, where the baseline could never run.
 * **A held version is no reference.** While the canary runs a version that is held or unclear and not overridden, no
   baseline is taken under it. A newer release is compared with the stored baseline of the version before (the canary
-  may be updated with it), so a regression that stays in the newer release still holds. Without such a baseline (the
+  may be updated with it), so a regression that stays in the newer release still holds. The same holds for a version
+  the gate has not judged yet while a baseline of the version before is at hand: the next release came before its
+  pass (router 0.62.0, after the follow-up review; before, it got a baseline and became the reference unseen).
+  Without such a baseline (the
   probes changed since) the canary stays on its version with `ollama_update_quality_unclear` (`no_reference`) until
   the operator overrides the running version, which makes it the reference. If the gate is switched on only after the canary has the new version, there is no baseline; the result
   is `no_baseline` and holds nothing (no evidence, behaviour as before).
@@ -114,7 +122,9 @@ change, and gives a verdict anyone can reproduce with the same probe.
   judge answers, not speed. Probes load their models with the `keep_alive` of a request on the free node, and after
   the passes the canary's rank-1 models are prewarmed again (with `prewarm_on_free`), as after a benchmark.
 * **Registry.** A result record that does not have the form the gate writes (the registry can be edited by hand)
-  counts as no result: nothing is held on it, the canary is not clean, and the next round runs the pass again.
+  counts as no result: nothing is held on it, the canary is not clean, and the next round runs the pass again. A
+  result or baseline record whose time or budget is not a number counts as none as well (router 0.62.0; before, the
+  retry check raised in every round).
 * **Configuration.** `quality_probes` (path, empty = off, only in `config.yaml`), `quality_min_lost` (1 to 100, default 4)
   and `quality_pass_budget_min` (1 to 240 minutes, default 15), the two numbers editable in the web UI.
 
@@ -150,6 +160,9 @@ code of `judge`, including a wrong expectation that turns red on a right answer 
 context that comes out invalid and not failed; the comparison with the hold rule, A/A noise and invalid runs; the rollout
 through `rollout_once` with a fake Ollama: no canary update without a baseline, a baseline that does not fit the window,
 the settle time, a clean result, a hold that blocks the follower, budget, changed probes and an unseen model as unclear,
-the retry after 12 hours and on a changed budget, a baseline past its budget, passes interrupted by a game or a dropped agent, `no_baseline` also after an unfinished baseline, a busy, OpenAI or non-auto canary; a held version that is no baseline for the next release (a regression that stays holds again, a fix passes), `no_reference` and its override, the threshold changed after the comparison, a record broken by hand, no pass during an update, the request keep_alive and the prewarm after the passes; a probe ok twice before and cut or empty at the limit after counts as lost; a window too short for the baseline and a YAML date in a probe are refused; the override with its rejected cases
+the retry after 12 hours and on a changed budget, a baseline past its budget, passes interrupted by a game or a dropped agent, `no_baseline` also after an unfinished baseline, a busy, OpenAI or non-auto canary; a held version that is no baseline for the next release (a regression that stays holds again, a fix passes), a
+version the next release overtook before its pass (compared with the baseline before it), a held result with a model
+not compared under a threshold raised afterwards (unclear, tried again), records whose time is not a number, unknown
+probe keys of which one is a number, YAML aliases that stand for more values than a probe may hold, `no_reference` and its override, the threshold changed after the comparison, a record broken by hand, no pass during an update, the request keep_alive and the prewarm after the passes; a probe ok twice before and cut or empty at the limit after counts as lost; a window too short for the baseline and a YAML date in a probe are refused; the override with its rejected cases
 (no reason, a blank or multi-line or too long reason, another version, nothing held, gate off); and that no prompt or
 answer reaches the log, the journal or the registry. With the gate's verdict disabled, the test fails.

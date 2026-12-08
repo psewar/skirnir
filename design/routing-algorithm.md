@@ -203,6 +203,7 @@ assess(node, tier, ctx, now):
     breaker does not allow (open, or a half-open probe running)
                                               -> node_failing
     release of the held server (standby serves, the server's model is asked for):
+        measurement or benchmark on the node  -> node_measuring (running: the models)
         memory pressure                       -> memory_pressure (node RAM figures)
         agent keeps the server held for RAM   -> memory_pressure (agent's figures, agent: true)
         else                                  -> ok, no budget (the server sizes itself to the card)
@@ -414,9 +415,14 @@ _Relay._answered(j):                               # not streamed: Ollama node, 
                    a tool call in tool_calls, or text after trimming
         toolcall_lost   when the tool call rescue judged the text a call it could not extract (Ollama nodes)
         thinking_only   when there is a thinking trace, else empty
-        format_invalid  (0.56.0, ADR-0171) text present, format asks for JSON ("json" or a schema) and
-                        schema_check.verdict is mismatch: not JSON, or a known rule broken; unknown rules and a walk
-                        past its bounds (depth 32, 10,000 steps, 4 Mi characters) are not judged
+        format_invalid  (0.56.0, ADR-0171) text present, format asks for JSON ("json" or a schema), the target
+                        got the format (cloud.carries_format: not an anthropic provider), done_reason is not length
+                        (a cut answer is not judged against its format), and schema_check.verdict is mismatch: not
+                        JSON, or a known rule broken. Not judged: unknown rules; items beside prefixItems only past
+                        the prefix; additionalProperties beside patternProperties; null under nullable: true; a walk
+                        past its bounds (depth 32 also inside const/enum, 20,000 steps counting visits, rule entries
+                        and compared values, 4 Mi characters); nesting deeper than the parser follows, an integer
+                        longer than Python converts, a number past the float range
     code -> info.answer_check, header X-Skirnir-Answer-Check
     first attempt (req.retry None) and code -> answer_check.Retry(code, response)   # outcome stays ok, breaker untouched
 

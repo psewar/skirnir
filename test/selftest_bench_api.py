@@ -9,13 +9,14 @@ admin login. Synthetic configuration only; no network."""
 import asyncio
 import os
 import sys
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "router"))
-from skirnir_router import admin, app, auth, config, nodes, perf, state  # noqa: E402
+from skirnir_router import admin, app, auth, config, nodes, perf, scheduler, state  # noqa: E402
 from skirnir_router.outcome import failed  # noqa: E402
 
 EXAMPLE = os.path.join(HERE, "..", "router", "config.example.yaml")
@@ -138,6 +139,26 @@ class OpenAINodeTests(unittest.TestCase):
         self.assertEqual((status, answer["reason"], spawned), (409, perf.OPENAI_UPSTREAM, []))
         status, answer, spawned = self.call(perf.handle_measure, {"model": self.STANDBY})
         self.assertEqual((status, answer["node"], spawned), (200, "example-server", ["example-server"]))
+
+    def test_the_held_server_is_not_released_while_a_measurement_or_benchmark_runs_on_its_node(self):
+        """Review follow-up (router 0.62.0): the release stops the standby with everything it has loaded, so while a
+        measurement or benchmark of a standby model runs on the node, the server's model gets node_measuring there."""
+        self.server.upstream_serving = nodes.openai_node_serving_ollama
+        self.add(self.server, {self.SERVER: f"openai:{self.SERVER}", self.STANDBY: "sha256:standby"})
+        tier, now = {"model": self.SERVER, "num_ctx": 8192, "busy_ok": False}, time.time()
+        self.assertTrue(self.server.releases_server_for(self.SERVER))
+        self.assertEqual(scheduler.assess(self.server, tier, 8192, now), (None, {}))
+        for name, jobs in (("measuring", state.MEASURING), ("benching", state.BENCHING)):
+            with self.subTest(jobs=name):
+                jobs[self.STANDBY] = {"node": "example-server", "step": "start"}
+                self.assertEqual(scheduler.assess(self.server, tier, 8192, now),
+                                 (scheduler.NODE_MEASURING, {"running": [self.STANDBY]}))
+                verdict = scheduler.unavailable([tier], 8192, now)
+                self.assertEqual((verdict["code"], verdict["retry_after_s"]), (scheduler.NODE_MEASURING, 60))
+                self.assertIn(f"a measurement or benchmark runs on example-server ({self.STANDBY})", verdict["detail"])
+                jobs.clear()
+        state.MEASURING[MODEL] = {"node": "example-ollama", "step": "start"}   # a run on another node holds nothing here
+        self.assertEqual(scheduler.assess(self.server, tier, 8192, now), (None, {}))
 
     def test_a_node_with_the_model_through_ollama_is_chosen_over_a_larger_openai_server(self):
         for handler in (perf.handle_measure, perf.handle_bench):

@@ -45,7 +45,11 @@ Measurement and benchmark speak Ollama's API, so they run only where a node serv
 ([ADR-0170](adr/0170-measuring-and-benchmarking-refuse-models-of-openai-compatible-servers.md), router 0.55.1). A model
 that only an OpenAI-compatible server has is refused with **409** and `reason: "openai_upstream"` plus the names in
 `nodes`, before anything is unloaded. This includes the held server's models while the standby Ollama serves. Where an
-Ollama node also has the model, the run goes there, also when a server node has the larger card.
+Ollama node also has the model, the run goes there, also when a server node has the larger card. Naming a server node
+in `node` gets the same 409 with `reason: "openai_upstream"`, even when an Ollama node has the model. While a
+measurement or benchmark runs on a node whose server is held, the router does not release that server: a request for
+the server's model is served elsewhere or gets 503 with the reason code `node_measuring` and `Retry-After` 60 s, so
+the release cannot stop the standby under the run (router 0.62.0).
 
 **Roles** (`GET /admin/roles`, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)): `{version, roles}`, where `roles` has the shape of `roles` in
 `GET /admin/config` reduced to `exposed_as` and, per tier in order, `model`, `num_ctx` and `cloud` for a cloud tier. No
@@ -184,24 +188,34 @@ tunnel:
     label: experts-12                    # your name for this configuration
     args:                                # start arguments of the child whose values are reported,
       --n-cpu-moe: number                #   each with the kind of its value
+      --ctx-size|-c: number              #   either spelling, reported as --ctx-size
       --flash-attn: [on, off, auto]      #   only one of these values
       --no-mmap: flag                    #   given without a value
     run_files: ['D:\models\strata\run.yaml']   # content counts into the digest, never leaves the node
 ```
 
-`args` maps up to 16 names (`-x` or `--name`) to the kind of value each may report: `number` (`12`, `-1`, `0.95`),
-`flag` (given without a value) or a list of 1 to 16 allowed values. The agent reads the values from the child's `args`
-(`--name value` or `--name=value`, the last one counts; `""` = the flag is given, `null` = not given); only a value of its
-declared kind leaves the node, so a short secret under an innocent-looking name is refused unless it is a number. `run_files` takes up to 8 absolute
-paths of files of at most 1 MiB. The digest is an HMAC over the child's command, arguments, `env` and those files, keyed
-with a secret derived from the agent's identity: it changes with every change of the configuration, also when you forget
-the label, and reveals nothing. **The configuration does not load** when a value is not of its declared kind (a word not in
-the list, a number or a word given without a value, a flag given one), when a label or value is longer than 64 characters,
-holds anything but `A-Z a-z 0-9 . _ , : + = * -` (a slash, backslash, space or quote: a path, URL or address) or a run of
-more than 24 letters and digits (a key or token), or when a listed name names a secret, path or address (`--api-key`,
-`--hf-token`, `--host`, `--model-path`, `--log-file`, ...): that would leave the node. The error names the field, never the refused
-value. Leave such a name out and say what matters in the label. Declare an option that takes no value as `flag`: the
-element after it is then the server's next argument, not its value.
+`args` maps up to 16 names (`-x` or `--name`) to the kind of value each may report: `number` (`12`, `-1`, `0.95`, at most
+20 characters), `flag` (given without a value) or a list of 1 to 16 allowed values. A name may list the server's other
+spellings of the same argument, separated by `|` (`--ctx-size|-c`); the value is reported under the first. The agent reads
+the values from the child's `args` (`--name value` or `--name=value` under any listed spelling, the last one counts; `""`
+= the flag is given, `null` = given under none of the listed spellings, so list every spelling you use); only a value of
+its declared kind leaves the node, so a short secret under an innocent-looking name is refused unless it is a number of at
+most 20 characters. `run_files` takes up to 8 absolute paths of files of at most 1 MiB. They are read at each start of the
+server: one that is missing, not a regular file or larger leaves the digest out until it can be read again (the log and
+`check-config` say why); the agent runs either way. The digest is an HMAC over the child's command, `cwd`, arguments, `env`
+and those files, keyed with a secret derived from the agent's identity: it changes with every change of these settings,
+also when you forget the label, and reveals nothing. It does not cover the environment the child inherits from the agent
+(or from LOCAL SERVICE) nor files the server reads that are not listed, such as a model replaced under the same path: put
+variables the server reads (`LLAMA_ARG_*`, `VLLM_*`, ...) into the child's `env`, and name the model in the label when it
+matters. **The configuration does not load** when a value is not of its declared kind (a word not in the list, a number or
+a word given without a value, a number of more than 20 characters, a flag given one), when a label or value is longer than
+64 characters, holds anything but `A-Z a-z 0-9 . _ , : + = * -` (a slash, backslash, space or quote: a path, URL or
+address) or a run of more than 24 letters and digits (a key or token), or when a listed name or spelling names a secret,
+path or address (`--api-key`, `--hf-token`, `--host`, `--model-path`, `--log-file`, ...): that would leave the node. The
+error names the field, never the refused value. Leave such a name out and say what matters in the label. It does not load
+either when the block has a key other than `label`, `args` and `run_files` (a misspelt key would be ignored) or when a
+spelling is listed twice. Declare an option that takes no value as `flag`: the element after it is then the server's next
+argument, not its value.
 
 **Standby Ollama during a game** (router 0.12.0, agent 0.23.0): while the server is held, the node has nothing to serve,
 not even a small `busy_ok` model such as the voice assistant's. With `tunnel.upstream_fallback` the agent starts an Ollama

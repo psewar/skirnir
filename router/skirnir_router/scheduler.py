@@ -340,26 +340,28 @@ ATTEMPT_FAILED = "attempt_failed"     # Node was candidate, attempt failed (trie
 MEMORY_PRESSURE = "memory_pressure"   # Agent >= 0.17.0: RAM tight, router does not load cold there
 SERVER_BUSY = "server_busy"           # 0.16.4: switching to the standby would break off answers of the OpenAI server
 SERVER_STARTING = "server_starting"   # 0.59.0 (ADR-0174): the switch to the standby waits until the OpenAI server answered
+NODE_MEASURING = "node_measuring"     # releasing the held server would stop a measurement or benchmark on the standby
 CONTEXT_TOO_LARGE = context_check.TOO_LARGE   # 0.50.0 (ADR-0160): the tier's context cannot hold prompt + answer reserve
 NO_NODE = "no_node"
 
 # When a client should retry (Retry-After). No entry: waiting does not help.
 RETRY_AFTER_S = {GPU_BUSY: 30, NODE_DRAINING: 60, NODE_FAILING: 30, VRAM_FULL: 10, ATTEMPT_FAILED: 10, NODE_OFFLINE: 60,
-                 MEMORY_PRESSURE: 60, SERVER_BUSY: 30, SERVER_STARTING: 30}
+                 MEMORY_PRESSURE: 60, SERVER_BUSY: 30, SERVER_STARTING: 30, NODE_MEASURING: 60}
 
 
-def server_busy(node, tier, waited_s):
+def server_busy(node, tier, waited_s, tier_idx=0):
     """0.16.4: verdict for a request that waited in vain for a gap on the node's OpenAI server (proxy): same shape as
-    unavailable(), so the client gets code, Retry-After and the node as with any other refusal."""
-    b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_BUSY,
+    unavailable(), so the client gets code, Retry-After and the node as with any other refusal. `tier_idx` is the
+    tier's index in the role, as in every other blocker (router 0.62.0; before, always 0)."""
+    b = {"tier": tier_idx, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_BUSY,
          "inflight": node.server_inflight(), "waited_s": round(waited_s)}
     return {"code": SERVER_BUSY, "retry_after_s": RETRY_AFTER_S[SERVER_BUSY], "blockers": [b], "detail": _detail(SERVER_BUSY, [b])}
 
 
-def server_starting(node, tier, waited_s):
+def server_starting(node, tier, waited_s, tier_idx=0):
     """0.59.0 (ADR-0174): verdict for a request whose switch to the standby waited in vain for the node's OpenAI server to
     answer after its start (proxy.switch_wait); same shape as server_busy."""
-    b = {"tier": 0, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_STARTING,
+    b = {"tier": tier_idx, "model": tier["model"], "num_ctx": tier["num_ctx"], "node": node.name, "code": SERVER_STARTING,
          "waited_s": round(waited_s)}
     return {"code": SERVER_STARTING, "retry_after_s": RETRY_AFTER_S[SERVER_STARTING], "blockers": [b],
             "detail": _detail(SERVER_STARTING, [b])}
@@ -382,6 +384,9 @@ def assess(n, t, ctx, now):
         # 0.16.3: the release stops the standby with all its models, and the server sizes itself to the card (its
         # own reserve) as it did before the hold - no budget to check, only a game (busy, above) or memory pressure.
         # 2026-10-24: with a budget the catalog's planning figure refused the release (28.8 > 28.5 GiB).
+        running = n.jobs_running()
+        if running:   # the release would stop the standby under a measurement or benchmark of its models
+            return NODE_MEASURING, {"running": running}
         if n.mem_pressure:
             return MEMORY_PRESSURE, _memory_facts(n)
         b = n.upstream_blocked
@@ -491,7 +496,8 @@ def unavailable(tiers, client_ctx, now, exclude=(), need=None):
     elif all(c == NODE_OFFLINE for c in codes):
         code = NODE_OFFLINE
     else:
-        code = next(c for c in (ATTEMPT_FAILED, NODE_DRAINING, NODE_FAILING, MEMORY_PRESSURE, VRAM_FULL, MODEL_TOO_LARGE, NODE_OFFLINE)
+        code = next(c for c in (ATTEMPT_FAILED, NODE_DRAINING, NODE_MEASURING, NODE_FAILING, MEMORY_PRESSURE, VRAM_FULL,
+                                MODEL_TOO_LARGE, NODE_OFFLINE)
                     if c in codes)
     detail = _detail(code, bl)
     shorts = [b for b in bl if b["code"] == CONTEXT_TOO_LARGE]
@@ -531,6 +537,9 @@ def _detail(code, bl):
     if code == SERVER_STARTING and b is not None:
         return (f"{b['node']} is starting its OpenAI-compatible server; switching to the standby waits until the server "
                 f"answers (waited {b['waited_s']} s)")
+    if code == NODE_MEASURING and b is not None:
+        return (f"a measurement or benchmark runs on {b['node']} ({', '.join(b['running'])}); its OpenAI-compatible server "
+                f"is released once it has finished")
     if code == CONTEXT_TOO_LARGE and b is not None:
         return _too_small([x for x in bl if x["code"] == CONTEXT_TOO_LARGE]) + "; no tier with enough context can serve now"
     if code == MODEL_MISSING:

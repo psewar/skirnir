@@ -96,10 +96,16 @@ cloud provider, ends by itself even across a restart, and is one approval instea
   `temporary_grants.json` in its state folder (owner-only, [ADR-0056](0056-owner-only-router-files-and-log-canaries.md)) for one purpose: at the next start it writes the
   end of each grant found there (`why: router_restart`, with `until_passed`) and empties the file, so the audit has an
   end for every start, also after a crash. The file is never read back as a right. The maintainer confirmed this point
-  on 2026-12-08: a measuring run that outlives a restart asks for its grant again.
+  on 2026-12-08: a measuring run that outlives a restart asks for its grant again. The ends are written once the
+  router's listeners are bound (router 0.62.0, after the follow-up review): in direct mode there is no state-folder
+  lock, and a second router started by hand on the same folder stops at the port bind instead of ending the running
+  router's grants. An `until` in the file that is no number a float holds (text, infinity, NaN, an integer beyond
+  1.8e308) is written as unknown (`until: null`) without stopping the start (router 0.62.0; before, such an integer
+  raised OverflowError there, and as a request's `until` it gave a 500 instead of a 400).
 * **Audit.** Start and end go to the audit log (`client_auth.audit_log`, events `temporary_grant` and
   `temporary_grant_end`) and to the decision journal (`events.jsonl`, same names): client, models, `until`, reason,
-  quiet nodes, `extended` or `why`. No token, prompt or secret.
+  quiet nodes, `extended` or `why`. The start's `by` names the control user whose Basic Auth approved it (router
+  0.62.0; `admin-api` without a login, which only development loopback allows). No token, prompt or secret.
 * **View.** `/admin/state` shows `client_auth.clients.<name>.temporary_grant` (`models`, `until`, `since`, `reason`,
   `remaining_s`, `quiet`) or `null`; the client card in the web UI shows it with its end time.
 
@@ -126,9 +132,11 @@ cloud provider, ends by itself even across a restart, and is one approval instea
 
 `test/selftest_temporary_grants.py` (in CI): the accepted call with quiet, the grant in the concrete-model check and the
 listings, the combination with permanent `models`, a changed permanent setting; refused: `until` in the past and too
-far ahead, an unknown client, a client with `inference: false`, concrete names switched off, `models: true`, an empty
+far ahead or an integer beyond the float range, an unknown client, a client with `inference: false`, concrete names switched off, `models: true`, an empty
 list, a role name, a cloud catalog model, an extra field (roles, cloud), an unknown or inactive quiet node (nothing
 changes in each case), a caller without admin credentials or without the CSRF header on the real control app, a client
 token on the control port; the grant gone after `until` without a tick and after the tick, after `DELETE`, after the
 client is removed, and in a new process after a restart, with the audit log and journal entries for start and every
-end.
+end, also for a record whose `until` is infinite, NaN or an integer beyond the float range; the start audit names
+the approving control user (`admin-api` for no login, a foreign name or a malformed
+header), and `app.main` ends the grants only after its listeners started.

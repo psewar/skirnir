@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -34,11 +35,29 @@ type UpstreamProfile struct {
 }
 
 // UpstreamProfileCfg: tunnel.upstream_profile. An empty block ({}) reports the digest alone. Args maps each start
-// argument's name to the kind of value it may report (ProfileArgType).
+// argument's name to the kind of value it may report (ProfileArgType); a name may list the server's other spellings of
+// the same argument, "--ctx-size|-c" (profileSpellings).
 type UpstreamProfileCfg struct {
 	Label    string                    `yaml:"label"`
 	Args     map[string]ProfileArgType `yaml:"args"`
 	RunFiles []string                  `yaml:"run_files"`
+}
+
+// UnmarshalYAML refuses a key the block does not have: yaml.v3 ignores it silently, and a misspelt run_files would leave a
+// run file out of the digest without a word.
+func (c *UpstreamProfileCfg) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.MappingNode {
+		known := yamlKeys(reflect.TypeOf(*c))
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k := n.Content[i]
+			if k.Tag != "!!merge" && !known[k.Value] { // a merge key (<<) is no key of its own, as at the top level
+				return fmt.Errorf("line %d: tunnel.upstream_profile: unknown key %q (known keys: %s)", k.Line, k.Value,
+					strings.Join(sortedKeys(known), ", "))
+			}
+		}
+	}
+	type plain UpstreamProfileCfg // without this method, so decoding does not come back here
+	return n.Decode((*plain)(c))
 }
 
 // The kinds of a listed start argument's value (tunnel.upstream_profile.args.<name>).
@@ -73,6 +92,7 @@ func (t *ProfileArgType) UnmarshalYAML(n *yaml.Node) error {
 // same (poll.note_upstream_profile).
 const (
 	profileMaxValueLen  = 64
+	profileMaxNumberLen = 20 // a value declared as a number: every 64-bit integer, no long numeric token (agent only)
 	profileMaxNameLen   = 48
 	profileMaxArgs      = 16
 	profileMaxWords     = 16 // allowed values of one argument
@@ -174,6 +194,9 @@ func profileTypedValueProblem(t ProfileArgType, v string) string {
 		if !profileNumberRe.MatchString(v) {
 			return "no number, but it is declared as one"
 		}
+		if len(v) > profileMaxNumberLen { // the shape rules let 49 characters of digits split by a point through
+			return fmt.Sprintf("a number of more than %d characters (looks like a numeric key or token)", profileMaxNumberLen)
+		}
 	case profileWords:
 		if !slices.Contains(t.Words, v) {
 			return "none of the allowed values"
@@ -203,33 +226,43 @@ func isOptionArg(s string) bool {
 	return c == '-' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// profileArgs: the values of the listed names in a child's start arguments. --name value or --name=value; the last
-// occurrence counts; a name followed by the next option or by nothing was given without a value (""), and so is a name
-// declared as a flag (it takes none: the next element is the server's next argument); a name not given is nil (the
-// server's default). "--" ends the options.
+// profileSpellings: the spellings of one listed start argument, "--ctx-size|-c" = --ctx-size or -c. A server takes one
+// setting under several names; a value given under a spelling the declaration does not list would be reported as not
+// given. The first spelling is the name the value is reported under.
+func profileSpellings(key string) []string { return strings.Split(key, "|") }
+
+// profileArgs: the values of the listed names in a child's start arguments, by the first spelling of each. --name value
+// or --name=value under any listed spelling; the last occurrence counts; a name followed by the next option or by nothing
+// was given without a value (""), and so is a name declared as a flag (it takes none: the next element is the server's
+// next argument); a name given under none of its spellings is nil (the server's default). "--" ends the options.
 func profileArgs(decl map[string]ProfileArgType, args []string) map[string]*string {
 	out := make(map[string]*string, len(decl))
-	for name, typ := range decl {
+	for key, typ := range decl {
+		names := profileSpellings(key)
 		var found *string
 		for i := 0; i < len(args); i++ {
 			a := args[i]
 			if a == "--" {
 				break
 			}
-			switch {
-			case a == name:
+			if slices.Contains(names, a) {
 				v := ""
 				if typ.Kind != profileFlag && i+1 < len(args) && args[i+1] != "--" && !isOptionArg(args[i+1]) {
 					v = args[i+1]
 					i++
 				}
 				found = &v
-			case strings.HasPrefix(a, name+"="):
-				v := a[len(name)+1:]
-				found = &v
+				continue
+			}
+			for _, name := range names {
+				if strings.HasPrefix(a, name+"=") {
+					v := a[len(name)+1:]
+					found = &v
+					break
+				}
 			}
 		}
-		out[name] = found
+		out[names[0]] = found
 	}
 	return out
 }
@@ -263,44 +296,57 @@ func validateUpstreamProfile(c *Config) error {
 	if len(p.Args) > profileMaxArgs {
 		return fmt.Errorf("tunnel.upstream_profile.args: %d names, at most %d", len(p.Args), profileMaxArgs)
 	}
-	names := profileNames(p.Args) // YAML refuses a name listed twice (a mapping key defined twice)
-	for _, name := range names {
-		if why := profileNameProblem(name); why != "" {
-			return fmt.Errorf("tunnel.upstream_profile.args: %q %s; it is never reported", name, why)
+	keys := profileNames(p.Args)
+	declaredBy := map[string]string{} // each spelling -> the key that lists it; YAML itself refuses a key given twice
+	for _, key := range keys {
+		for _, name := range profileSpellings(key) {
+			if why := profileNameProblem(name); why != "" {
+				return fmt.Errorf("tunnel.upstream_profile.args: %q %s; it is never reported", name, why)
+			}
+			if other, twice := declaredBy[name]; twice {
+				return fmt.Errorf("tunnel.upstream_profile.args: %s is listed twice (%q and %q); list each spelling of a start argument once", name, other, key)
+			}
+			declaredBy[name] = key
 		}
-		if why := profileTypeProblem(p.Args[name]); why != "" {
-			return fmt.Errorf("tunnel.upstream_profile.args.%s: %s", name, why)
+		if why := profileTypeProblem(p.Args[key]); why != "" {
+			return fmt.Errorf("tunnel.upstream_profile.args.%s: %s", key, why)
 		}
 	}
 	spec := childSpecByName(c.Children, c.Tunnel.UpstreamChild)
 	values := profileArgs(p.Args, spec.Args) // upstream_child was checked to name a child before this runs
-	for _, name := range names {
-		if v := values[name]; v != nil {
-			if why := profileTypedValueProblem(p.Args[name], *v); why != "" {
+	for _, key := range keys {
+		if v := values[profileSpellings(key)[0]]; v != nil {
+			if why := profileTypedValueProblem(p.Args[key], *v); why != "" {
 				return fmt.Errorf("tunnel.upstream_profile.args: the value of %s in children[%s].args: %s; it would leave the node (correct the declared type, or leave the name out and say it in the label)",
-					name, spec.Name, why)
+					key, spec.Name, why)
 			}
 		}
 	}
 	if len(p.RunFiles) > profileMaxRunFiles {
 		return fmt.Errorf("tunnel.upstream_profile.run_files: %d files, at most %d", len(p.RunFiles), profileMaxRunFiles)
 	}
+	// Only the form is checked here. Whether a run file can be read is checked at each start of the server
+	// (runFileSHA256): one that is missing, not a regular file or too large then leaves the digest out, with the reason in
+	// the log and in check-config (reportUpstreamProfile). The profile is information, not a reason to keep the node off.
 	for _, f := range p.RunFiles {
 		if !filepath.IsAbs(f) {
 			return fmt.Errorf("tunnel.upstream_profile.run_files: %q is not an absolute path", f)
 		}
-		st, err := os.Stat(f)
-		if err != nil {
-			return fmt.Errorf("tunnel.upstream_profile.run_files: %q: %v", f, err)
-		}
-		if !st.Mode().IsRegular() {
-			return fmt.Errorf("tunnel.upstream_profile.run_files: %q is not a regular file", f)
-		}
-		if st.Size() > profileMaxFileBytes {
-			return fmt.Errorf("tunnel.upstream_profile.run_files: %q has %d bytes, at most %d (a run file, not a model)", f, st.Size(), profileMaxFileBytes)
-		}
 	}
 	return nil
+}
+
+// reportUpstreamProfile prints, for check-config, one note per run file that could not be read now: the server's next
+// start would report the profile without a digest. Not an error: the agent starts either way.
+func reportUpstreamProfile(c *Config, w io.Writer) {
+	if c.Tunnel.UpstreamProfile == nil {
+		return
+	}
+	for _, f := range c.Tunnel.UpstreamProfile.RunFiles {
+		if _, problem := runFileSHA256(f); problem != "" {
+			fmt.Fprintf(w, "note: tunnel.upstream_profile.run_files: %q: %s; the profile has no digest until the file can be read at a start of the server\n", f, problem)
+		}
+	}
 }
 
 // upstreamProfiler builds the profile at each start of the upstream child (Supervisor.runOnce).
@@ -341,16 +387,20 @@ type profileDigestFile struct {
 
 type profileDigestInput struct {
 	Cmd   string              `json:"cmd"`
+	Cwd   string              `json:"cwd,omitempty"` // omitted when empty: a child without cwd keeps its agent 0.40.0 digest
 	Args  []string            `json:"args"`
 	Env   []string            `json:"env"`
 	Files []profileDigestFile `json:"files"`
 }
 
-// digest: HMAC-SHA-256 over command, arguments, children[].env and each run file's path and SHA-256, keyed with this node's
-// secret, first profileDigestHexLen hex characters. Keyed, because the inputs can hold a short secret and the digest
-// reaches API clients in a header: without the key nobody can test guesses against it.
+// digest: HMAC-SHA-256 over command, folder (children[].cwd), arguments, children[].env and each run file's path and
+// SHA-256, keyed with this node's secret, first profileDigestHexLen hex characters. Keyed, because the inputs can hold a
+// short secret and the digest reaches API clients in a header: without the key nobody can test guesses against it.
+// Not covered (said in docs/reference.md): the environment the child inherits (the agent's or LOCAL SERVICE's; it holds
+// per-session values such as a terminal's session ID, so it would change the digest without a change of the server's
+// configuration) and files the server reads that are not listed in run_files, such as a model replaced under its path.
 func (p *upstreamProfiler) digest(sp ChildSpec) (string, string) {
-	in := profileDigestInput{Cmd: sp.Cmd, Args: sp.Args, Env: sp.Env, Files: []profileDigestFile{}}
+	in := profileDigestInput{Cmd: sp.Cmd, Cwd: sp.Cwd, Args: sp.Args, Env: sp.Env, Files: []profileDigestFile{}}
 	for _, f := range p.runFiles {
 		sum, problem := runFileSHA256(f)
 		if problem != "" {

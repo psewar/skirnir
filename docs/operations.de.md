@@ -144,6 +144,7 @@ Kanal aus derselben Liste: `GET /admin/problems[?lang=de|en]` (Steuer-Port, Basi
 | `ollama_update_quality_unclear` | warning | Die Qualitätsprüfung der neuen Ollama-Version auf dem Kanarienvogel ist unklar (`reason`: `budget`, `probes_changed` oder `nothing_compared`, der Rollout wartet, bis sie neu versucht oder übersteuert wird; `baseline_budget`, solange der Kanarienvogel auf seine Basislinie wartet, was ein größeres Zeitbudget oder ein kürzerer Probensatz behebt; `no_reference`, solange der Kanarienvogel eine angehaltene Version fährt und sich die Proben geändert haben, was eine Übersteuerung dieser Version behebt). |
 | `ollama_version_check_failing` | warning | Die Ollama-Versionsprüfung scheitert seit drei Tagen (oder hat nie geklappt). |
 | `cloud_budget_warning` | warning | Ein Anbieter (`subject`) liegt über `warn_at_percent` seines Monatsbudgets. |
+| `prefix_affinity_without_clients` | warning | Die [Präfix-Affinität](configuration.de.md#rollen-und-stufen) ist für die Rollen im Parameter `roles` an, aber `client_auth.clients` ist leer: Keine Anfrage hat eine Client-Identität, der Schalter wirkt also nicht (Router 0.62.0, ADR-0175). |
 | `cloud_budget_exhausted` | critical | Das Monatsbudget eines Anbieters ist aufgebraucht; er fällt als Stufe weg. |
 
 `critical` heißt, Anfragen scheitern oder eine konfigurierte Stufe fällt jetzt weg; `warning` heißt, der Router bedient
@@ -320,7 +321,8 @@ Proben, die vorher bestanden und jetzt scheitern (`lost`), und umgekehrt (`gaine
 nicht messen ließ (Prompt auf den Kontext gekürzt, siehe `min_prompt_tokens`, oder leer am Token-Limit) oder deren
 Modell fehlt, wird nicht bewertet, eine, die beide Läufe der Basislinie bestand und jetzt gekürzt oder leer am Limit
 zurückkommt, zählt mit dieser Art als verloren: Geändert hat sich nur die Version. Erreicht `lost` den Wert
-`quality_min_lost` (Standard 4, so angewandt, wie er gerade eingestellt ist, auch auf gespeicherte Zahlen) und
+`quality_min_lost` (Standard 4, so angewandt, wie er gerade eingestellt ist, auch auf gespeicherte Zahlen; ein Modell, das nicht
+verglichen werden konnte, macht das Ergebnis dann unklar, wenn nichts mehr anhält) und
 übersteigt `gained` um mindestens so viel, gilt
 der Kanarienvogel nicht als sauber, der Rollout beauftragt keinen weiteren Knoten, und das Problem
 `ollama_update_quality` nennt Knoten, Modell, die Zahlen und die Art der Fehler. Ein Durchgang muss in
@@ -337,7 +339,8 @@ beginnt kein Durchgang; Proben laden ihr Modell mit dem `keep_alive` einer Anfra
 Durchgängen werden die Rang-1-Modelle des Kanarienvogels wieder vorgeladen. Eine Version, die die Schranke angehalten
 oder unklar gefunden hat, ist kein Bezug: Kommt ein neueres Release, während der Kanarienvogel sie noch fährt, bekommt
 er das neuere Release ohne neue Basislinie, und es wird mit der Basislinie der Version davor verglichen, sodass ein
-Rückschritt, der darin bleibt, weiter anhält. Haben sich die Proben seit dieser Basislinie geändert, bleibt der
+Rückschritt, der darin bleibt, weiter anhält. Dasselbe gilt für eine Version, die die Schranke noch nicht beurteilt
+hat, wenn das nächste Release vor ihrem Durchgang kommt. Haben sich die Proben seit dieser Basislinie geändert, bleibt der
 Kanarienvogel auf seiner Version (Grund `no_reference`), bis seine laufende Version übersteuert wird. Wird die Schranke erst nach dem Update des Kanarienvogels
 eingeschaltet, fehlt die Basislinie (`no_baseline`), und nichts wartet. Damit eine angehaltene oder unklare Version
 weiterläuft, `POST /admin/ollama-update/quality/override` mit `{"version": "<Version des Kanarienvogels>", "reason":

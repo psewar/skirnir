@@ -5,6 +5,7 @@ checks are explicit tests (AGENTS.md "Explicit control flow")."""
 import ipaddress
 import math
 import re
+import sys
 
 from yarl import URL
 
@@ -19,6 +20,8 @@ def number(value, what, *, integer=False):
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return invalid(f"{what}: number expected")
     if isinstance(value, int):
+        if not integer and not finite(value):
+            return invalid(f"{what}: finite number expected")
         return value if integer else float(value)
     try:
         v = float(value)
@@ -31,6 +34,15 @@ def number(value, what, *, integer=False):
             return invalid(f"{what}: whole number expected")
         return int(v)
     return v
+
+
+def finite(value):
+    """`value` is a number a float holds: an int or a float, not bool, not infinity or NaN, and an int no larger than the
+    largest float. JSON and YAML carry integers of any length; math.isfinite and arithmetic with a float raise
+    OverflowError for one beyond 1.8e308 (router 0.62.0)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return abs(value) <= sys.float_info.max if isinstance(value, int) else math.isfinite(value)
 
 
 def ip_address(value, what):

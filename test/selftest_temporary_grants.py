@@ -114,6 +114,7 @@ GOOD = {"models": [CAND, CAND2], "until": now + 3600, "reason": "night run 7", "
 for body, why in [({**GOOD, "until": now - 5}, "until in the past"),
                   ({**GOOD, "until": now + grants.MAX_GRANT_S + 60}, "until too far ahead"),
                   ({**GOOD, "until": "tonight"}, "until as text"),
+                  ({**GOOD, "until": 10 ** 400}, "until an integer beyond the float range"),
                   ({**GOOD, "reason": "  "}, "empty reason"),
                   ({**GOOD, "models": True}, "models: true"),
                   ({**GOOD, "models": []}, "no model"),
@@ -161,9 +162,9 @@ async def http():
     await c.start_server()
     out = {}
 
-    async def post(name, body, raw=None):
+    async def post(name, body, raw=None, headers=None):
         r = await (c.post(f"/admin/clients/{name}/temporary-grant", data=raw, headers={"Content-Type": "application/json"})
-                   if raw is not None else c.post(f"/admin/clients/{name}/temporary-grant", json=body))
+                   if raw is not None else c.post(f"/admin/clients/{name}/temporary-grant", json=body, headers=headers))
         return r.status, await r.json()
 
     t = time.time()
@@ -176,11 +177,20 @@ async def http():
     out["pending_node"] = await post(BENCH, {**GOOD, "until": t + 600, "quiet": [FP, FP2]})
     out["broken_json"] = await post(BENCH, None, raw="{not json")
     out["after_refusals"] = (dict(grants.ACTIVE), node.quiet(time.time()), audit_lines("temporary_grant"), record())
-    out["ok"] = await post(BENCH, {**GOOD, "until": t + 3600, "models": [CAND, CAND2, PERM]})
+    out["ok"] = await post(BENCH, {**GOOD, "until": t + 3600, "models": [CAND, CAND2, PERM]}, headers=basic(OPERATOR))
     await c.close()
     return out
 
 
+OPERATOR = "synthetic-operator"
+
+
+def basic(user):
+    return {"Authorization": "Basic " + base64.b64encode(f"{user}:synthetic-password".encode()).decode()}
+
+
+# the app has no middleware here: what it checks is tested in selftest_security; the handler names the checked user
+state.CFG.control_users = {OPERATOR: "synthetic-stored-hash"}
 o = asyncio.run(http())
 for key, status in (("unknown", 404), ("no_inference", 409), ("past", 400), ("too_far", 400), ("beyond", 400),
                     ("cloud", 400), ("pending_node", 409), ("broken_json", 400)):
@@ -199,13 +209,18 @@ start_lines = audit_lines("temporary_grant")
 check("audit log: one start entry with client, models, until, reason, quiet, by",
       len(start_lines) == 1 and start_lines[0]["client"] == BENCH and start_lines[0]["models"] == [CAND, CAND2, PERM]
       and start_lines[0]["until"] == round(grants.ACTIVE[BENCH]["until"]) and start_lines[0]["reason"] == "night run 7"
-      and start_lines[0]["quiet"] == [node.name] and start_lines[0]["by"] == "admin-api"
+      and start_lines[0]["quiet"] == [node.name] and start_lines[0]["by"] == OPERATOR
       and start_lines[0]["extended"] is False, str(start_lines))
 check("journal: temporary_grant event and the quiet event", len(journal("temporary_grant")) == 1
       and journal("temporary_grant")[0]["client"] == BENCH and journal("quiet")[-1]["node"] == node.name)
 check("record in the state folder lists the active grant", (record() or {}).get("grants", {}).get(BENCH, {}).get("models")
       == [CAND, CAND2, PERM], str(record()))
 check("no token in the audit log", BENCH_TOKEN not in open(AUDIT, encoding="utf-8").read())
+check("... nor the approver's password", "synthetic-password" not in open(AUDIT, encoding="utf-8").read())
+for header, who in ((basic(OPERATOR), OPERATOR), (basic("synthetic-stranger"), "admin-api"), ({}, "admin-api"),
+                    ({"Authorization": "Basic %%%"}, "admin-api"), ({"Authorization": "Bearer x"}, "admin-api")):
+    check(f"approver: {header.get('Authorization', 'no login')[:24]!r} -> {who}",
+          grants.approver(make_mocked_request("POST", "/admin/clients/x/temporary-grant", headers=header)) == who)
 
 # 3) The grant in the concrete-model check, the listing and the view; nothing else widens
 check("granted candidate is allowed", allowed(BENCH, CAND) and allowed(BENCH, CAND2))
@@ -339,6 +354,19 @@ check("... and the record is empty afterwards", record()["grants"] == {}, str(re
 grants.ACTIVE.clear()   # this process stands for the one that was restarted
 check("a start without a record writes nothing", grants.end_after_restart() == 0)
 check("the router's start calls end_after_restart", "grants.end_after_restart()" in inspect.getsource(app.main))
+
+
+def _after_listeners():
+    """Router 0.62.0: in app.main, the statement right after the loop that starts the listeners ends the grants, so a
+    second router on the same state folder stops at the port bind before it writes an end for the running one."""
+    import ast
+    import textwrap
+    body = ast.parse(textwrap.dedent(inspect.getsource(app.main))).body[0].body
+    loops = [i for i, s in enumerate(body) if isinstance(s, ast.For) and ast.unparse(s.iter) == "sites"]
+    return len(loops) == 1 and loops[0] + 1 < len(body) and ast.unparse(body[loops[0] + 1]) == "grants.end_after_restart()"
+
+
+check("... right after the listeners started, not before the port bind", _after_listeners())
 check("the tick calls grants.expire", "grants.expire(now)" in inspect.getsource(__import__("skirnir_router.poll",
                                                                                             fromlist=["x"]).tick_loop))
 
@@ -416,6 +444,12 @@ n_ended = grants.end_after_restart()
 last_two = audit_lines("temporary_grant_end")[-2:]
 check("a record with an infinite or NaN until: both end at start, until unknown, no exception",
       n_ended == 2 and [x["until"] for x in last_two] == [None, None] and record()["grants"] == {}, str(last_two))
+with open(os.path.join(TMP, grants.FILE), "w", encoding="utf-8") as f:
+    f.write('{"version": 1, "grants": {"synthetic-bench": {"models": ["x"], "until": 1' + "0" * 400 + ', "quiet": []}}}')
+n_ended = grants.end_after_restart()
+last = audit_lines("temporary_grant_end")[-1]
+check("a record with an integer until beyond the float range: it ends at start, until unknown, no OverflowError",
+      n_ended == 1 and last["until"] is None and last["until_passed"] is False and record()["grants"] == {}, str(last))
 
 shutil.rmtree(TMP, ignore_errors=True)
 print()

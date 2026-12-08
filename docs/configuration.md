@@ -191,11 +191,16 @@ roles:
   * the request asked for JSON: `format: "json"`, a JSON Schema in `format`, or `response_format` on `/v1`;
   * the text is not JSON, or it breaks a rule of the schema: `type`, `enum`, `const`, `required`, `properties`,
     `additionalProperties`, `items`, the length and count bounds, `minimum`/`maximum`, `anyOf`/`oneOf`/`allOf`;
-  * rules the router does not know, such as `pattern`, `format` or `$ref`, never fail an answer.
+  * rules the router does not know, such as `pattern`, `format` or `$ref`, never fail an answer. Where one of them changes
+    what a known rule covers, the known rule follows it: beside `prefixItems`, `items` covers only the elements after the
+    prefix; beside `patternProperties`, `additionalProperties` is not checked; OpenAPI's `nullable: true` lets `null` pass.
 
   Not judged:
   streamed answers, requests for a concrete model, requests with memory retain or a managed session (their answer is
-  persisted), embeddings, Ollama's load and unload calls and `num_predict: 0`.
+  persisted), embeddings, Ollama's load and unload calls and `num_predict: 0`. Not judged against its format: an answer
+  the token limit cut (`done_reason: length`; a later tier would get the same limit, and the client sees the cut in the
+  answer), an answer from an `anthropic` provider (its adapter does not pass the format on), and an answer the check
+  cannot read within its bounds (deep nesting, very large schemas or answers, numbers the parser does not convert).
 
   ```yaml
   modes:

@@ -25,6 +25,7 @@ MAX_PROBES = 200
 MAX_FILL_CHARS = 200_000
 MAX_JUDGE_CHARS = 1 << 16   # an answer is judged on its first 64 Ki characters (limits the work on a long answer)
 MAX_JSON_DEPTH = 32         # nesting of a probe's values (tools, options, format, expectations)
+MAX_JSON_VALUES = 20_000    # values in one probe, counted with YAML aliases expanded (router 0.62.0)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROBE_KEYS = {"name", "model", "think", "options", "format", "tools", "messages", "fill", "min_prompt_tokens", "expect"}
 EXPECT_KEYS = {"tool_call", "no_tool_call", "answer_regex", "answer_equals", "answer_contains", "json_equals"}
@@ -57,19 +58,23 @@ WORDS = {
 }
 
 
-def _json_only(v, depth=0):
+def _json_only(v, depth=0, seen=None):
     """Plain JSON (a mapping with text keys, a list, a text, a finite number, true/false, null): YAML also gives dates
-    and other types that a request body cannot carry and an answer can never equal."""
-    if depth > MAX_JSON_DEPTH:
+    and other types that a request body cannot carry and an answer can never equal. At most MAX_JSON_DEPTH levels deep
+    and MAX_JSON_VALUES values: a YAML alias repeats a value without repeating its text, so a few lines could stand for
+    more values than the digest and the request bodies can be built from."""
+    seen = [0] if seen is None else seen
+    seen[0] += 1
+    if depth > MAX_JSON_DEPTH or seen[0] > MAX_JSON_VALUES:
         return False
     if v is None or isinstance(v, (str, bool, int)):
         return True
     if isinstance(v, float):
         return math.isfinite(v)
     if isinstance(v, list):
-        return all(_json_only(x, depth + 1) for x in v)
+        return all(_json_only(x, depth + 1, seen) for x in v)
     if isinstance(v, dict):
-        return all(isinstance(k, str) and _json_only(x, depth + 1) for k, x in v.items())
+        return all(isinstance(k, str) and _json_only(x, depth + 1, seen) for k, x in v.items())
     return False
 
 
@@ -125,10 +130,10 @@ def _check_probe(p, index):
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         return _problem(index, None, "name: 1 to 64 of A-Z a-z 0-9 . _ - expected")
     if set(p) - PROBE_KEYS:
-        return _problem(index, name, f"unknown keys {sorted(set(p) - PROBE_KEYS)}")
+        return _problem(index, name, f"unknown keys {sorted(set(p) - PROBE_KEYS, key=str)}")   # YAML keys need not be texts
     if not _json_only(p):
-        return _problem(index, name, f"only JSON values up to {MAX_JSON_DEPTH} levels deep expected "
-                                     "(quote dates, times and other special YAML values)")
+        return _problem(index, name, f"only JSON values, up to {MAX_JSON_DEPTH} levels deep and {MAX_JSON_VALUES} in all, "
+                                     "expected (quote dates, times and other special YAML values)")
     if not isinstance(p.get("model"), str) or not p["model"] or len(p["model"]) > 200:
         return _problem(index, name, "model: a concrete model name expected")
     if not isinstance(p.get("think"), bool):
@@ -163,7 +168,9 @@ def _check_probe(p, index):
 
 def load(path):
     """{"probes": [...], "digest": "<12 hex>", "path": path} from the operator's YAML file ({probes: [...]}), or a Problem.
-    The digest names the file's content, so a baseline is only compared with results of the same probes."""
+    The digest names the probes the file defines (their checked values as canonical JSON: sorted keys, no spaces), so a
+    baseline is only compared with results of the same probes, while a comment, the key order or the YAML layout leaves
+    it as it is (router 0.62.0; before, the file's bytes counted, and a comment made the next result probes_changed)."""
     where = "modes.ollama_update.quality_probes"
     if not os.path.isfile(path):
         return invalid(f"{where}: no file at {path}")
@@ -187,7 +194,8 @@ def load(path):
             return _problem(i, checked["name"], "name used twice")
         names.add(checked["name"])
         out.append(checked)
-    return {"probes": out, "digest": hashlib.sha256(raw).hexdigest()[:12], "path": path}
+    canonical = json.dumps(out, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return {"probes": out, "digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12], "path": path}
 
 
 def filler(chars, seed=0, lang="de"):

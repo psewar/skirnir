@@ -13,12 +13,11 @@ refuses while the node is busy and the safety net would then unload models, unle
 (`accept_unload: true`): ending the quiet too early was the trap of the global-settings workaround this replaces.
 The state lives in memory only; a router restart ends every quiet.
 """
-import math
 import time
 
 from aiohttp import web
 
-from . import state
+from . import state, values
 from .common import log, read_json
 from .outcome import Problem, conflict, failed, invalid, not_found
 
@@ -40,7 +39,7 @@ def target(fp):
 def parse_start(body, now):
     """(until, reason) from the request body, or a Problem."""
     until, reason = body.get("until"), body.get("reason")
-    if isinstance(until, bool) or not isinstance(until, (int, float)) or not math.isfinite(until):
+    if not values.finite(until):   # an integer beyond the float range would raise in the comparisons below
         return invalid("until: epoch seconds expected")
     if until <= now:
         return invalid("until lies in the past")

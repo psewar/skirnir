@@ -97,6 +97,15 @@ with tempfile.TemporaryDirectory() as td:
           and len(good["digest"]) == 12 and good["probes"][0]["options"] == {}, str(good)[:200])
     other = qp.load(write(td, "other.yaml", {"probes": PROBES[:7]}))
     check("another set has another digest", other["digest"] != good["digest"])
+    # router 0.62.0: the digest covers the probes, not the file's bytes
+    layout = qp.load(write(td, "layout.yaml", "# a comment the operator added later" + chr(10)
+                           + yaml.safe_dump({"probes": PROBES}, allow_unicode=True, sort_keys=False, indent=4)))
+    check("a comment, key order or layout keeps the digest", layout["digest"] == good["digest"],
+          f"{layout['digest']} {good['digest']}")
+    changed = [dict(p) for p in PROBES]
+    changed[0] = {**changed[0], "expect": {"tool_call": {"name": "get_weather", "arguments": {"city": "Othertown"}}}}
+    check("a changed expectation changes the digest",
+          qp.load(write(td, "changed.yaml", {"probes": changed}))["digest"] != good["digest"])
     check("the shipped example loads", isinstance(qp.load(os.path.join(HERE, "..", "router", "quality-probes.example.yaml")), dict))
 
     def refused(label, probes_doc, needle):
@@ -134,6 +143,14 @@ with tempfile.TemporaryDirectory() as td:
             "  messages: [{role: user, content: x}]\n  options: {seed: 2026-12-08}\n  expect: {answer_equals: x}\n",
             "only JSON values")
     refused("a value nested deeper than 32 levels", probe(options={"x": json.loads("[" * 40 + "]" * 40)}), "only JSON values")
+    refused("unknown keys of which one is a number (sorted without a TypeError)", "probes:\n- name: p\n  model: m\n"
+            "  think: false\n  1: x\n  extra: y\n  messages: [{role: user, content: x}]\n  expect: {answer_equals: x}\n",
+            "unknown keys [1, 'extra']")
+    fan = "a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n" + "".join(
+        f"a{i}: &a{i} [{', '.join([f'*a{i - 1}'] * 10)}]\n" for i in range(1, 5))
+    refused("YAML aliases that stand for 100,000 values", fan + "probes:\n- name: p\n  model: m\n  think: false\n"
+            "  messages: [{role: user, content: x}]\n  options: {x: *a4}\n  expect: {answer_equals: x}\n",
+            "only JSON values")
     r = qp.load(os.path.join(td, "missing.yaml"))
     check("refused: a missing file", failed(r) and "no file" in r.message, getattr(r, "message", ""))
     big = write(td, "big.yaml", "probes: []\n" + "#" * qp.MAX_FILE_BYTES)
@@ -587,6 +604,17 @@ rollout()
 r = e["ollama_quality"]
 check("a hold says more than a model that could not be seen: done with a hold", r["state"] == "done" and r["models"][A]["hold"],
       str(r)[:300])
+state.CFG.ollama_update["quality_min_lost"] = 6
+check("... the threshold raised above the loss afterwards: unclear (nothing_compared), not clean, the follower waits",
+      not quality_gate.clean(e, ollamaupdate._cfg(), NEW) and quality_gate.hold(e, ollamaupdate._cfg(), NEW) == []
+      and [(x["code"], x["params"]["reason"]) for x in quality_problems()]
+      == [("ollama_update_quality_unclear", "nothing_compared")]
+      and not ollamaupdate.canary_clean(ollamaupdate._cfg(), NEW, time.time() + 48 * 3600), str(quality_problems()))
+t0 = time.time()
+check("... it is tried again after RETRY_S, like an unclear result", rollout(t0 + 60) == [] and CALLS == []
+      and rollout(t0 + quality_gate.RETRY_S + 1) == [] and CALLS and e["ollama_quality"] is not r
+      and e["ollama_quality"]["state"] == "unclear", str(e["ollama_quality"])[:200])
+state.CFG.ollama_update["quality_min_lost"] = 4
 
 # 5d: interrupted passes say nothing; a baseline past its budget keeps the canary on its version
 e, n = setup()
@@ -709,6 +737,26 @@ check("a newer release that fixes it: compared with the version before the held 
       e["ollama_quality"]["state"] == "done" and not quality_gate.hold(e, ollamaupdate._cfg(), NEWER)
       and rollout(time.time() + 25 * 3600) == ["follower"], str(e["ollama_quality"])[:300])
 
+NEWEST = "0.40.23"
+e, n = held_on_new()
+ollamaupdate.LATEST["version"] = NEWER
+BAD[NEWER] = dict(LOSE4)
+BAD[NEWEST] = dict(LOSE4)
+rollout()
+update_canary(e, n, NEWER)
+e["ollama_version_since"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time()))   # just updated: no pass yet
+rollout()
+ollamaupdate.LATEST["version"] = NEWEST
+check("a release before the canary's version was judged: that version is no reference, no baseline under it, "
+      "the canary is updated", rollout() == ["canary-node"] and CALLS == [] and e["ollama_quality_baseline"]["version"] == OLD,
+      f"{ORDERS} {e['ollama_quality_baseline']['version']}")
+update_canary(e, n, NEWEST)
+rollout()
+r = e["ollama_quality"]
+check("... the release is compared with the last judged baseline, the regression holds it, the follower is not ordered",
+      r["version"] == NEWEST and r["baseline_version"] == OLD and r["models"][A]["hold"]
+      and rollout(time.time() + 25 * 3600) == [], str(r)[:300])
+
 e, n = held_on_new()
 state.CFG.ollama_update["quality"] = OTHERSET
 ollamaupdate.LATEST["version"] = NEWER
@@ -742,6 +790,19 @@ check("a record broken by hand: no exception, no result, not clean, no override"
       and not ollamaupdate.canary_clean(ollamaupdate._cfg(), NEW, time.time() + 25 * 3600)
       and not quality_gate.overridden(e, NEW))
 check("... the next round runs the pass again and writes a valid record",
+      rollout() == [] and len(CALLS) == len(PROBES) and e["ollama_quality"]["state"] == "done", str(e["ollama_quality"])[:200])
+
+e, n = setup()
+e["ollama_quality_baseline"] = {"version": OLD, "digest": PROBESET["digest"], "state": "unclear", "reason": "budget",
+                                "budget_s": 900.0, "t": "yesterday"}
+check("a baseline record whose time is no number: no exception, it counts as none and runs again",
+      rollout() == [] and len(CALLS) == 2 * len(PROBES) and e["ollama_quality_baseline"]["state"] == "done",
+      str(e["ollama_quality_baseline"])[:200])
+rollout()
+update_canary(e, n)
+e["ollama_quality"] = {"version": NEW, "state": "unclear", "reason": "budget", "budget_s": 900.0, "t": "yesterday",
+                       "models": {}}
+check("a result record whose time is no number: no exception, no result, the pass runs again",
       rollout() == [] and len(CALLS) == len(PROBES) and e["ollama_quality"]["state"] == "done", str(e["ollama_quality"])[:200])
 
 e, n = setup()

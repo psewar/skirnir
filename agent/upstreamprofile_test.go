@@ -77,10 +77,6 @@ func TestUpstreamProfileConfigAcceptsADeclaredProfile(t *testing.T) {
 // Every rejected declaration: the configuration does not load, so it never runs.
 func TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode(t *testing.T) {
 	dir := t.TempDir()
-	big := filepath.Join(dir, "model.gguf")
-	if err := os.WriteFile(big, make([]byte, profileMaxFileBytes+1), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	tooMany := make([]string, profileMaxArgs+1)
 	for i := range tooMany {
 		tooMany[i] = "--synthetic-" + string(rune('a'+i)) + ": number"
@@ -127,9 +123,9 @@ func TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode(t *testing.T) {
 		{"value: words given without a value", "--flash-attn", "    args: {--flash-attn: [on, off]}\n", "none of the allowed values"},
 		{"value: a flag given a value", "--jinja=s3cr3t", "    args: {--jinja: flag}\n", "declared as a flag"},
 		{"run file: relative", "", "    run_files: [run.yaml]\n", "absolute"},
-		{"run file: missing", "", "    run_files: [" + yamlQuote(filepath.Join(dir, "missing.yaml")) + "]\n", "run_files"},
-		{"run file: a folder", "", "    run_files: [" + yamlQuote(dir) + "]\n", "regular file"},
-		{"run file: too large", "", "    run_files: [" + yamlQuote(big) + "]\n", "at most"},
+		{"run file: too many", "", "    run_files: [" + strings.Repeat(yamlQuote(filepath.Join(dir, "r"))+", ", profileMaxRunFiles) +
+			yamlQuote(filepath.Join(dir, "r")) + "]\n", "at most 8"},
+		// a run file that cannot be read now does not stop the agent (TestUpstreamProfileRunFileProblemsDoNotStopTheAgent)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -361,6 +357,171 @@ func TestHeartbeatCarriesTheUpstreamProfileOnlyWhenKnown(t *testing.T) {
 	h.sup.profile = nil
 	if p, _ = h.payload(context.Background()); p["upstream_profile"] != nil {
 		t.Fatalf("without tunnel.upstream_profile: %v", p["upstream_profile"])
+	}
+}
+
+// A server takes one setting under several spellings (-c and --ctx-size). A declaration lists them, so a value given
+// under any of them is reported under the first instead of as null (not given): null would be a wrong fact.
+func TestProfileArgsMatchesTheDeclaredSpellings(t *testing.T) {
+	number := ProfileArgType{Kind: profileNumber}
+	decl := map[string]ProfileArgType{"--ctx-size|-c": number, "--flash-attn|-fa": {Kind: profileWords, Words: []string{"on"}}}
+	str := func(p *string) string {
+		if p == nil {
+			return "<nil>"
+		}
+		return *p
+	}
+	for _, tc := range []struct {
+		args       []string
+		ctx, flash string
+	}{
+		{[]string{"-c", "8192", "-fa", "on"}, "8192", "on"},
+		{[]string{"--ctx-size", "4096", "-c", "8192"}, "8192", "<nil>"}, // the last one counts, whatever its spelling
+		{[]string{"-c", "8192", "--ctx-size=4096"}, "4096", "<nil>"},
+		{[]string{"-c=2048"}, "2048", "<nil>"},
+		{[]string{"-ctx", "1"}, "<nil>", "<nil>"}, // still matched exactly: -ctx is neither -c nor --ctx-size
+	} {
+		got := profileArgs(decl, tc.args)
+		if len(got) != 2 || str(got["--ctx-size"]) != tc.ctx || str(got["--flash-attn"]) != tc.flash {
+			t.Errorf("%v: got %d names, --ctx-size = %q, --flash-attn = %q; want %q, %q", tc.args, len(got),
+				str(got["--ctx-size"]), str(got["--flash-attn"]), tc.ctx, tc.flash)
+		}
+	}
+	// through the configuration: reported under the first spelling, the heartbeat shape stays the same
+	c, err := loadConfig(writeCfg(t, profileCfg([]string{"-c", "8192"}, "    args:\n      --ctx-size|-c: number\n")))
+	if err != nil {
+		t.Fatalf("a declaration with spellings must load: %v", err)
+	}
+	prof, _ := newUpstreamProfiler(c.Tunnel, c.Children, []byte("k")).at(c.Children[0])
+	if b, _ := json.Marshal(prof.Args); string(b) != `{"--ctx-size":"8192"}` {
+		t.Fatalf("args = %s", b)
+	}
+	// rejected: every spelling is checked like a name, and a spelling belongs to one declaration only
+	for _, tc := range []struct{ name, args, block, want string }{
+		{"a secret spelling", "", "    args: {--ctx-size|--api-key: number}\n", "names a secret"},
+		{"a path spelling", "", "    args: {--ctx-size|--model-path: number}\n", "path"},
+		{"an empty spelling", "", "    args: {--ctx-size|: number}\n", "not an option name"},
+		{"no option spelling", "", "    args: {--ctx-size|c: number}\n", "not an option name"},
+		{"a spelling twice", "", "    args: {--ctx-size|-c: number, -c: number}\n", "listed twice"},
+		{"a spelling twice in one", "", "    args: {--ctx-size|--ctx-size: number}\n", "listed twice"},
+		{"a value of the wrong kind under a spelling", "-c s3cr3t-pw", "    args: {--ctx-size|-c: number}\n", "no number"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadConfig(writeCfg(t, profileCfg(strings.Fields(tc.args), tc.block)))
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "s3cr3t") {
+				t.Fatalf("err = %v, want it to mention %q and never the value", err, tc.want)
+			}
+		})
+	}
+}
+
+// A misspelt key inside the block would leave the setting unused without a word (a run file left out of the digest).
+func TestUpstreamProfileConfigRefusesUnknownKeys(t *testing.T) {
+	for _, tc := range []struct{ block, want string }{
+		{"    arg: {--ctx-size: number}\n", `"arg"`},
+		{"    run_file: ['/synthetic/run.yaml']\n", `"run_file"`},
+		{"    label: x\n    lable: y\n", `"lable"`},
+	} {
+		_, err := loadConfig(writeCfg(t, profileCfg([]string{"--ctx-size", "1"}, tc.block)))
+		if err == nil || !strings.Contains(err.Error(), "unknown key") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: err = %v, want an unknown key %s", tc.block, err, tc.want)
+		}
+	}
+	// the known keys and the empty block still load; null (no block content) is no profile
+	for _, block := range []string{"    label: x\n    args: {--ctx-size: number}\n    run_files: []\n", "    {}\n"} {
+		if _, err := loadConfig(writeCfg(t, profileCfg([]string{"--ctx-size", "1"}, block))); err != nil {
+			t.Errorf("%q: %v", block, err)
+		}
+	}
+	c, err := loadConfig(writeCfg(t, profileCfg(nil, "    null\n")))
+	if err != nil || c.Tunnel.UpstreamProfile != nil {
+		t.Fatalf("upstream_profile: null = %v %+v", err, c)
+	}
+}
+
+// The child's folder decides which file a relative argument names, so it counts into the digest; a node without cwd keeps
+// the digest agent 0.40.0 reported (the input carries no cwd then).
+func TestUpstreamProfileDigestCoversTheFolder(t *testing.T) {
+	p := &upstreamProfiler{child: "server", key: []byte("synthetic golden key")}
+	sp := ChildSpec{Name: "server", Cmd: "/synthetic/bin/server", Args: []string{"--n-cpu-moe", "12"}, Env: []string{"SYNTHETIC=1"}}
+	d, problem := p.digest(sp)
+	if problem != "" || d != "fc1a27ba5ee253e0" {
+		t.Fatalf("digest without cwd = %q %q, want the one agent 0.40.0 reported", d, problem)
+	}
+	seen := map[string]string{d: "no cwd"}
+	for _, cwd := range []string{"/synthetic/a", "/synthetic/b"} {
+		sp.Cwd = cwd
+		d, _ := p.digest(sp)
+		if other, dup := seen[d]; dup {
+			t.Errorf("cwd %q gives the digest of %s", cwd, other)
+		}
+		seen[d] = cwd
+	}
+}
+
+// A run file is a digest input, not a gate: one that is missing, not a regular file or too large when the configuration
+// loads leaves the agent running; the digest is absent with the reason, and check-config says it without refusing.
+func TestUpstreamProfileRunFileProblemsDoNotStopTheAgent(t *testing.T) {
+	dir := t.TempDir()
+	big := filepath.Join(dir, "model.gguf")
+	if err := os.WriteFile(big, make([]byte, profileMaxFileBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, file, want string }{
+		{"missing", filepath.Join(dir, "missing.yaml"), "missing.yaml"},
+		{"a folder", dir, "not a regular file"},
+		{"too large", big, "more than"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := loadConfig(writeCfg(t, profileCfg(nil, "    label: x\n    run_files: ["+yamlQuote(tc.file)+"]\n")))
+			if err != nil {
+				t.Fatalf("a run file that cannot be read now stopped the configuration: %v", err)
+			}
+			prof, problem := newUpstreamProfiler(c.Tunnel, c.Children, []byte("k")).at(c.Children[0])
+			if prof.Digest != "" || prof.Label != "x" || !strings.Contains(problem, tc.want) {
+				t.Fatalf("profile %+v, problem %q, want no digest and %q", prof, problem, tc.want)
+			}
+			var out strings.Builder
+			reportUpstreamProfile(c, &out)
+			if !strings.HasPrefix(out.String(), "note: tunnel.upstream_profile.run_files: ") || !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("check-config said %q", out.String())
+			}
+		})
+	}
+	// a readable run file: check-config says nothing
+	run := filepath.Join(dir, "run.yaml")
+	if err := os.WriteFile(run, []byte("experts: 12\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := loadConfig(writeCfg(t, profileCfg(nil, "    run_files: ["+yamlQuote(run)+"]\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	reportUpstreamProfile(c, &out)
+	if out.String() != "" {
+		t.Fatalf("check-config said %q for a readable run file", out.String())
+	}
+}
+
+// A long run of digits split by a point passes the shape rules; as a number it is capped so that a numeric token does not
+// leave the node, while every 64-bit integer still does.
+func TestProfileNumberIsBounded(t *testing.T) {
+	number := ProfileArgType{Kind: profileNumber}
+	for _, ok := range []string{"18446744073709551615", "-9223372036854775808", "1000000", "0.95"} {
+		if why := profileTypedValueProblem(number, ok); why != "" {
+			t.Errorf("number %q refused: %s", ok, why)
+		}
+	}
+	for _, bad := range []string{"123456789012345678901", "123456789012345678901234.123456789012345678901234", "-12345678901234567890"} {
+		if why := profileTypedValueProblem(number, bad); why == "" || strings.Contains(why, bad) {
+			t.Errorf("number %q: %q", bad, why)
+		}
+	}
+	_, err := loadConfig(writeCfg(t, profileCfg([]string{"--seed", "123456789012345678901234.123456789012345678901234"},
+		"    args: {--seed: number}\n")))
+	if err == nil || !strings.Contains(err.Error(), "20 characters") || strings.Contains(err.Error(), "1234567890") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

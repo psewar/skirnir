@@ -413,6 +413,13 @@ def remember_prefix(key, node_name, model):
     table[key.digest] = {"node": node_name, "model": model, "t": now}
     while len(table) > PREFIX_MAX:
         del table[next(iter(table))]
+    drop_expired_prefixes(now)
+
+
+def drop_expired_prefixes(now):
+    """Drop the entries older than router.session_affinity_ttl_s at the front of every client's table (each is ordered
+    oldest first) and the tables left empty. Called on every remember and every count, so entries also go once traffic
+    stops or the switch is turned off (router 0.62.0; before, only a new remember dropped them)."""
     ttl = state.CFG.session_ttl_s
     for client in list(state.PREFIX_AFFINITY):
         entries = state.PREFIX_AFFINITY[client]
@@ -423,5 +430,8 @@ def remember_prefix(key, node_name, model):
 
 
 def prefix_count():
-    """Number of remembered conversations over all clients (/admin/state, /metrics): a count, never a key."""
+    """Number of remembered conversations over all clients (/admin/state, /metrics), the expired ones dropped first:
+    a count of live entries, never a key. The metrics scrape calls it regularly, so expired entries do not stay in
+    memory until a restart."""
+    drop_expired_prefixes(time.time())
     return sum(len(entries) for entries in state.PREFIX_AFFINITY.values())

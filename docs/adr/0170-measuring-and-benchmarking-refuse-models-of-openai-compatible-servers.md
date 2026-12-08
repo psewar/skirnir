@@ -21,7 +21,9 @@ server (`tunnel.upstream_api: openai`). Such a node lists the server's models, a
 standby Ollama stands in (digest `openai:<id>`), so that a request can release the server.
 
 On such a node a measurement or benchmark started anyway (`{"started": true}`). It then failed in the background with
-an error from a server that has none of these endpoints. The measurement also unloaded everything on the node first.
+an error from a server that has none of these endpoints. While the standby Ollama served, the measurement also
+unloaded everything on the node first; with the server answering, its first `/api/ps` failed before anything was
+unloaded.
 Where a model sat on an OpenAI-compatible server with a larger card and also on an Ollama node, the larger card won and
 the run failed, though the Ollama node could have run it.
 
@@ -47,6 +49,9 @@ context from its start ([ADR-0167](0167-the-request-num-ctx-does-not-reach-an-op
 Chosen: **refuse, and choose only Ollama-served nodes.**
 * `perf._free_node_for` skips nodes for which `serves_openai(model)` is true. This includes the held server's models
   while the standby Ollama serves. The standby's own models stay measurable on that node.
+* While a measurement or benchmark runs on a node whose server is held, the scheduler does not release that server
+  (`scheduler.assess`: reason code `node_measuring`, `Retry-After` 60 s). The release would stop the standby with
+  the model under the run. Added after the follow-up review, router 0.62.0.
 * When every node that has the model, or the node named in `node`, serves it through an OpenAI-compatible server, both
   endpoints answer **409** before anything starts, with:
   * `error`: the text;
@@ -67,11 +72,15 @@ The other options were rejected:
 * Good, because a model on both kinds of node is measured and benchmarked where that works.
 * Bad, because models of OpenAI-compatible servers still have no benchmark in `/admin/state`. Their speed is visible
   only in the passive numbers of real requests.
+* Bad, because a request for the held server's model waits for a run of a standby model on that node, or goes to
+  another node; it gets 503 `node_measuring` when no other node can serve it.
 
 ### Confirmation
 
 `test/selftest_bench_api.py` (in CI) checks:
 * both endpoints refuse a model that only an OpenAI-compatible server has, with `reason`, `nodes` and nothing started;
 * the held server's model is refused while the standby's own model is measured on the same node;
+* the held server is not released while a measurement or benchmark runs on its node (`node_measuring`), and a run
+  on another node does not hold it;
 * an Ollama node is chosen over a larger OpenAI-compatible server, and naming the server node is refused;
 * a busy Ollama node keeps the previous answer.
