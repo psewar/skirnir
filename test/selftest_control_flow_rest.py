@@ -44,6 +44,20 @@ check("check_control_flow: no occurrence in the router", not any(check_control_f
 check("normalize: text instead of number -> empty", normalize({"a": "viel", "b": 1}, ["a", "b"]) == {})
 check("normalize: no dict -> empty", normalize(["a"], ["a"]) == {})
 check("normalize: valid", normalize({"a": 3, "b": 1}, ["a", "b"]) == {"a": 0.75, "b": 0.25})
+check("normalize: an integer beyond the float range -> empty (no OverflowError)",
+      normalize({"a": 10 ** 400, "b": 1}, ["a", "b"]) == {})
+
+
+def calls_isfinite(path):
+    with open(os.path.join(HERE, "..", path), encoding="utf-8") as fh:
+        return "isfinite(" in fh.read()
+
+
+# math.isfinite raises OverflowError for an integer beyond the float range (JSON and YAML carry any length): router code
+# checks numbers with values.finite, which is the only caller (router 0.62.1).
+with_isfinite = [p for p in check_control_flow.SOURCES
+                 if not p.endswith(os.path.join("skirnir_router", "values.py")) and calls_isfinite(p)]
+check("router code checks numbers with values.finite, not math.isfinite", not with_isfinite, ", ".join(with_isfinite))
 check("local_llm: option from JSON", chosen_option('{"option": "code"}', ["code", "assist"]) == "code")
 check("local_llm: JSON without object -> plain text search", chosen_option('["x"] assist', ["code", "assist"]) == "assist")
 check("local_llm: kaputtes JSON -> Klartextsuche", chosen_option("{kaputt code", ["code", "assist"]) == "code")

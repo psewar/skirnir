@@ -105,7 +105,7 @@ check("rejected: no runner metric for a node without the fact", 'node="synthetic
 # 4) Request validation: facts, not exceptions
 check("timeout_s default", unload.parse_timeout({}) == unload.DEFAULT_TIMEOUT_S)
 check("timeout_s 30 accepted", unload.parse_timeout({"timeout_s": 30}) == 30.0)
-for bad in (0, 0.5, 601, True, "60", math.inf, math.nan, None, [60]):
+for bad in (0, 0.5, 601, True, "60", math.inf, math.nan, 10 ** 400, None, [60]):
     p = unload.parse_timeout({"timeout_s": bad})
     check(f"rejected: timeout_s={bad!r} -> 400", failed(p) and p.status == 400, str(p))
 

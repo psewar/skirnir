@@ -1,8 +1,8 @@
 """Strict opt-in configuration of the rerank endpoint (rerank.py). Returns the value or a Problem (outcome.py)."""
-import math
 from dataclasses import dataclass
 
 from .outcome import invalid
+from .values import finite
 
 
 @dataclass(frozen=True)
@@ -34,7 +34,7 @@ def parse_rerank_config(raw):
         return invalid("rerank.enabled requires at least one node in rerank.nodes")
     values["nodes"] = tuple(names)
     timeout = values["timeout_s"]
-    if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0.1 <= timeout <= 60:
+    if not finite(timeout) or not 0.1 <= timeout <= 60:
         return invalid("rerank.timeout_s must be between 0.1 and 60")
     values["timeout_s"] = float(timeout)
     for key, low, high in (("max_texts", 1, 4096), ("max_body_bytes", 1024, 67108864)):

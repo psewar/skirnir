@@ -145,6 +145,11 @@ class ProjectionTests(unittest.TestCase):
         # Lenient upstream JSON (NaN, unpaired surrogate) cannot be persisted: a Problem, not an encoder exception.
         for message in ({"content": "x", "extra": float("nan")}, {"content": "\ud800"}):
             self.assertEqual(managed.AssistantCapture(1000).observe({"message": message}).status, 502)
+        # JSON carries integers of any length; one beyond the float range is refused, one a float holds is kept.
+        call = {"function": {"name": "example", "arguments": {"n": 10 ** 400}}}
+        self.assertEqual(managed.AssistantCapture(1000).observe({"message": {"tool_calls": [call]}}).status, 502)
+        call["function"]["arguments"]["n"] = 2 ** 64
+        self.assertIsNone(managed.AssistantCapture(1000).observe({"message": {"tool_calls": [call]}}))
 
 
 class ManagedHarness(unittest.IsolatedAsyncioTestCase):

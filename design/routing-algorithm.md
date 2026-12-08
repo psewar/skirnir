@@ -418,7 +418,8 @@ _Relay._answered(j):                               # not streamed: Ollama node, 
         format_invalid  (0.56.0, ADR-0171) text present, format asks for JSON ("json" or a schema), the target
                         got the format (cloud.carries_format: not an anthropic provider), done_reason is not length
                         (a cut answer is not judged against its format), and schema_check.verdict is mismatch: not
-                        JSON, or a known rule broken. Not judged: unknown rules; items beside prefixItems only past
+                        JSON, or a known rule broken. Not judged: unknown rules; a numeric bound past the float
+                        range (an integer of 309 digits or more, 0.62.1); items beside prefixItems only past
                         the prefix; additionalProperties beside patternProperties; null under nullable: true; a walk
                         past its bounds (depth 32 also inside const/enum, 20,000 steps counting visits, rule entries
                         and compared values, 4 Mi characters); nesting deeper than the parser follows, an integer

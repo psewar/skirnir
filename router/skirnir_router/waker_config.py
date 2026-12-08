@@ -4,7 +4,6 @@ A waker is how the router switches on an offline node before a request. `wol` (W
 the default; every other waker is defined here by name and chosen per node with `nodes.<name>.waker` or the node policy.
 URLs and secret references live only in the configuration file: the web UI may pick a configured name, never a destination.
 """
-import math
 import re
 from dataclasses import dataclass
 
@@ -54,7 +53,7 @@ def parse_wakers(raw):
         if not isinstance(token_env, str) or (token_env and not ENV_RE.match(token_env)):
             return invalid(f"{where}.token_env must name an environment variable")
         timeout = spec.get("timeout_s", WebhookSpec.timeout_s)
-        if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 1 <= timeout <= 60:
+        if not values.finite(timeout) or not 1 <= timeout <= 60:
             return invalid(f"{where}.timeout_s must be between 1 and 60")
         repeat = spec.get("repeat", False)
         if type(repeat) is not bool:

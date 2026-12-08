@@ -1,12 +1,12 @@
 """Strict opt-in memory policy; environment names only, never connection secrets.
 
 Parsers return the value or a Problem (outcome.py)."""
-import math
 import re
 from dataclasses import dataclass
 
 from .memory_backend import BACKENDS
 from .outcome import failed, invalid
+from .values import finite
 
 
 @dataclass(frozen=True)
@@ -101,10 +101,10 @@ def parse_hindsight(raw):
         if type(values[k]) is not int or not low <= values[k] <= high:
             return invalid(f"hindsight.{k} must be an integer between {low} and {high}")
     score = values["recall_min_score"]
-    if type(score) not in (int, float) or not math.isfinite(score) or not 0 <= score <= 1:
+    if not finite(score) or not 0 <= score <= 1:
         return invalid("recall_min_score must be finite, between 0 and 1")
     timeout = values["timeout_s"]
-    if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0.1 <= timeout <= 30:
+    if not finite(timeout) or not 0.1 <= timeout <= 30:
         return invalid("hindsight.timeout_s must be finite, between 0.1 and 30")
     terms = values["deny_terms"]
     if not isinstance(terms, (tuple, list)) or len(terms) > 32 or any(not isinstance(x, str) or not x or len(x) > 128 for x in terms):

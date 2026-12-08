@@ -26,7 +26,6 @@ outcome and which rule or the probability, never the text.
 from __future__ import annotations
 
 import copy
-import math
 import re
 from dataclasses import dataclass, field
 
@@ -35,6 +34,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout
 from .outcome import invalid
 from .privacy_locale import DEFAULT_LOCALE, PACKS
 from .redactors import REDACTORS, GenericJsonRedactor, HaAssistRedactor
+from .values import finite
 
 # The default pack's values under their earlier names (router 0.13.0 up to 0.42.0).
 DEFAULT_REFUSAL = PACKS[DEFAULT_LOCALE].refusal
@@ -121,7 +121,7 @@ def parse_privacy_config(raw):
     if not isinstance(v["endpoint"], str) or not v["endpoint"].startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
         return invalid("router.cloud.privacy_check.endpoint must be a loopback URL (the check must not leave the host)")
     t = v["timeout_s"]
-    if type(t) not in (int, float) or not math.isfinite(t) or not 0.1 <= t <= 10:
+    if not finite(t) or not 0.1 <= t <= 10:
         return invalid("router.cloud.privacy_check.timeout_s must be between 0.1 and 10")
     th = v["threshold"]
     if th is not None and (type(th) not in (int, float) or not 0 < th < 1):

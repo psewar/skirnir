@@ -3,7 +3,8 @@
 A request with `format: "json"` or a JSON Schema (`format: {...}`, from `/v1` `response_format`) asks for JSON. `verdict`
 says whether the answer text certainly fails that: not JSON at all, or JSON that breaks a rule of the schema this module
 knows. A rule it does not know (`pattern`, `format`, `$ref`, `not`, ...) is not judged, so a schema it cannot read never
-fails an answer: only certain mismatches count. Where a keyword it does not judge changes what a known rule covers, the
+fails an answer: only certain mismatches count. Nor is a numeric bound that is no number a float holds (an integer
+beyond the float range, router 0.62.1). Where a keyword it does not judge changes what a known rule covers, the
 known rule follows that: `items` beside `prefixItems` covers only the elements after the prefix, `additionalProperties`
 beside `patternProperties` is not judged, and OpenAPI's `nullable: true` lets null pass. The work is bounded: nesting
 depth, steps (every schema/value pair visited, rule entry read and value compared counts) and text length. Past a bound,
@@ -12,8 +13,9 @@ number past the float range), the answer is not judged.
 """
 
 import json
-import math
 import sys
+
+from . import values
 
 JSON = "json"
 MAX_DEPTH = 32         # schema and value nesting the walk follows, also inside const/enum values
@@ -88,7 +90,7 @@ def verdict(fmt, text):
 
 
 def _number(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    return values.finite(x)   # a bound beyond the float range is not judged
 
 
 def _count(x):
@@ -114,7 +116,7 @@ class _Walk:
         """True when `value` certainly breaks `schema`. Unknown keywords and malformed rules are not judged."""
         if not self._spend(1, depth):
             return False
-        if isinstance(value, float) and not math.isfinite(value):
+        if isinstance(value, float) and not values.finite(value):
             self.unjudged = True   # 1e400 is JSON, but the parser makes it infinity: no value a rule can be held to
             return False
         if schema is False:

@@ -12,6 +12,7 @@ import math
 from dataclasses import dataclass, field
 
 from ..outcome import Problem, unavailable
+from ..values import finite
 
 KINDS = ("choice", "score", "boolean")
 
@@ -77,7 +78,7 @@ def normalize(probabilities: dict[str, float], options: list[str]) -> dict[str, 
     if not isinstance(probabilities, dict):
         return {}
     values = {o: probabilities.get(o) or 0.0 for o in options}
-    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values.values()):
+    if not all(finite(v) for v in values.values()):   # also an integer beyond the float range, which float() cannot take
         return {}
     clean = {o: max(0.0, float(v)) for o, v in values.items()}
     total = sum(clean.values())

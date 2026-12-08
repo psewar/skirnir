@@ -48,7 +48,7 @@ d = parse_rerank_config(None)
 check("default: off, no nodes, 2 s, busy_ok, 512 texts, 4 MiB",
       not d.enabled and d.nodes == () and d.timeout_s == 2.0 and d.busy_ok and d.max_texts == 512 and d.max_body_bytes == 4194304)
 for bad in ({"enabled": True}, {"enabled": "yes", "nodes": ["a"]}, {"nodes": "a"}, {"nodes": ["a", "a"]}, {"timeout_s": 0},
-            {"timeout_s": float("nan")}, {"max_texts": 0}, {"max_body_bytes": True}, {"busy_ok": 1}, {"retries": 3}):
+            {"timeout_s": float("nan")}, {"timeout_s": 10 ** 400}, {"max_texts": 0}, {"max_body_bytes": True}, {"busy_ok": 1}, {"retries": 3}):
     check(f"invalid rejected: {bad}", failed(parse_rerank_config(bad)))
 check("Config without rerank section loads, endpoint off", not config.Config(EXAMPLE, use_overrides=False).rerank.enabled)
 for raw, what in (({"enabled": True}, "enabled without nodes"), ({"enable": True}, "typo in the key")):
@@ -125,6 +125,8 @@ class FakeCall:
             rows = rows[:-1]
         elif mode == "nan":
             rows[0]["score"] = float("nan")
+        elif mode == "huge":
+            rows[0]["score"] = 10 ** 400   # JSON integer beyond the float range
         elif mode == "dup":
             rows[-1]["index"] = 0
         elif mode == "boolindex":
@@ -250,7 +252,8 @@ async def scenarios():
         s, _, _ = await post(client)
         check("busy_ok true: busy node serves", s == 200 and len(busy.tunnel.calls) == 1)
 
-        for mode, reason in (("short", "upstream_invalid"), ("nan", "upstream_invalid"), ("dup", "upstream_invalid"),
+        for mode, reason in (("short", "upstream_invalid"), ("nan", "upstream_invalid"), ("huge", "upstream_invalid"),
+                             ("dup", "upstream_invalid"),
                              ("boolindex", "upstream_invalid"), ("notjson", "upstream_invalid"), ("status500", "upstream_error"),
                              ("error", "upstream_error")):
             n = node("gpu-a")

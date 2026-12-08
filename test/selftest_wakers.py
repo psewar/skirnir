@@ -337,6 +337,7 @@ class Configuration(unittest.TestCase):
             ("token in the file instead of an env name", {"x": {**ok, "token_env": "secret value"}}),
             ("timeout too long", {"x": {**ok, "timeout_s": 600}}),
             ("timeout not a number", {"x": {**ok, "timeout_s": "10"}}),
+            ("timeout an integer beyond the float range", {"x": {**ok, "timeout_s": 10 ** 400}}),
             ("repeat not boolean", {"x": {**ok, "repeat": "yes"}}),
             ("not a mapping", ["x"]),
         ]:

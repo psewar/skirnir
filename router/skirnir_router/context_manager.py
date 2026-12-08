@@ -6,10 +6,9 @@ are exact pins. If they cannot fit, reject rather than silently discard them.
 """
 import copy
 import json
-import math
 import re
 
-from . import context_check
+from . import context_check, values
 from .outcome import conflict, too_large
 
 
@@ -21,14 +20,16 @@ def encoded(value):
 
 
 def persistable(value, depth=0):
-    """True when `encoded` and the database accept value: finite numbers, no lone surrogates, bounded nesting.
-    Upstream JSON parsed leniently may contain NaN or unpaired surrogates; check before encoding."""
+    """True when `encoded` and the database accept value and the history can be sent again: numbers a float holds, no
+    lone surrogates, bounded nesting. Upstream JSON parsed leniently may contain NaN or unpaired surrogates, and JSON
+    carries integers of any length, which readers that take numbers as floats (Go, JavaScript) cannot hold beyond the
+    float range (router 0.62.1); check before encoding."""
     if depth > 64:
         return False
     if isinstance(value, str):
         return not SURROGATE.search(value)
-    if isinstance(value, float):
-        return math.isfinite(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return values.finite(value)
     if isinstance(value, dict):
         return all(isinstance(k, str) and persistable(k) and persistable(v, depth + 1) for k, v in value.items())
     if isinstance(value, list):
