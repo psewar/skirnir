@@ -85,6 +85,7 @@ jobs:
       - run: python test/selftest_ollama_push.py
       - run: python test/selftest_ollama_unmanaged_reason.py
       - run: python test/selftest_ollama_update_spill.py
+      - run: python test/selftest_quality_gate.py
       - run: python test/selftest_game_prewarm.py
       - run: python test/selftest_quiet.py
       - run: python test/selftest_temporary_grants.py

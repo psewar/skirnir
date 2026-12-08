@@ -68,6 +68,12 @@ CATALOGUE = {
     "ollama_update_spill": ("warning", {
         "de": "Knoten {node}: {model} liegt seit Ollama {version} zu {gib:.1f} GiB im Arbeitsspeicher, unter {baseline_version} {baseline_gib:.1f} GiB",
         "en": "node {node}: {model} has {gib:.1f} GiB in system RAM since Ollama {version}, {baseline_gib:.1f} GiB under {baseline_version}"}),
+    "ollama_update_quality": ("warning", {
+        "de": "Knoten {node}: {model} beantwortet unter Ollama {version} {lost} von {compared} Proben falsch, die unter {baseline_version} stimmten ({gained} neu richtig; {kinds}); der Rollout wartet",
+        "en": "node {node}: {model} fails {lost} of {compared} probes under Ollama {version} that passed under {baseline_version} ({gained} newly passed; {kinds}); the rollout holds"}),
+    "ollama_update_quality_unclear": ("warning", {
+        "de": "Knoten {node}: Qualitaetspruefung von Ollama {version} unklar ({reason}); der Rollout wartet",
+        "en": "node {node}: quality check of Ollama {version} is unclear ({reason}); the rollout holds"}),
     "ollama_rollout_held": ("warning", {
         "de": "Ollama-Rollout von {version} wartet: mehr im Arbeitsspeicher als unter der vorigen Version auf {nodes}",
         "en": "Ollama rollout of {version} holds: more in system RAM than under the previous version on {nodes}"}),

@@ -40,7 +40,7 @@ LOCK = os.path.join(ROUTER, "requirements-container-lock.txt")
 REQUIREMENTS = os.path.join(ROUTER, "requirements.txt")
 # the router's program files besides its package, as router/Dockerfile copies them (selftest_iis_package keeps them in step)
 PROGRAM_FILES = ("router.py", "ui.html", "ui.js", "ui.css", "skirnir.png", "favicon.png", "config.example.yaml",
-                 "config.minimal.yaml", "decision-tfidf.json")
+                 "config.minimal.yaml", "decision-tfidf.json", "quality-probes.example.yaml")
 IIS_FILES = ("package.py", "python-embed.json", "config.iis.yaml")
 MANIFEST, BUILD_INFO = "MANIFEST.sha256", "BUILD-INFO.json"
 PORT_ENV = {"ancm": "ASPNETCORE_PORT", "httpplatform": "HTTP_PLATFORM_PORT"}
