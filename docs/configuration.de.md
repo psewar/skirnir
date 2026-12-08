@@ -198,6 +198,52 @@ roles:
   einem freien Knoten; der Client merkt nichts, Tempo und Fehlerrate landen in der Statistik. Ohne
   `num_ctx` bekommt ein Canary oder Shadow den Kontext der ersten Stufe der Rolle.
 
+### Denkstufen je Modell
+
+Router 0.53.0, [ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md). Die Denkstufe eines Clients
+(`think` oder `reasoning_effort`: `minimal`, `low`, `medium`, `high`, `xhigh`, siehe
+[clients.de.md](clients.de.md#denkstufen)) kommt beim Modell an, soweit das Modell sie nimmt. Zwei optionale
+Katalogschlüssel sagen, was es nimmt; ohne sie ändert sich für eine bestehende Konfiguration nichts:
+
+| Schlüssel | Ollama-Knoten | OpenAI-kompatibler Knoten, OpenAI-Cloud-Modell |
+|---|---|---|
+| keiner (Vorgabe) | `think: <Stufe>` für `low` bis `xhigh` (aus `minimal` wird `low`) | keine Stufe wird gesendet; Standardstufe des Servers |
+| `think_levels: [low, medium, high]` | nur diese Stufen | diese Stufen als `reasoning_effort` |
+| `think_budget: {field, tokens}` | wie ohne Schlüssel | die Tokens der Stufe unter `field`, kein `reasoning_effort` |
+
+Eine Stufe, die das Modell nicht nimmt, wird zur nächstgelegenen Stufe, die es nimmt (bei Gleichstand die niedrigere),
+oder zu Nachdenken an, wenn es keine nimmt; `X-Skirnir-Think` in der Antwort sagt, welche. `think: false` bleibt, wie es
+war: `reasoning_effort: "none"` auf einem OpenAI-kompatiblen Knoten, das `reasoning_off` des Modells in der Cloud (siehe
+[Cloud](#cloud-als-stufe-in-rollen)).
+
+```yaml
+models:
+  qwen3.8:27b:                  # Ollama-Knoten, dessen Ollama xhigh noch nicht kennt
+    weights_gib: 17.0
+    think_levels: [low, medium, high]
+  example-moe-q2:               # OpenAI-kompatibler Knoten, der reasoning_effort-Stufen nimmt
+    weights_gib: 31
+    think_levels: [low, medium, high]
+  example-reasoner:             # OpenAI-kompatibler Knoten, der stattdessen ein Denkbudget nimmt
+    weights_gib: 24
+    think_budget:
+      field: reasoning_budget_tokens   # ein Anfragefeld; eine Ebene tief geht auch (chat_template_kwargs.thinking_budget)
+      tokens: { low: 4096, medium: 12288, high: 32768 }
+```
+
+`think_levels` und `think_budget` schließen sich aus; bei `think_budget` nennen seine `tokens` die Stufen, die das Modell
+nimmt. `field` darf kein Feld sein, das der Router selbst schreibt (`model`, `messages`, `max_tokens`, `reasoning_effort`,
+die Sampling-Felder …); ein Budget liegt zwischen 1 und 1.048.576 Tokens. An einem Cloud-Modell brauchen beide Schlüssel
+`reasoning: true` und einen Anbieter der Art `openai` (der `anthropic`-Adapter schickt keine Denk-Einstellungen). Eine
+Stufe erst eintragen, wenn feststeht, dass der Server sie nimmt: Ein OpenAI-kompatibler Server lehnt einen unbekannten
+`reasoning_effort`-Wert meist mit HTTP 400 ab, und der Client bekommt diesen Fehler. Prüfen mit einer Anfrage je Stufe und
+einem Blick auf die Denklänge des Servers (`eval_count` oder die Länge von `thinking`). `PUT /admin/config` und die
+Web-UI behalten beide Schlüssel.
+
+Die Kontextgröße ist keine Stufe und reist nicht auf diesem Weg: Der Kontext eines OpenAI-kompatiblen Servers steht beim
+Start fest, und das `num_ctx` einer Anfrage erreicht ihn nie ([ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md)).
+Das `num_ctx` der Stufe passend zur Starteinstellung des Servers eintragen.
+
 ## Scheduler, Circuit Breaker, Admission
 
 - **Score** unter den Kandidaten einer Stufe: warm +100, je laufende Anfrage −10, voller Knoten −50, freies VRAM (Anteil) ×2,
@@ -393,7 +439,8 @@ Für einen Katalogeintrag mit `reasoning: true` wird `think: false` eines Client
 einen `openai`-Anbieter; `think: true` oder kein `think` sendet nichts und lässt die Vorgabe des Anbieters. `reasoning_off`
 nennt den Wert: `minimal` (Standard, OpenAIs gpt-5-Modelle) oder `none` (Server, die `minimal` übergehen, zum Beispiel ein
 denkendes Modell hinter vLLM). Die Konfigurationsprüfung lehnt andere Werte ab, ebenso den Schlüssel ohne
-`reasoning: true` oder an einem lokalen Modell.
+`reasoning: true` oder an einem lokalen Modell. Andere Stufen als aus erreichen ein Cloud-Modell nur mit `think_levels`
+oder `think_budget` in seinem Eintrag (Router 0.53.0, siehe [Denkstufen je Modell](#denkstufen-je-modell)).
 
 ```yaml
 models:

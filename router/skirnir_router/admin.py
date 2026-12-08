@@ -86,6 +86,7 @@ async def handle_config_get(request):
 
 
 CLIENT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
+THINK_KEYS = ("think_levels", "think_budget")   # catalog keys PUT /admin/config keeps as given (ADR-0166)
 CLIENT_FIELDS = ("ip", "roles", "models", "requests_per_minute", "max_concurrent", "max_body_mib", "max_priority", "cloud", "data_class", "note")
 
 
@@ -305,6 +306,9 @@ def _models_from(raw):
         entry = _cloud_model_entry(m, v) if v.get("cloud") else _local_model_entry(m, v)
         if failed(entry):
             return entry
+        for key in THINK_KEYS:   # kept as given: the configuration check judges them with the entry (ADR-0166)
+            if v.get(key) is not None:
+                entry[key] = v[key]
         if v.get("max_parallel"):   # 0.6.5: Limit of concurrent requests per node for this model
             entry["max_parallel"] = values.number(v["max_parallel"], f"model {m}: max_parallel", integer=True)
             if failed(entry["max_parallel"]):

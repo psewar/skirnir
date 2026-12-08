@@ -2,67 +2,69 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "4a8347c9fbc722da267d114bda046b8f2cf7417d",
- "change_digest": "b34b71cc88eb75fe27323ba04d93373a7c944f4e0aabb9c338e08a6c0369c929",
+ "base_sha": "37e76a941ca94da69920f332aa41281e76df48fd",
+ "change_digest": "94c38f1c70c3daa538f89fef8aeceeb4d04fab3548acd327deb160796e3350b4",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "README.de.md",
-  "README.md",
-  "design/control-ui.md",
-  "design/ui-uebersicht.png",
-  "docs/adr/0163-the-control-ui-is-a-start-page-with-deep-links.md",
-  "docs/adr/0164-the-control-ui-builds-its-markup-from-dom-nodes.md",
-  "docs/adr/0165-the-control-ui-saves-configuration-changes-from-one-bar.md",
+  "design/routing-algorithm.md",
+  "docs/adr/0166-reasoning-levels-are-carried-through-the-router.md",
+  "docs/adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md",
   "docs/adr/README.md",
-  "docs/install-agent.de.md",
-  "docs/install-agent.md",
-  "docs/operations.de.md",
-  "docs/operations.md",
+  "docs/clients.de.md",
+  "docs/clients.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
+  "docs/reference.de.md",
+  "docs/reference.md",
   "docs/security/risk-register.json",
   "docs/security/threat-model.de.md",
   "docs/security/threat-model.md",
-  "docs/troubleshooting.de.md",
-  "docs/troubleshooting.md",
+  "router/config.example.yaml",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/cloud.py",
   "router/skirnir_router/common.py",
-  "router/ui.css",
-  "router/ui.html",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/openai_api.py",
+  "router/skirnir_router/proxy.py",
+  "router/skirnir_router/reasoning.py",
+  "router/skirnir_router/request.py",
   "router/ui.js",
-  "test/selftest_browser.py",
+  "test/run_tests.py",
+  "test/selftest_reasoning_levels.py",
   "docs/security/reviews/current.json"
  ],
  "risk_ids": [
-  "TM-03"
+  "TM-08"
  ],
  "boundaries": [
-  "B2"
+  "B1",
+  "B2",
+  "B6",
+  "B9"
  ],
- "summary": "Rebuild of the control UI (router 0.52.0; ADR-0163, ADR-0164, ADR-0165, proposed), reviewed again after merging main (router 0.50.0 and 0.51.0 of PRs 232 and 231; their files are unchanged here except the conflict resolution in CHANGELOG.md, docs/adr/README.md and VERSION): router/ui.js rewritten, router/ui.html and router/ui.css changed, version bump, docs, ADRs, threat model and risk register text, test/selftest_browser.py rewritten. No server-side code path changes: admin.py, app.py, browser_headers.py, auth, CSRF and the admin API are untouched; the only Python change is VERSION. Inspected surface (B2, TM-03): (1) XSS: every element is created by h() with document.createElement; child strings become text nodes via createTextNode; there is no innerHTML/outerHTML/insertAdjacentHTML/document.write/DOMParser in ui.js. Attribute names come only from object literals in the code, never from data; h() refuses on*, style, href, src, srcdoc, action, formaction and xlink:href before the generic setAttribute, links are set only from href() (relative '#view/arg' fragments, parts encodeURIComponent-ed), morph() copies attributes only from a node h() built, and translateDom() sets only title/placeholder/aria-label of the static frame. Data in attribute values (title, value, aria-label, id, data-args) cannot run as script under setAttribute. (2) Actions: the ADR-0128 dispatcher is unchanged (one capturing listener per event type, Object.hasOwn(ACTIONS, name)); action names are code literals, arguments are JSON in data-args and only used as data. (3) Requests: one fetch(BASE + path) site; BASE is derived from location.pathname, so requests stay on the page's origin and prefix; every non-GET /admin/ request carries X-Skirnir-UI: 1 as before; interpolated paths (client tokens, node actions) use encodeURIComponent, so a name cannot redirect a request to another admin route. (4) Routing: the fragment is parsed with a pattern check before decodeURIComponent, unknown views fall back to the start page, route arguments are compared or looked up with Object.hasOwn and only rendered as text; a crafted link can choose which object is shown, nothing else. (5) Storage: localStorage holds language, last route, theme and decision count; each is validated on read (language and theme against fixed lists, route through parseHash, count through Number); no token or configuration is stored. A new client secret stays in page memory as before and is copied only on a user click through navigator.clipboard. (6) Confirmations use the page's own <dialog>; no window.confirm/alert/prompt; nothing opens a window or leaves the page. (7) CSP unchanged (script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'); no inline script or style, no external origin in ui.html/ui.js/ui.css. (8) Node view addition: loaded_memory (VRAM/RAM split per model), ollama_env (allowlisted Ollama child settings) and posture findings from /admin/state are shown only through h() as text; model names are looked up with Object.hasOwn; a markup payload injected into ollama_env and posture in the browser created no element. Public data: the screenshot and docs use only the synthetic dev router (fake nodes big/small/spare, loopback, test model names).",
+ "summary": "Reasoning levels carried through the router (router 0.53.0; ADR-0166 and ADR-0167, proposed). No new route, no change to authentication, CSRF, client rights, privacy floors or cloud-provider selection. Inspected: (1) Entry (B1): native think (request.parse, called from proxy._prepare after the auth middleware, as before) and /v1 reasoning_effort and think (openai_api.oa_think, before oa_chat_to_native builds the native body) are checked against a fixed scale; anything else is a 400 Problem before routing. The 400 reason echoes the client's own value as repr(), cut to 40 characters, in that client's own JSON error; repr escapes control characters, so the echo cannot split a log line or a header. The Anthropic Messages path is unchanged (think_for stays bool). The derived capability is unchanged in effect: before, any truthy think string already required 'thinking'. (2) Target mapping (proxy._backend_body): a level is mapped per tier to one the target takes, from the catalog entry of the tier's model; the result is always false, true or one of five fixed words. X-Skirnir-Think, the routing block and the journal show only that value, so no client text reaches a response header or the journal through it. (3) Outbound fields (B6, cloud._oa_body and openai_exchange): new fields leave only where the operator's catalog says the model takes them: reasoning_effort with a fixed word, or a token budget under think_budget.field. That field is operator configuration, checked at load and on PUT /admin/config: pattern [a-z][a-z0-9_]* at most one level deep, its top-level name must not be one the adapter writes itself (model, messages, stream, stream_options, tools, tool_choice, response_format, temperature, top_p, seed, stop, max_tokens, max_completion_tokens, reasoning_effort and the ADR-0093 sampling names, compared against every assignment in _oa_body and openai_exchange), tokens 1 to 1,048,576 per level. A client cannot choose the field name or the token count, only a level from the fixed scale. Without think_levels or think_budget nothing new is sent to an OpenAI-compatible node or cloud model; think false is sent as before (reasoning_effort none on a node, reasoning_off on a cloud model with reasoning, ADR-0098). The catalog lookup in _oa_body now uses the tier's catalog name instead of a reverse lookup by provider model id; for a cloud model both name the same entry, for a node the catalog name is the only correct key. (4) Cost (B9, TM-08): a client can now raise a cloud model's effort, but only up to the highest level the operator declared for that model; without a declaration a level reaches a cloud model as before (nothing, the provider's default). The cloud budget counts the provider's reported usage after the call, as before, so reasoning tokens are counted; there is no new pre-call estimate. The threat model (EN/DE) and the risk register name this under TM-08 and add the self-test to its test refs. (5) Admin (B2): _models_from keeps think_levels and think_budget; write_overrides runs the same configuration check and refuses without writing (tested). ui.js only carries both keys through the model editor object; it renders neither. (6) Control flow: no new try/except or raise; expected cases are Problem values (check_control_flow.py at zero). Public data: tests and docs use synthetic model names (example-*), loopback and no real hosts.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_browser.py",
+   "command": "python test/selftest_reasoning_levels.py",
    "result": "passed",
-   "evidence": "16 tests: headers/CSP/CORS as before, plus DOM-node rules (no parser sinks, refused attributes, links only from href(), computed setAttribute only in h()/morph()/translateDom()), actions, routes, requests below the page, save bar and dialog, translations complete."
+   "evidence": "entry values and 400 refusals (native and /v1, unknown words, numbers, objects, booleans for reasoning_effort, long values cut), request.parse normalization, catalog accept and 22 refused entries (unknown or duplicate levels, both keys, cloud without reasoning or of kind anthropic, adapter fields, nesting deeper than one level, budgets 0, negative, bool, above the maximum), admin keeps keys and refuses without writing, per-target mapping (Ollama, OpenAI node, OpenAI cloud, Anthropic), node and cloud request bodies with a fake transport, no context field to an OpenAI node (ADR-0167), X-Skirnir-Think."
   },
   {
-   "command": "mutation run of selftest_browser.py against modified copies of ui.js",
+   "command": "mutation run of selftest_reasoning_levels.py against modified router code",
    "result": "passed",
-   "evidence": "11 injected violations (innerHTML, href key, setAttribute onerror, unknown action, unknown route, confirm(), untranslated text, undefined utility class, second fetch, request to /api/chat, second save button) each made the matching test fail."
-  },
-  {
-   "command": "manual check in a browser against the synthetic local dev router",
-   "result": "passed",
-   "evidence": "every view and action at desktop and 375 px width; markup typed into a client note rendered as text; X-Skirnir-UI header present on POST and DELETE; no console errors; after the merge the node view with injected ollama_env/posture/loaded_memory values, markup stayed text, no overflow at 375 px."
+   "evidence": "10 injected faults (tie to the higher level, unknown think accepted, unknown reasoning_effort accepted, no target mapping, adapter ignores think, no catalog check, old on/off collapse, no header, admin drops keys, budget ignored) each made the self-test fail."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "341 passed, 0 failures, on the merged tree."
+   "evidence": "346 passed, 0 failures, including reasoning_effort high -> think high with X-Skirnir-Think and journal, minimal -> low, reasoning_effort max -> 400 in OpenAI error format, native think ultra -> 400 with nothing routed, native medium passed through."
   },
   {
    "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
    "result": "passed",
-   "evidence": "110 of 110 commands passed on the merged tree (every selftest_*.py and check_*.py named in the workflows; check_public_changes.py run separately below)."
+   "evidence": "115 of 115 commands passed (every selftest_*.py and check_*.py named in the workflows, ruff, router.py --check, check_adr_index.py, check_control_flow.py, lock_requirements.py check; check_public_changes.py run separately below). The test bench's Strata facts were added afterwards to ADR-0166, docs/configuration*.md and a comment in router/config.example.yaml (text only); router.py --check, check_adr_index.py and selftest_reasoning_levels.py were rerun."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -76,8 +78,9 @@
   }
  ],
  "limitations": [
-  "The browser checks were manual; CI checks the DOM rules statically from the source, not in a browser.",
-  "Copy to clipboard needs a real user gesture and was not exercised end to end in the pane.",
-  "Existing residual TM-03 risks (same-origin compromise, stolen admin credentials) are unchanged and out of scope."
+  "Strata's accepted reasoning fields are not measured: the test bench reports a budget field reasoning_budget_tokens from documentation research only, and how Strata treats an unknown field is unknown; no live node, Strata or cloud provider was called. The default sends nothing new, so an unknown field cannot reach Strata unless the operator declares one.",
+  "think_budget.field is operator-trusted configuration: the check keeps it off the adapter's own fields but cannot know whether a given server takes it.",
+  "The cloud budget is enforced on reported usage after a call, as before; a high level on a declared cloud model can make a single call cost more before the budget stops further calls (residual TM-08, unchanged mechanism).",
+  "Ollama's level names (low to xhigh) are taken from Ollama 0.40.21 behaviour recorded in the repository; xhigh on older Ollama versions was not tested."
  ]
 }

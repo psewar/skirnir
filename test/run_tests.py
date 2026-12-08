@@ -1261,6 +1261,31 @@ def main():
               and tc[0].get("id", "").startswith("call-"), raw.decode()[:220])
         logs["small"].seek(0); sent = last_route(logs["small"].read())[-1]
         check("... tools durchgereicht, think true (explizit)", sent["tools"] is True and sent["think"] is True, str(sent))
+        # ADR-0166: a reasoning level reaches the Ollama node as a level (until router 0.52 every level became true);
+        # a level Ollama does not take becomes the nearest one; an unknown level is refused before routing
+        short = [{"role": "user", "content": "kurz"}]
+        t_lv = time.time()
+        st, raw = http(R + "/v1/chat/completions", {"model": "klein:latest", "messages": short, "reasoning_effort": "high"})
+        hdr = LAST_HEADERS.get("X-Skirnir-Think")   # read before route(), whose own request replaces LAST_HEADERS
+        logs["small"].seek(0); sent = last_route(logs["small"].read())[-1]
+        journal = route(t_lv).get("think")
+        check("reasoning_effort high -> think high at the Ollama node, X-Skirnir-Think high, journal think high",
+              st == 200 and sent["think"] == "high" and hdr == "high" and journal == "high", f"{st} {sent.get('think')} {hdr} {journal}")
+        st, raw = http(R + "/v1/chat/completions", {"model": "klein:latest", "messages": short, "reasoning_effort": "minimal"})
+        logs["small"].seek(0); sent = last_route(logs["small"].read())[-1]
+        check("reasoning_effort minimal -> think low (Ollama has no minimal: the nearest level it takes)",
+              st == 200 and sent["think"] == "low" and LAST_HEADERS.get("X-Skirnir-Think") == "low", f"{st} {sent.get('think')}")
+        st, raw = http(R + "/v1/chat/completions", {"model": "klein:latest", "messages": short, "reasoning_effort": "max"})
+        err = (json.loads(raw).get("error") or {}) if st == 400 else {}
+        check("rejected: reasoning_effort max -> 400 in OpenAI error format naming the scale",
+              st == 400 and err.get("message", "").startswith("reasoning_effort must be one of none, minimal") and "xhigh" in err.get("message", ""),
+              raw.decode()[:200])
+        st, raw = http(R + "/api/chat", {"model": "klein:latest", "messages": short, "stream": False, "think": "ultra"})
+        check("rejected: native think ultra -> 400 with the reason, nothing routed",
+              st == 400 and "think must be" in (json.loads(raw).get("error") or ""), raw.decode()[:200])
+        st, raw = http(R + "/api/chat", {"model": "klein:latest", "messages": short, "stream": False, "think": "medium"})
+        logs["small"].seek(0); sent = last_route(logs["small"].read())[-1]
+        check("native think medium -> think medium at the node", st == 200 and sent["think"] == "medium", f"{st} {sent.get('think')}")
         # Tool result back: assistant.tool_calls (arguments string) + role tool -> native (arguments object)
         follow = {"model": "klein", "messages": [{"role": "user", "content": "wie spaet?"},
                                                  {"role": "assistant", "content": None, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_time", "arguments": "{\"tz\": \"CET\"}"}}]},

@@ -22,7 +22,7 @@ sent a `routing` block (legacy clients like the HA-Ollama integration see an unc
 import secrets
 import time
 
-from . import cloud, nodes, state
+from . import cloud, nodes, reasoning, state
 from .managed import parse as parse_session_request
 from .memory_config import parse_memory_request
 from .outcome import failed, invalid
@@ -88,8 +88,8 @@ def implicit_caps(body, path):
     msgs = body.get("messages") or []
     if body.get("images") or any(isinstance(m, dict) and m.get("images") for m in msgs):
         caps.add("vision")
-    think = body.get("think")
-    if think is True or (isinstance(think, str) and think.lower() not in ("", "false", "none", "off")):
+    think = body.get("think")   # normalized by parse (ADR-0166): false, true or a level
+    if think is True or think in reasoning.LEVELS:
         caps.add("thinking")
     fmt = body.get("format")
     if isinstance(fmt, dict) or fmt == "json":
@@ -245,6 +245,14 @@ def parse(body, path, headers=None):
             if failed(parsed):
                 return invalid(parsed.message)
         r.explicit = True
+    if "think" in body:   # ADR-0166: one scale for every client format; "none" is false, null no wish, the rest refused
+        think = reasoning.parse(body["think"])
+        if failed(think):
+            return think
+        if think is None:
+            del body["think"]
+        else:
+            body["think"] = think
     r.require |= implicit_caps(body, path)
     if not r.request_id:
         hdr = (headers or {}).get("X-Request-Id") if headers is not None else None
@@ -274,6 +282,9 @@ def headers_for(info):
         h["X-Skirnir-Memory-State"] = info["memory_state"]
     if info.get("memory_operation"):   # retained only if the answer qualifies; delete it via the memory operations API
         h["X-Skirnir-Memory-Operation"] = info["memory_operation"]
+    if "think" in info:   # ADR-0166: what the serving target got - false, true or the level after mapping to what it takes
+        think = info["think"]
+        h["X-Skirnir-Think"] = ("true" if think else "false") if isinstance(think, bool) else str(think)
     return h
 
 

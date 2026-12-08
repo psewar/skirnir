@@ -7,8 +7,9 @@ import time
 
 from aiohttp import web
 
-from . import anthropic_api, proxy, state
+from . import anthropic_api, proxy, reasoning, state
 from .common import openai_error, parse_tool_args, read_json
+from .outcome import failed
 from .shape import Shape
 
 
@@ -101,12 +102,13 @@ def oa_options(b):
 
 
 def oa_think(b):
-    """think: explicit (non-standard), else reasoning_effort ('none' = off), else config default."""
-    if "think" in b:
-        return bool(b["think"])
-    eff = b.get("reasoning_effort")
+    """The request's native `think`: its own (non-standard) `think`, else reasoning_effort ("none" = false, a level stays
+    a level, ADR-0166), else the configured default. None = no wish; a Problem 400 for a value outside the scale."""
+    if b.get("think") is not None:
+        return reasoning.parse(b["think"])
+    eff = reasoning.parse_effort(b.get("reasoning_effort"))
     if eff is not None:
-        return False if str(eff).lower() == "none" else True
+        return eff
     return state.CFG.openai_default_think
 
 
@@ -123,6 +125,10 @@ def oa_format(b):
 
 
 def oa_chat_to_native(b):
+    """The /v1/chat/completions body as a native /api/chat body, or a Problem 400 (a reasoning level outside the scale)."""
+    think = oa_think(b)
+    if failed(think):
+        return think
     native = {"model": b.get("model"), "messages": oa_messages_to_native(b.get("messages"), preserve_tool_ids=isinstance(b.get("routing"), dict) and bool(b["routing"].get("session"))),
               "stream": bool(b.get("stream", False)), "options": oa_options(b)}
     if b.get("tools"):
@@ -130,7 +136,6 @@ def oa_chat_to_native(b):
     fmt = oa_format(b)
     if fmt is not None:
         native["format"] = fmt
-    think = oa_think(b)
     if think is not None:
         native["think"] = think
     if "routing" in b:
@@ -325,6 +330,8 @@ async def handle_oa_chat(request):
             if isinstance(content, list) and any(not isinstance(part, dict) or part.get("type") != "text" for part in content):
                 return openai_error(400, "managed sessions support text content only")
     native = oa_chat_to_native(b)
+    if failed(native):
+        return openai_error(native.status, native.message)
     return await proxy.route_request(request, "/api/chat", native, OpenAIChatShape(_include_usage(b)), openai_error)
 
 
@@ -332,6 +339,9 @@ async def handle_oa_completions(request):
     b, e = await _oa_body(request)
     if e:
         return e
+    think = oa_think(b)
+    if failed(think):
+        return openai_error(think.status, think.message)
     prompt = b.get("prompt", "")
     if isinstance(prompt, list):
         prompt = "".join(str(p) for p in prompt)
@@ -340,7 +350,6 @@ async def handle_oa_completions(request):
         native["routing"] = b["routing"]
     if b.get("suffix"):
         native["suffix"] = b["suffix"]
-    think = oa_think(b)
     if think is not None:
         native["think"] = think
     return await proxy.route_request(request, "/api/generate", native, OpenAICompletionShape(_include_usage(b)), openai_error)

@@ -194,6 +194,50 @@ roles:
   a free node; the client notices nothing, speed and error rate end up in the statistics. Without
   `num_ctx`, a canary or shadow gets the context of the role's first tier.
 
+### Reasoning levels per model
+
+Router 0.53.0, [ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md). A client's reasoning level
+(`think` or `reasoning_effort`: `minimal`, `low`, `medium`, `high`, `xhigh`, see
+[clients.md](clients.md#reasoning-levels)) reaches the model as far as the model takes it. Two optional catalog keys say
+what it takes; without them nothing changes for an existing configuration:
+
+| Key | Ollama node | OpenAI-compatible node, OpenAI cloud model |
+|---|---|---|
+| none (default) | `think: <level>` for `low` to `xhigh` (`minimal` becomes `low`) | no level is sent; the server's default effort |
+| `think_levels: [low, medium, high]` | only these levels | these levels as `reasoning_effort` |
+| `think_budget: {field, tokens}` | as without a key | a level's tokens under `field`, no `reasoning_effort` |
+
+A level the model does not take becomes the nearest level it takes (the lower one on a tie), or thinking on when it takes
+none; `X-Skirnir-Think` in the answer says which. `think: false` is unchanged: `reasoning_effort: "none"` on an
+OpenAI-compatible node, the model's `reasoning_off` in the cloud (see [cloud](#cloud-as-a-tier-in-roles)).
+
+```yaml
+models:
+  qwen3.8:27b:                  # Ollama node whose Ollama predates xhigh
+    weights_gib: 17.0
+    think_levels: [low, medium, high]
+  example-moe-q2:               # OpenAI-compatible node that takes reasoning_effort levels
+    weights_gib: 31
+    think_levels: [low, medium, high]
+  example-reasoner:             # OpenAI-compatible node that takes a thinking budget instead
+    weights_gib: 24
+    think_budget:
+      field: reasoning_budget_tokens   # a request field; one level deep also works (chat_template_kwargs.thinking_budget)
+      tokens: { low: 4096, medium: 12288, high: 32768 }
+```
+
+`think_levels` and `think_budget` exclude each other; with `think_budget` its `tokens` name the levels the model takes.
+`field` may not be a field the router writes itself (`model`, `messages`, `max_tokens`, `reasoning_effort`, the sampling
+fields …); a budget is 1 to 1,048,576 tokens. On a cloud model both keys need `reasoning: true` and a provider of kind
+`openai` (the `anthropic` adapter sends no thinking settings). Put a level in only after you know the server takes it: an
+OpenAI-compatible server usually refuses a `reasoning_effort` value it does not know with HTTP 400, and the client gets
+that error. Check with one request per level and look at the server's thinking length (`eval_count`, or the length of
+`thinking`). `PUT /admin/config` and the web UI keep both keys.
+
+The context size is not a level and does not travel this way: an OpenAI-compatible server's context is fixed when it
+starts, and a request's `num_ctx` never reaches it ([ADR-0167](adr/0167-the-request-num-ctx-does-not-reach-an-openai-compatible-node.md)).
+Write the tier's `num_ctx` to match the server's start setting.
+
 ## Scheduler, circuit breaker, admission
 
 - **Score** among the candidates of a tier: warm +100, per running request −10, full node −50, free VRAM (share) ×2, weight ×1,
@@ -383,7 +427,8 @@ for a catalogue entry with `reasoning: true`, a client's `think: false` becomes 
 `openai` provider; `think: true` or no `think` sends nothing and leaves the provider's default. `reasoning_off` names the
 value: `minimal` (the default, OpenAI's gpt-5 models) or `none` (servers that ignore `minimal`, for example a reasoning
 model served by vLLM). The configuration check refuses other values, and the key without `reasoning: true` or on a local
-model.
+model. Levels other than off reach a cloud model only with `think_levels` or `think_budget` in its entry (router 0.53.0,
+see [reasoning levels per model](#reasoning-levels-per-model)).
 
 ```yaml
 models:

@@ -99,6 +99,43 @@ Clients, `on` und `off` setzen es fest. Claude Code verlangt bei jedem Zug adapt
 kennt (wie qwen3.8), denkt dann bei jedem Zug, auch beim bloßen Lesen einer Datei. Das Entscheidungslog führt `think` je
 Anfrage.
 
+## Denkstufen
+
+Seit Router 0.53.0 ([ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md)) kann ein Client festlegen,
+wie viel ein Modell nachdenkt, nicht nur ob. Der Router kennt eine Skala und trägt sie bis zum Modell:
+
+| Der Client schickt | Bedeutet |
+|---|---|
+| nativ `think: false`, `/v1` `reasoning_effort: "none"` | kein Nachdenken |
+| nativ `think: true` | Nachdenken mit der Standardstufe des Modells |
+| nativ `think` oder `/v1` `reasoning_effort`: `minimal`, `low`, `medium`, `high`, `xhigh` | diese Stufe, die niedrigste zuerst |
+| nichts oder `think: null` | kein Wunsch: Standard des Modells (bei `/v1`: `router.openai.default_think`, vorgegeben `false`) |
+
+Bei `/v1` nimmt das nicht standardisierte `think` die nativen Werte und hat Vorrang vor `reasoning_effort`. Alles andere
+(`max`, `High`, `"false"` als Text, eine Zahl, ein boolesches `reasoning_effort`) ist **400** mit Begründung, noch vor
+dem Routing. Die Anthropic-API bleibt bei an oder aus (`thinking`, oben); ihr `budget_tokens` ist keine Stufe.
+
+Was das Modell bekommt, hängt davon ab, wer es bedient:
+
+- **Ollama-Knoten:** `think: <Stufe>`. Ollama nimmt `low` bis `xhigh`, aus `minimal` wird daher `low`. Der
+  Katalogschlüssel `think_levels` kann das je Modell einschränken ([Konfiguration](configuration.de.md#denkstufen-je-modell)).
+- **OpenAI-kompatibler Knoten (Strata, llama-server, vLLM) und OpenAI-Cloud-Modell:** die Stufe nur, wo der Katalog sagt,
+  dass das Modell sie nimmt, als `reasoning_effort` oder als Token-Budget (`think_budget`). Ohne einen solchen Schlüssel
+  schickt eine Stufe nichts, und der Server denkt wie bisher mit seiner Standardstufe. `false` bleibt
+  `reasoning_effort: "none"` auf einem Knoten und das `reasoning_off` des Modells in der Cloud.
+- **Anthropic-Cloud-Modell:** keine Stufe; der Router schickt dort keine Denk-Einstellungen.
+
+Eine Stufe, die das Modell nicht nimmt, wird zur nächstgelegenen Stufe, die es nimmt (bei Gleichstand die niedrigere),
+oder zu Nachdenken an, wenn es keine nimmt. Die Antwort sagt, was hinausging: Header `X-Skirnir-Think` (`false`, `true`
+oder die Stufe), derselbe Wert als `think` im `routing`-Block und im Entscheidungslog. Eine Messung, die an eine Stufe
+gebunden ist, sollte diesen Header prüfen.
+
+```bash
+curl https://<name>:11434/v1/chat/completions -H "Authorization: Bearer <client token>" -H "Content-Type: application/json" \
+  -d '{"model":"standard:latest","reasoning_effort":"high","messages":[{"role":"user","content":"Hallo"}]}' -D - -o /dev/null
+# X-Skirnir-Think: high
+```
+
 ## Der routing-Block
 
 Der Client beschreibt, der Router entscheidet. Jeder Inferenz-Request darf einen `routing`-Block tragen. Ollama sieht ihn nie.
@@ -122,7 +159,7 @@ Der Client beschreibt, der Router entscheidet. Jeder Inferenz-Request darf einen
 | `idempotency_key` | oder Header `Idempotency-Key`: Wiederholungen ohne Stream liefern dieselbe Antwort (`X-Skirnir-Idempotent-Replay: 1`). |
 | `request_id` | Wird in Antwort, Header und Protokoll gespiegelt; sonst `X-Request-Id` oder vergeben (`skirnir-…`). |
 
-Auch ohne Block liest der Router den Request: `tools` → tools, Bilder → vision, `think: true` → thinking, `format` → structured,
+Auch ohne Block liest der Router den Request: `tools` → tools, Bilder → vision, `think: true` oder eine Stufe → thinking, `format` → structured,
 `suffix` → insert. Fähigkeiten stammen aus Ollamas `/api/show`, ergänzt um Katalog-Overrides (`models.<name>.capabilities:
 {structured: false}` für Modelle, die ein Schema mit HTTP 500 quittieren). Unbekannte Fähigkeiten blockieren nie.
 
@@ -135,8 +172,9 @@ lokalen Modells, das beim Antworten des Knotens mindestens 0,05 GiB im Arbeitssp
 [ADR-0161](adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md)): Diese Schichten liefen auf der CPU,
 die Antwort war also langsamer als sonst, und eine Messung daraus ist nicht repräsentativ. Fehlt der Header, lag nichts
 sichtbar im RAM; die erste Antwort eines Kaltstarts und ein Stream, der schon für Keep-alive-Pings offen ist, können ihn
-nicht tragen. Der Block `routing` im Body (Knoten, Modell, Stufe,
-`reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`) kommt nur, wenn der
+nicht tragen. Eine Anfrage mit einem `think`-Wert trägt `X-Skirnir-Think`, den Wert, den das bedienende Modell bekam
+([Denkstufen](#denkstufen), Router 0.53.0). Der Block `routing` im Body (Knoten, Modell, Stufe,
+`reason`, `skipped` mit Grund je übersprungener Stufe, `candidates` mit Score, `queued_ms`, `decision`, `think`) kommt nur, wenn der
 Client selbst einen `routing`-Block geschickt hat – Altclients sehen einen unveränderten Body. Bei `/v1` steht er im
 `chat.completion` bzw. im letzten SSE-Chunk.
 

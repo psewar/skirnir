@@ -96,6 +96,42 @@ switches the endpoints off.
 as qwen3.8) then thinks on every turn, including trivial ones like reading a file. The decision log records `think` for every
 request.
 
+## Reasoning levels
+
+Since router 0.53.0 ([ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md)) a client can ask how much a
+model thinks, not only whether it thinks. The router knows one scale and carries it to the model:
+
+| The client sends | Means |
+|---|---|
+| native `think: false`, `/v1` `reasoning_effort: "none"` | no thinking |
+| native `think: true` | thinking at the model's default effort |
+| native `think` or `/v1` `reasoning_effort`: `minimal`, `low`, `medium`, `high`, `xhigh` | that level, lowest first |
+| nothing, or `think: null` | no wish: the model's default (on `/v1`: `router.openai.default_think`, `false` by default) |
+
+On `/v1` the non-standard `think` takes the native values and wins over `reasoning_effort`. Anything else (`max`, `High`,
+`"false"` as a string, a number, a boolean `reasoning_effort`) is **400** with the reason, before routing. The Anthropic
+API stays on or off (`thinking`, above); its `budget_tokens` is not a level.
+
+What the model gets depends on what serves it:
+
+- **Ollama node:** `think: <level>`. Ollama takes `low` to `xhigh`, so `minimal` becomes `low`. The catalog key
+  `think_levels` can narrow that per model ([configuration](configuration.md#reasoning-levels-per-model)).
+- **OpenAI-compatible node (Strata, llama-server, vLLM) and OpenAI cloud model:** the level only where the catalog says
+  the model takes it, as `reasoning_effort` or as a token budget (`think_budget`). Without such a key a level sends
+  nothing and the server thinks at its default effort, as before. `false` stays `reasoning_effort: "none"` on a node
+  and the model's `reasoning_off` in the cloud.
+- **Anthropic cloud model:** no level; the router sends no thinking settings there.
+
+A level the model does not take becomes the nearest level it takes (the lower one on a tie), or thinking on when it takes
+none. The answer says what went out: header `X-Skirnir-Think` (`false`, `true` or the level), the same value as `think`
+in the `routing` block and in the decision log. A measurement pinned to a level should check this header.
+
+```bash
+curl https://<name>:11434/v1/chat/completions -H "Authorization: Bearer <client token>" -H "Content-Type: application/json" \
+  -d '{"model":"standard:latest","reasoning_effort":"high","messages":[{"role":"user","content":"Hello"}]}' -D - -o /dev/null
+# X-Skirnir-Think: high
+```
+
 ## The routing block
 
 The client describes, the router decides. Every inference request may carry a `routing` block. Ollama never sees it.
@@ -119,7 +155,7 @@ The client describes, the router decides. Every inference request may carry a `r
 | `idempotency_key` | or header `Idempotency-Key`: non-streaming repeats return the same response (`X-Skirnir-Idempotent-Replay: 1`). |
 | `request_id` | mirrored in response, header and log; otherwise `X-Request-Id` or generated (`skirnir-…`). |
 
-Even without the block the router reads the request: `tools` → tools, images → vision, `think: true` → thinking, `format` →
+Even without the block the router reads the request: `tools` → tools, images → vision, `think: true` or a level → thinking, `format` →
 structured, `suffix` → insert. Capabilities come from Ollama's `/api/show`, complemented by catalogue overrides
 (`models.<name>.capabilities: {structured: false}` for models that answer a schema with HTTP 500). Unknown capabilities never block.
 
@@ -130,8 +166,9 @@ recall also carries `X-Skirnir-Memory-State` (`available`, `bank_missing`, `quer
 had at least 0.05 GiB in system RAM when the node answered carries `X-Skirnir-Offload: <GiB>` (router 0.51.0,
 [ADR-0161](adr/0161-the-router-reports-each-loaded-models-share-in-system-ram.md)): those layers ran on the CPU, so the
 answer was slower than usual and a measurement taken from it is not representative. Absent means not seen in RAM; the
-first answer of a cold load and a stream already opened for keep-alive pings can lack it. The `routing` block in the
-body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`) is
+first answer of a cold load and a stream already opened for keep-alive pings can lack it. A request with a `think` value
+carries `X-Skirnir-Think`, the value the serving model got ([reasoning levels](#reasoning-levels), router 0.53.0). The `routing` block in the
+body (node, model, tier, `reason`, `skipped` with a reason per skipped tier, `candidates` with score, `queued_ms`, `decision`, `think`) is
 only included if the client itself sent a `routing` block – legacy clients see an unchanged body. For `/v1` it is in the
 `chat.completion` or in the last SSE chunk.
 

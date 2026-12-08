@@ -19,7 +19,7 @@ from .waker_config import FIELDS as WAKER_FIELDS, check_choice as check_waker_ch
 from .values import LOOPBACK_HOSTS, egress_url, in_networks, ip_network, model_grant, number
 from .hosting import FIELDS as HOSTING_FIELDS, check_proxy_config, parse_hosting
 from .privacy import FIELDS as PRIVACY_FIELDS, parse_privacy_config
-from . import cost_keys
+from . import cost_keys, reasoning
 from . import settings as settings_mod
 from .common import AUDIT_LOG_KEEP_DEFAULT, DATA_CLASSES_DEFAULT, GIB, PRIORITIES, REASONING_OFF, THINK_MODES, TRUST_LEVELS, log, open_private, tls_fingerprint
 from .outcome import Problem, failed, invalid
@@ -149,6 +149,9 @@ SCHEMA = {
                      "price_per_m": None, "price_chf_per_m": None,
                      # since 0.33.0 (ADR-0098): the reasoning_effort value that turns a cloud model's reasoning off
                      "reasoning_off": None,
+                     # since 0.53.0 (ADR-0166): reasoning levels the model takes, or for the OpenAI API a level as a
+                     # token budget in a named request field
+                     "think_levels": None, "think_budget": {"field": None, "tokens": None},
                      # since 0.6.5: max concurrent requests per node (qwen3.8: 1, Ollama cannot parallelize qwen35)
                      "max_parallel": None}},
     "nodes": {"*": {"ollama": None, "vram_total_gib": None, "wol": None, "weight": None, "mac": None, "foreign_vram_baseline_gib": None,
@@ -787,6 +790,9 @@ class Config:
                 if not spec.get("cloud") or spec.get("reasoning") is not True:
                     return invalid(f"models.{mname}.reasoning_off needs cloud: <provider> and reasoning: true - it names the "
                                    "reasoning_effort value that turns a cloud model's reasoning off (ADR-0098)")
+            kind = self.cloud["providers"][spec["cloud"]].get("kind") if (spec or {}).get("cloud") else None
+            if failed(problem := reasoning.check_entry(mname, spec or {}, kind)):
+                return problem
 
     def _parse_context_fit(self, raw):
         """modes.context_fit (ADR-0160) as {enabled, output_reserve_tokens, max_output_reserve_tokens}, or a Problem."""
