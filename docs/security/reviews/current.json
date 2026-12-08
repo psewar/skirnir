@@ -2,15 +2,15 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "4582aeb0db0679d1e464b2ba81943750a103a601",
- "change_digest": "02006af4a15b2c3413b75a0ccc567e6fdd2e46d716232e6cd614b08cae058902",
+ "base_sha": "0a738b3a2bf4bf05d0aea8353bb82469d60ae168",
+ "change_digest": "f1a22066dcef48d76a061cd4774ad6e85410d2086f7c4023f7041ab01b128c5b",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
   "README.de.md",
   "README.md",
   "design/routing-algorithm.md",
-  "docs/adr/0170-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md",
+  "docs/adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md",
   "docs/adr/README.md",
   "docs/configuration.de.md",
   "docs/configuration.md",
@@ -18,24 +18,17 @@
   "docs/operations.md",
   "docs/reference.de.md",
   "docs/reference.md",
+  "docs/security/reviews/current.json",
   "docs/security/risk-register.json",
   "docs/security/threat-model.de.md",
   "docs/security/threat-model.md",
-  "router/skirnir_router/admin.py",
   "router/skirnir_router/app.py",
   "router/skirnir_router/auth.py",
-  "router/skirnir_router/cloud.py",
   "router/skirnir_router/common.py",
   "router/skirnir_router/grants.py",
-  "router/skirnir_router/hosting.py",
   "router/skirnir_router/poll.py",
-  "router/skirnir_router/proxy.py",
-  "router/skirnir_router/quiet.py",
-  "router/skirnir_router/scheduler.py",
-  "router/skirnir_router/values.py",
   "router/ui.js",
-  "test/selftest_temporary_grants.py",
-  "docs/security/reviews/current.json"
+  "test/selftest_temporary_grants.py"
  ],
  "risk_ids": [
   "TM-04",
@@ -50,13 +43,37 @@
   "B6",
   "B9"
  ],
- "summary": "Router 0.58.0 (ADR-0170, proposed): a temporary client grant of concrete local models with an expiry, approved in one admin call together with the quiet of the measured nodes (ADR-0061). New routes POST/DELETE /admin/clients/{name}/temporary-grant on the control app only; new module grants.py; auth.client_grant adds a running grant's names to the permanent models; tick ends grants; start writes the end of grants a previous process left. Inspected: (1) B2 admin boundary: the routes sit under /admin/ on the control app, so basic_auth_middleware applies Basic Auth, the X-Skirnir-UI CSRF header for non-GET, router.admin_networks and, behind a proxy, the control prefix (hosting.control_path); tested on the real apps: no credentials 401, no CSRF header 403, the client's own bearer token on the control port 401, the same call on the API port has no route; nothing changes in each case. A client cannot grant itself rights. (2) B1/TM-04 rights: the grant holds concrete names only (MODEL_NAME syntax via values.model_grant, 1-200), refused: true, empty, a role name (with or without tag), a cloud catalogue model, any other field (roles, cloud, cloud_budget_month, data_class, priority, limits). Both proxy call sites (client_allows) and every listing (/api/tags, /v1/models, /api/ps, availability) go through auth.client_grant, so the union is the same everywhere; roles are unchanged. Preconditions are checked before acting: configured client (404), inference: false (409), expose_concrete_models off (409), quiet nodes approved and active (404/409); no await between the checks and the change. (3) B6/TM-05 cloud: scheduler.resolve_tiers builds a single local tier for a concrete name, so a request allowed only by a temporary grant never reaches a cloud tier, and the client's cloud permission, budget and data class floor are read from the permanent settings unchanged. (4) End at until: grants.active compares until with time.time() on every check (tested: refused and unlisted before any tick), the tick ends and audits it, at most 12 h ahead (as the quiet). DELETE ends it and is never refused for a configured client. Client removal ends it at the next tick. A restart does not restore it: temporary_grants.json (owner-only via save_json_file/open_private) is only read at start to write the end entries, its fields are type-checked and truncated, and the file is emptied; tested in a new process. The record is written before the grant takes effect, so a grant that cannot be recorded is refused (503) and every start has an end after a crash. (5) B9/TM-15 logs: audit and journal entries carry client name, model names (validated syntax), until, the operator's reason (control characters folded, at most 200 characters, as the quiet), quiet node names, extended/why; no token, prompt or secret (tested: the client token does not appear in the audit log). (6) TM-08: the grant does not touch the client's rate, concurrency, body or budget limits; request bodies of the admin call are bounded by the control app. (7) Control flow: no try/except or raise in grants.py; refusals are Problem values; check_control_flow.py passes with an empty baseline.",
+ "summary": "Router 0.58.0 (ADR-0173, proposed): a temporary client grant of concrete local models with an expiry, approved in one admin call together with the quiet of the measured nodes (ADR-0061). New routes POST/DELETE /admin/clients/{name}/temporary-grant on the control app only; new module grants.py; auth.client_grant adds a running grant's names to the permanent models; tick ends grants; start writes the end of grants a previous process left. Inspected: (1) B2 admin boundary: the routes sit under /admin/ on the control app, so basic_auth_middleware applies Basic Auth, the X-Skirnir-UI CSRF header for non-GET, router.admin_networks and, behind a proxy, the control prefix (hosting.control_path); tested on the real apps: no credentials 401, no CSRF header 403, the client's own bearer token on the control port 401, the same call on the API port has no route; nothing changes in each case. A client cannot grant itself rights. (2) B1/TM-04 rights: the grant holds concrete names only (MODEL_NAME syntax via values.model_grant, 1-200), refused: true, empty, a role name (with or without tag), a cloud catalogue model, any other field (roles, cloud, cloud_budget_month, data_class, priority, limits). Both proxy call sites (client_allows) and every listing (/api/tags, /v1/models, /api/ps, availability) go through auth.client_grant, so the union is the same everywhere; roles are unchanged. Preconditions are checked before acting: configured client (404), inference: false (409), expose_concrete_models off (409), quiet nodes approved and active (404/409); no await between the checks and the change. (3) B6/TM-05 cloud: scheduler.resolve_tiers builds a single local tier for a concrete name, so a request allowed only by a temporary grant never reaches a cloud tier, and the client's cloud permission, budget and data class floor are read from the permanent settings unchanged. (4) End at until: grants.active compares until with time.time() on every check (tested: refused and unlisted before any tick), the tick ends and audits it, at most 12 h ahead (as the quiet). DELETE ends it and is never refused for a configured client. Client removal ends it at the next tick. A restart does not restore it: temporary_grants.json (owner-only via save_json_file/open_private) is only read at start to write the end entries, its fields are type-checked and truncated, and the file is emptied; tested in a new process. The record is written before the grant takes effect, so a grant that cannot be recorded is refused (503) and every start has an end after a crash. (5) B9/TM-15 logs: audit and journal entries carry client name, model names (validated syntax), until, the operator's reason (control characters folded, at most 200 characters, as the quiet), quiet node names, extended/why; no token, prompt or secret (tested: the client token does not appear in the audit log). (6) TM-08: the grant does not touch the client's rate, concurrency, body or budget limits; request bodies of the admin call are bounded by the control app. (7) Control flow: no try/except or raise in grants.py; refusals are Problem values; check_control_flow.py passes with an empty baseline. Re-reviewed after an independent review and after merging origin/main (router 0.57.0 and agent 0.40.0 from psewar/skirnir#239, psewar/skirnir#240 and psewar/skirnir#243): four findings of that review are fixed in this pull request (SR-0173-R1 to R4: a quiet is never shortened, a replaced grant keeps naming its quiet nodes, a non-finite until in the record no longer stops the start, no await between the client check and the grant, the end is audited before the record). Its low findings that remain (direct mode takes no state-folder lock before end_after_restart, the start audit names admin-api rather than the control user) are recorded for the follow-up review pull request. The merge touched only CHANGELOG (agent column 0.40.0), the version, the ADR index and this record; this change's ADR is renumbered to ADR-0173 on every line it added.",
  "findings": [
   {
    "id": "TM-05",
    "disposition": "baseline",
    "evidence": "A node's Ollama can itself forward a model to a remote service (Ollama's own cloud models). The router sees such a model as a local concrete name, so a permanent models grant could already name it; a temporary grant can name it the same way.",
-   "resolution": "Not introduced by this change: the grant adds no path, the node's model list is the operator's choice on the node. Recorded as a neutral consequence in ADR-0170; no name heuristic added."
+   "resolution": "Not introduced by this change: the grant adds no path, the node's model list is the operator's choice on the node. Recorded as a neutral consequence in ADR-0173; no name heuristic added."
+  },
+  {
+   "id": "SR-0173-R1",
+   "disposition": "fixed",
+   "evidence": "independent review before the merge: a grant's quiet overwrote the node's quiet_until unconditionally, so a second client's shorter grant (or a replacement with an earlier until) shortened the quiet a running grant depended on; residency, prewarm and the busy safety net would act again mid-measurement without the busy/accept_unload guard of DELETE /admin/nodes/{fp}/quiet",
+   "resolution": "grants.start never shortens a quiet: a node already quiet for longer keeps its until and reason (the answer shows them); tested with two clients and with a replacement"
+  },
+  {
+   "id": "SR-0173-R2",
+   "disposition": "fixed",
+   "evidence": "a replaced grant dropped its still-quiet nodes from its record, so its end audit entry and DELETE's quiet_still no longer named a quiet that kept running",
+   "resolution": "a replaced grant keeps the nodes of the old grant that are still quiet in its list; tested"
+  },
+  {
+   "id": "SR-0173-R3",
+   "disposition": "fixed",
+   "evidence": "end_after_restart only checked the type of until; a record with 1e999 or NaN (json.load accepts both) raised OverflowError or ValueError and stopped the router at start",
+   "resolution": "until must also be finite, else it is recorded as unknown; tested with both values"
+  },
+  {
+   "id": "SR-0173-R4",
+   "disposition": "fixed",
+   "evidence": "handle_start checked the client before awaiting the body, so a configuration change during the read could slip between check and grant; end() rewrote the record before auditing the end, so a crash in between left a start without an end",
+   "resolution": "the body is read before the client check (no await between check and grant); the end is audited and journaled before the record is rewritten (tested by the order of calls)"
   }
  ],
  "tests": [
@@ -94,6 +111,16 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
+  },
+  {
+   "command": "python test/selftest_temporary_grants.py (review fixes)",
+   "result": "passed",
+   "evidence": "section 12: a shorter grant of another client keeps the longer quiet, a replacement with no quiet nodes keeps the quiet and keeps naming the node, the end is audited before the record, a record with 1e999 and NaN ends both at start with until unknown. Mutations: no keep 2 FAIL, no kept list 1 FAIL, no isfinite crashes the test."
+  },
+  {
+   "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
+   "result": "passed",
+   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; end-to-end suite 346 PASS, 0 failures."
   }
  ],
  "limitations": [
