@@ -100,6 +100,11 @@ func (h *Heartbeat) payload(ctx context.Context) (map[string]any, error) {
 	if e, ok := h.sup.ollamaEnv(h.ollamaUp.Child()); ok {
 		p["ollama_env"] = e
 	}
+	// 0.40.0 (ADR-0172): the declared profile of the OpenAI-compatible upstream's last start (label, listed start
+	// arguments, keyed digest), so a measurement through the router can tell which configuration answered.
+	if pr, ok := h.sup.upstreamProfile(); ok {
+		p["upstream_profile"] = pr
+	}
 	if h.game != nil { // 0.17.0: game and RAM - router marks node busy or avoids cold loads
 		p["game"] = h.game.Fact()
 	}

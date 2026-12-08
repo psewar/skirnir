@@ -37,6 +37,10 @@ GPU_HB = ({"gpu_present": False, "memory": {"ram_available_gib": 24.0, "ram_tota
            "gpu_guard": {"state": "not_applicable", "source": "-", "problem": False, "reason": "no_gpu", "high_load_s": 0},
            "game": {"supported": False, "enabled": False, "running": False, "folders": 0}}
           if NO_GPU else {"gpu_util_pct": 0, "vram_total_mib": 32563, "vram_used_mib": 7200, "vram_free_mib": 25363})
+# FAKE_UPSTREAM_PROFILE=<json>: like agent 0.40.0 with tunnel.upstream_profile (ADR-0172), the heartbeat carries the
+# declared profile of the node's OpenAI-compatible server
+if os.environ.get("FAKE_UPSTREAM_PROFILE"):
+    GPU_HB = {**GPU_HB, "upstream_profile": json.loads(os.environ["FAKE_UPSTREAM_PROFILE"])}
 SWAP_GO = {}   # Version -> asyncio.Event, gesetzt von {"t":"ollama-swap"}
 
 

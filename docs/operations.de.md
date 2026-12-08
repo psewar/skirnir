@@ -192,6 +192,11 @@ unbekannt, z. B. Ollama kein Kind des Agenten), und `posture`, wo `ollama_parall
 paralleler Platz auf eine Rollen-Stufe mit großem `num_ctx` auf diesem Knoten trifft; Ollama reserviert den KV-Cache dann
 einmal je Platz. Der Router loggt diesen Befund einmal, wenn er auftritt, und einmal, wenn er weg ist
 ([ADR-0162](adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).
+Auf einem Knoten mit OpenAI-kompatiblem Server zeigt dieselbe Ansicht seit Agent 0.40.0 (Router 0.57.0) `upstream_profile`:
+die Konfiguration, mit der der Server gestartet ist, soweit `tunnel.upstream_profile` des Agenten sie angibt (Label,
+aufgeführte Startargumente, Digest; `null` = nichts angegeben oder noch nicht gestartet), und die Antworten des Servers
+tragen sie als `X-Skirnir-Upstream-Profile`, sodass sich Messungen zweier Konfigurationen unterscheiden lassen
+([ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)).
 `sensor.skirnir_node_<knoten>_gen_tps` und `_prompt_tps` tragen die Erzeugungs-
 und Prompt-Rate (tok/s) der letzten warmen Anfrage auf dem Knoten, mit dem Modell als Attribut; eine Antwort unter 20 Token, ein
 Prompt unter 200 neuen Token und Benchmarks zählen nicht. Neu sind die Token, die Ollama nicht aus seinem Prompt-Cache bedient

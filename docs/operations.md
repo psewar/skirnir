@@ -182,6 +182,11 @@ since agent 0.39.0: `ollama_env`, the `OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TY
 and `posture`, where `ollama_parallel_large_context` says that more than one parallel slot meets a role tier with a large
 `num_ctx` on that node; Ollama then reserves the KV cache once per slot. The router logs that finding once when it appears
 and once when it is gone ([ADR-0162](adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)).
+On a node with an OpenAI-compatible server the same view has `upstream_profile` since agent 0.40.0 (router 0.57.0): the
+configuration the server was started with as far as the agent's `tunnel.upstream_profile` declares it (label, listed start
+arguments, digest; `null` = nothing declared or not started yet), and the server's answers carry it as
+`X-Skirnir-Upstream-Profile`, so measurements of two configurations can be told apart
+([ADR-0172](adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md)).
 `sensor.skirnir_node_<node>_gen_tps` and `_prompt_tps` carry the generation and prompt rate (tok/s) of the last warm request on
 the node, with the model as attribute; a reply under 20 tokens or a prompt under 200 new tokens does not count, nor do
 benchmarks. New tokens are those Ollama did not serve from its prompt cache (`prompt_eval_cached_count`, router 0.34.1,

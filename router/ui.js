@@ -153,6 +153,9 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "{c} Prozesse · {m} MiB": "{c} processes · {m} MiB",
   "Ollama-Einstellungen": "Ollama settings",
   "keine gesetzt": "none set",
+  "Server-Profil": "Server profile",
+  "nicht gesetzt": "not set",
+  "Digest {d}": "digest {d}",
   "Hinweise zur Ollama-Konfiguration": "Notes on the Ollama configuration",
   "{v} VRAM · {r} RAM": "{v} VRAM · {r} RAM",
   "Geladen": "Loaded",
@@ -1090,6 +1093,11 @@ function viewNode(name) {
         [t('Schlaf'), n.power === 'asleep' ? t('schläft seit {t} (vom Agenten gemeldet)', { t: when(n.power_since) }) : n.power || '–'],
         [t('Messruhe'), n.quiet ? t('Messruhe bis {u} ({r}): kein Entladen, kein Vorwärmen', { u: when(n.quiet.until), r: n.quiet.reason || '' }) : '–'],
         [t('Verbindung'), [n.tunnel ? t('Tunnel') : 'HTTP', n.tls ? ' · TLS' : '', ' · Ollama ' + (n.ollama_source || '?'), n.heartbeat_age_s != null ? ' · ' + t('Heartbeat {a}', { a: ago(n.heartbeat_age_s) }) : '']],
+        // the declared configuration of the node's OpenAI-compatible server (ADR-0172): label, listed start arguments
+        // (null = not given, '' = given without a value) and the keyed digest; null = the agent reports none
+        n.upstream_profile ? [t('Server-Profil'), [n.upstream_profile.label || null,
+          ...Object.entries(n.upstream_profile.args || {}).map(([k, v]) => v === null ? `${k} ${t('nicht gesetzt')}` : v === '' ? k : `${k}=${v}`),
+          n.upstream_profile.digest ? t('Digest {d}', { d: n.upstream_profile.digest }) : null].filter(Boolean).join(' · ') || '–'] : null,
       ])),
       card({ sec: 'gpu' }, h('h3', null, 'GPU & VRAM'), kv([
         ['GPU', n.gpu || (n.gpu_present === false ? t('keine GPU') : '–')],

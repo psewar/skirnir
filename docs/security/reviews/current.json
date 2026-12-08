@@ -2,73 +2,157 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "ab5d45ed3b8a3def8cd3b7d4b180f971543a017b",
- "change_digest": "6b3de124f8af0dae4f49f7e3de0edb3ad52be90bacc0792a485eb1a34f687a25",
+ "base_sha": "d817b3451b78336f3eed377c4ec0dd40095744c6",
+ "change_digest": "38178029c9c97646e15188344370e0d3e98f7424c21fe733e597c9e12ad9ddad",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
+  "agent/README.md",
+  "agent/app.go",
+  "agent/config.example.yaml",
+  "agent/config.go",
+  "agent/heartbeat.go",
+  "agent/identity.go",
+  "agent/protocol_conformance_test.go",
+  "agent/supervisor.go",
+  "agent/upstreamprofile.go",
+  "agent/upstreamprofile_test.go",
+  "design/control-ui.md",
   "design/routing-algorithm.md",
-  "docs/adr/0171-a-structured-answer-is-checked-against-its-format.md",
+  "docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md",
   "docs/adr/README.md",
   "docs/clients.de.md",
   "docs/clients.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
+  "docs/protocol.de.md",
+  "docs/protocol.md",
+  "docs/protocol/heartbeat.schema.json",
+  "docs/reference.de.md",
+  "docs/reference.md",
+  "docs/security/reviews/current.json",
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md",
   "docs/troubleshooting.de.md",
   "docs/troubleshooting.md",
-  "router/skirnir_router/answer_check.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/schema_check.py",
-  "test/selftest_answer_retry.py",
-  "docs/security/reviews/current.json"
+  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/poll.py",
+  "router/skirnir_router/proxy.py",
+  "router/skirnir_router/request.py",
+  "router/ui.js",
+  "test/fake_agent.py",
+  "test/selftest_protocol.py",
+  "test/selftest_upstream_profile.py"
  ],
  "risk_ids": [
-  "TM-05",
-  "TM-08",
-  "TM-15"
+  "TM-07"
  ],
  "boundaries": [
   "B1",
   "B3",
-  "B6",
   "B9"
  ],
- "summary": "Router 0.56.0 (ADR-0171, proposed; renumbered from 0170 when main took 0170 with router 0.55.1): where the answer retry of router 0.55.0 already judges an answer (role answer_retry on, not streamed, no memory retain or managed session), a request whose format asks for JSON ('json' or a JSON Schema, also from /v1 response_format) gets the new code format_invalid when the answer text is not JSON or certainly breaks a rule of the schema the new module schema_check.py knows; it is then retried once on a later tier with another model exactly as before. No new route, no change to authentication, CSRF, client rights, data classes, privacy check, cloud guards, configuration keys or the tunnel protocol. Inspected: (1) B1/TM-08 the schema is client input and the answer text is node output, both untrusted: the check never compiles a regular expression ('pattern' is deliberately not judged, so no ReDoS), never resolves '$ref' (no fetch, no recursion through references), walks at most 32 levels and 10,000 schema/value steps (a 30x30x30 anyOf schema is cut off and not judged, tested), parses at most 4 Mi characters, and treats a parser RecursionError on deeply nested text as not-JSON instead of crashing (tested with 100,000 brackets); json.loads already ran on bodies of this size. The body itself is limited as before (client max_body_mib). (2) Retry bound: unchanged from ADR-0169, one retry per request; a client that provokes format_invalid can at most double the inference of one request, as with the other codes (tested: a second format_invalid goes back with no third call). (3) B6/TM-05: a format_invalid retry reaches a later cloud tier only through the unchanged selection with data class, client, budget and privacy checks of ADR-0169; nothing new is sent, the request body is the same. (4) No false failure: unknown or malformed rules are not judged and a bound reached means not judged, so a client's schema cannot make the router discard a good answer; nothing is repaired or rewritten, the client gets the node's text. (5) B9/TM-15: the new code appears only as the fixed string format_invalid in headers, the routing block, the journal and the metric label; no answer text, schema or prompt is logged. (6) Control flow: the verdict is a return value; the one new try/except is the parse boundary for untrusted JSON (ValueError, RecursionError) with an exception-ok marker, and the parse_constant hook raises ValueError inside json.loads only, also marked; check_control_flow.py passes with an empty baseline.",
- "findings": [],
- "tests": [
+ "summary": "Agent 0.40.0 / router 0.57.0 (ADR-0172): a new heartbeat fact upstream_profile {label, args, digest} describes the start configuration of a node's OpenAI-compatible server, and the router puts it into /admin/state, the web UI node view, the routing block and the response header X-Skirnir-Upstream-Profile of that server's answers. Data now crosses B3 (agent -> router) and, through the header, reaches the API clients routed to that server (B1). Main risk: start arguments, environment and run files can hold keys, tokens, paths and addresses. Controls traced: (1) only what the operator declares in tunnel.upstream_profile is reported; raw argv, env and run files never leave the node; (2) each listed start argument declares the kind of value it may report (number, flag or a list of allowed words) and the agent refuses to load a value of another kind, so a short secret under an innocent-looking name is refused unless it is a number; it also refuses a declaration whose label or listed value is over 64 characters, has a character outside A-Za-z0-9._,:+=*- (no slash, backslash, space, quote, CR/LF, non-ASCII) or a run of 25+ letters and digits, whose names are not option names or name a secret, path or address (substring and word lists), or whose run files are not absolute regular files of at most 1 MiB; error messages name the field, never the value; (3) the digest is HMAC-SHA-256 keyed with a domain-separated derivation of the identity seed, so API clients that see it cannot test guesses of short secrets in the inputs, and the seed itself is not exposed (SHA-256 with a fixed purpose prefix); (4) the router re-checks the same rules (poll.note_upstream_profile, length and count checked before any regex or iteration, at most 16 args), keeps only valid parts and names the rest in implausible_fields without logging values (ADR-0137); (5) the header is json.dumps with sorted keys of values whose charset excludes CR, LF, quotes and backslashes, so no header injection; size bounded (~2 KiB); (6) only _via_openai_node sets it; each candidate gets a fresh _Relay with fresh info/headers (request.Routing.info builds a new dict), so a fallback to another node or the cloud does not carry the profile; the standby Ollama and Ollama nodes get none; (7) the web UI renders it as text through h()/t() (DOM nodes, ADR-0164), no innerHTML; (8) /admin/state stays behind admin auth, unchanged. Agent side: the run files are read before cmd.Start (no delay of attaching the child to its job object), checked to be regular files before open and on the handle (a FIFO/device/folder put in place is not read), read through a 1 MiB + 1 LimitReader. No new route, permission, dependency, CI permission or review-tooling change; ci.yml only adds one self-test line. Re-reviewed after merging origin/main (router 0.56.0, ADR-0170 and ADR-0171 from psewar/skirnir#239 and psewar/skirnir#240, both router-only): the merge touched only CHANGELOG, the version, the ADR index and this record; this change's ADR is renumbered to ADR-0172 on every line it added (agent, router, schema, tests, threat model, risk register, docs), no line still names ADR-0170 for it; the trust boundary and the checks above are unchanged. An independent review of the head found no defect at B3; its low findings (alias spellings report null, nested profile keys not checked strictly, cwd and the inherited environment not in the digest, a missing run file stops the agent from loading its configuration, long number values) are recorded for the follow-up review pull request.",
+ "findings": [
   {
-   "command": "python test/selftest_answer_retry.py",
-   "result": "passed",
-   "evidence": "all PASS, with the new section 10: the subset check on good and broken answers (missing field, wrong type, 36.5 and true as integer, extra property, item type, maxItems, enum, code fence, prose, NaN), unknown and malformed rules not judged, anyOf/allOf/const, depth/step/length bounds, a 100,000-deep array without crash; through the request path retry with journal and metric, bad_again, the OpenAI form and the role switched off. Mutation (format verdict disabled): 6 FAIL."
+   "id": "TM-07",
+   "disposition": "fixed",
+   "evidence": "Draft of this change: the name rule only blocked secret words, so --ssl-keyfile, --log-file or --model-path could be listed and a path value (from children[].args) would have left the node if it had no slash (e.g. a relative file name); paths with slashes were already refused by the value charset.",
+   "resolution": "The word list (split at - _ .) now also refuses key(s), keyfile, keystore, pass, cert(s), certfile, cafile, host(name), addr(ess), url, uri, endpoint, path, file(name/path), logfile, dir, logdir, folder in Go (profileNameProblem) and Python (profile_name_ok); ADR-0172 states it. Rejected cases in agent/upstreamprofile_test.go (TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode) and test/selftest_upstream_profile.py; TestProfileRulesMatchTheRouter and the Python parity test pin the same ok/bad lists on both sides."
   },
   {
-   "command": "self-tests and checks named in .github/workflows/*.yml, run locally",
+   "id": "TM-07",
+   "disposition": "fixed",
+   "evidence": "Draft of this change: the run files were hashed after cmd.Start and before the new process was attached to the supervisor's job object/process group; a slow or blocking read (a FIFO put in place of a run file) would have delayed tracking and could hang the supervisor loop.",
+   "resolution": "The profile and digest are computed before cmd.Start; runFileSHA256 checks os.Stat regular-file before open and f.Stat on the handle, and reads at most 1 MiB + 1 byte. A file replaced by a folder, removed or grown over the limit leaves the digest absent and logs the reason locally (tested in TestUpstreamProfileDigestIsKeyedAndFollowsEveryInput)."
+  },
+  {
+   "id": "TM-07",
+   "disposition": "fixed",
+   "evidence": "Residual risk of the first version of this PR, raised in review with the maintainer: a short secret under an innocent-looking listed name (a synthetic example: --alias with a 9-character password) passed every shape rule and would have reached the API clients of that server in X-Skirnir-Upstream-Profile.",
+   "resolution": "tunnel.upstream_profile.args is now a mapping of each name to its kind: number (-?[0-9]+(.[0-9]+)?), flag (reported only as \"\", never takes the next element) or a list of 1 to 16 allowed words. The configuration does not load when a value is not of its kind; the error never shows the value. Tested in agent/upstreamprofile_test.go (TestUpstreamProfileConfigRefusesWhatMayNotLeaveTheNode: short secret as a number and outside the words, number/words without a value, flag with a value, unknown kind, empty/overlong/unsafe/duplicate word lists, duplicate names, the old list form; TestProfileValueKinds; the refused value is absent from the error)."
+  }
+ ],
+ "tests": [
+  {
+   "command": "python test/selftest_upstream_profile.py",
    "result": "passed",
-   "evidence": "every python step of the workflows on Windows, Python 3.12, including the chained steps and the SQLite integrations; the CI-environment scripts restore_coverage.py and trusted_gate.py need GitHub variables and were not run locally."
+   "evidence": "10 tests OK: valid profile kept; absent block -> None; rejected secret-looking (25+ alnum run, hex token), overlong, non-printable, non-ASCII, path, Windows path, URL, space, quote values; wrong types (string, list, number) for block, label, args, digest; unlisted name shapes and secret/token/path/address/file names; more than 16 args; unknown fields named in implausible_fields; header and routing block on all three front doors unary and streamed; no header for None, {}, an Ollama node or the standby Ollama."
+  },
+  {
+   "command": "python test/selftest_protocol.py",
+   "result": "passed",
+   "evidence": "22 tests OK, including the new strict-relay end-to-end test with the fake agent's FAKE_UPSTREAM_PROFILE and the readers/schema agreement for upstream_profile."
+  },
+  {
+   "command": "cd agent && go test -count=1 ./... (Windows)",
+   "result": "passed",
+   "evidence": "ok github.com/psewar/skirnir/agent 19.4s, after the typed values."
+  },
+  {
+   "command": "cd agent && gofmt -l . && go vet ./... && go test ./... (Linux, golang container with the whole repository mounted)",
+   "result": "passed",
+   "evidence": "gofmt printed nothing, vet ok, ok github.com/psewar/skirnir/agent 8.9s (golang 1.27.4 container, whole repository mounted, includes protocol_conformance_test.go), after the typed values."
+  },
+  {
+   "command": "go vet ./... with GOOS=windows and GOOS=linux",
+   "result": "passed",
+   "evidence": "no findings, after the typed values."
+  },
+  {
+   "command": "every python test/... and tools/... command named in .github/workflows/*.yml except lock_requirements.py outdated and run_tests.py, run locally after the typed values",
+   "result": "passed",
+   "evidence": "121 commands, 118 passed (including check_adr_index.py and the self-tests of security.yml); check_public_changes.py ran there with an unset $PUBLIC_CHANGES_BASE and is recorded below with --base origin/main; lock_requirements.py outdated refuses on Windows (Linux only; no dependency change here)."
+  },
+  {
+   "command": "python tools/security/lock_requirements.py outdated",
+   "result": "not_run",
+   "evidence": "it resolves with pip on Linux only and refuses on Windows; this change touches no requirements file or lock."
   },
   {
    "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "full local run on 2026-12-08 after merging main (router 0.55.1): every python step of the workflows (111 commands, 2 failed only for missing GitHub environment), chained steps and session integrations exit 0; end-to-end suite test/run_tests.py 346 PASS, 0 failures"
+   "evidence": "346 PASS, '0 failures: []', exit 0 (ports checked free first), on commit 8eeaa75. Not repeated after the ADR renumbering and the typed values: those changed no router code (agent, docs and comments only), and the end-to-end suite runs the Python fake agent."
   },
   {
-   "command": "ruff check . ; python test/check_control_flow.py ; python test/check_adr_index.py",
+   "command": "ruff check .",
    "result": "passed",
-   "evidence": "no findings; control flow baseline empty; ADR index consecutive."
+   "evidence": "All checks passed."
   },
   {
-   "command": "python test/check_public_changes.py",
+   "command": "python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "ADR index ok: 170 ADRs (this PR's ADR takes the next free number, 0170)."
+  },
+  {
+   "command": "python test/check_public_changes.py --base origin/main",
+   "result": "passed",
+   "evidence": "0 findings after two synthetic secret-shaped test values (an sk- prefix followed by a long run) were built programmatically instead of written out; added lines reviewed manually: synthetic values only (experts-12, an example Windows path in agent/config.example.yaml, loopback and 192.0.2.0/24 in tests)."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
+  },
+  {
+   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=linux go vet ./... && go test ./... (Windows, after the merge)",
+   "result": "passed",
+   "evidence": "gofmt prints nothing, vet clean for both systems, go test ok."
+  },
+  {
+   "command": "full local run after merging origin/main: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
+   "result": "passed",
+   "evidence": "112 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; end-to-end suite 346 PASS, 0 failures."
   }
  ],
  "limitations": [
-  "Rules outside the subset (pattern, format, $ref, not, prefixItems, if/then) are not enforced by design.",
-  "Streamed structured answers are not checked.",
-  "Not run against real models or providers; answers are synthetic."
+  "Residual risk, documented in ADR-0172 and TM-07 and accepted by the maintainer (kay) in conversation on 2026-12-08, not as a register acceptance with an expiry: a numeric secret (a PIN) under an argument declared as a number, or a secret the operator types into the label or a list of allowed words, would still reach the API clients of that server. Only sending nothing readable would close it.",
+  "The header reaches every API client routed to that node's OpenAI-compatible server, not only admins; it carries only operator-declared, checked values and the keyed digest.",
+  "Between os.Stat and os.Open a run file could be swapped for a FIFO by someone who can write its folder (the operator's own domain); the open would then block that start of the child. Not mitigated with O_NONBLOCK.",
+  "No live node, llama.cpp/vLLM server or real agent identity was used; the server and agent are fakes or test helpers (synthetic data only).",
+  "The web UI line was not checked in a browser; it is built from text nodes like the neighbouring ollama_env line.",
+  "ADR-0172 is the next free number on main when this PR is opened; another open PR may hold 0170 too, and whichever is merged later renumbers its ADR when it merges origin/main (that changes the digest and needs a re-review)."
  ]
 }
