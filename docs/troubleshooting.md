@@ -37,7 +37,7 @@ What the router itself considers wrong is listed on the start page of the web UI
 | **400** with a plain-text reason | No tier of the role has a capability from `routing.require`. |
 | **400** `context_too_large` | The role has [context fit](configuration.md#roles-and-tiers) on and no tier it may use can hold the prompt plus the answer's reserve; the text names the numbers. Shorten or compact the history, raise or drop a `num_ctx` the client sends itself (it caps the local tiers), or give the role a tier with a larger context. |
 | **404** | Unknown role or model, or a concrete cloud model name (only callable through roles). |
-| **503** with a reason code | No capacity: no node online, `gpu_busy`, `vram_full`, `memory_pressure` (`Retry-After` 60 s), `server_busy` (`Retry-After` 30 s), queue full (`max_queue`) or waiting budget exceeded. Anthropic clients get **529** `overloaded_error` instead. |
+| **503** with a reason code | No capacity: no node online, `gpu_busy`, `vram_full`, `memory_pressure` (`Retry-After` 60 s), `server_busy` and `server_starting` (`Retry-After` 30 s), queue full (`max_queue`) or waiting budget exceeded. Anthropic clients get **529** `overloaded_error` instead. |
 | **424** `rerank_unavailable` | No node can rerank right now ([reference.md](reference.md#optional-rerank-endpoint)). |
 | **501** on `/v1/embeddings` | The model is a chat model; embeddings need an embedding model on the node. |
 

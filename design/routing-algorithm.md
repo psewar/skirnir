@@ -343,6 +343,38 @@ _route_inner loop:
     metric skirnir_answer_retry_total{role, reason, result}
 ```
 
+### Holding an OpenAI-compatible server (router 0.59.0, ADR-0170)
+
+A hold stops the node's OpenAI-compatible server so that its standby Ollama serves. While the server is held, the
+agent keeps listing the models it last saw the server answer with. A role's tier and a concrete name both find the node
+through that list and release the server (`releases_server_for`, `ensure_loaded`). A hold therefore waits for two
+things: answers running on the server, which the hold would break off (ADR-0036), and a server that is still starting,
+whose models the agent may not have seen yet (ADR-0170). Why: [ADR-0170](../docs/adr/0170-no-hold-while-the-openai-compatible-server-is-starting.md).
+
+```
+openai_node.hold_waits_for(node):
+    agent reports upstream_state starting    -> starting
+    node.server_inflight() > 0               -> answering      # requests waiting to switch do not count
+    else                                     -> None
+
+openai_node.order(node, "hold", reason):     # every hold goes through here: standby switch, busy safety net, window
+    agent cannot release or no tunnel        -> False
+    server starting                          -> False, log "no upstream-hold while the server is starting"
+    else send {"t": "upstream-hold"}, journal upstream_hold
+
+_route_inner, before dispatching a pick that needs Node.standby_switch(model):
+    proxy.switch_wait(node, tier, admission deadline, role, request id):
+        hold_waits_for None                  -> go ahead
+        journal wait_server_start (starting) or wait_server_gap (answering, with inflight)
+        wait_until_holdable(node, deadline) True -> go ahead
+        deadline or offline, still starting  -> 503 server_starting, Retry-After 30, blockers [{node, model, waited_s}]
+        else                                 -> 503 server_busy, Retry-After 30, blockers [{node, model, inflight, waited_s}]
+
+openai_node.ensure_standby(node, model, timeout):   # in the dispatch, after switch_wait
+    wait_until_holdable(node, now + timeout) False -> False (next candidate), no hold
+    order hold, then wait until the standby serves with the model listed
+```
+
 Weitere Endpunkte:
 ```
 GET  /api/tags     -> eine Zeile pro Rolle (exposed_as), Größe/Details vom ersten Tier

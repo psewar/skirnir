@@ -103,16 +103,11 @@ async def _route_inner(request, path, body, shape, err):
                 return _retry_done(req, role, answer_check.NO_TIER, first.response)
             return err(pick.status, pick.message, getattr(pick, "why", None))
         tier_idx, tier, ctx, node = pick
-        if not node.is_cloud and node.standby_switch(tier["model"]) and node.server_inflight():
-            # 0.16.4: the switch holds the server, which breaks off its running answers - wait for a gap between them
-            # (an agent's tool calls leave some), at most until the admission deadline
-            t_wait = time.time()
-            state.remember({"event": "wait_server_gap", "role": role["name"], "node": node.name, "model": tier["model"],
-                            "inflight": node.server_inflight(), "request_id": req.request_id})
-            if not await openai_node.wait_for_server_gap(node, acquire.deadline_at):
+        if not node.is_cloud and node.standby_switch(tier["model"]):
+            why = await switch_wait(node, tier, acquire.deadline_at, role["name"], req.request_id)
+            if why is not None:
                 if first is not None:
                     return _retry_done(req, role, answer_check.NO_TIER, first.response)
-                why = scheduler.server_busy(node, tier, time.time() - t_wait)
                 return err(503, f"no node available for model '{name}': {why['detail']}", why)
         result = await dispatch(request, path, body, role, tier, ctx, node, tier_idx, shape, req)
         if isinstance(result, Problem):   # managed turn could not be fitted to this tier
@@ -128,6 +123,28 @@ async def _route_inner(request, path, body, shape, err):
                 ops.maybe_shadow(role, body, node, req)   # Stage 6: shadow run after the response, client notices nothing
             return result
         # None = error before the first byte -> next candidate
+
+
+async def switch_wait(node, tier, deadline, role_name, request_id):
+    """Before a request switches `node` to its standby Ollama (Node.standby_switch), which holds the OpenAI-compatible
+    server: wait at most until `deadline` (the admission deadline) for what keeps the hold back (openai_node.hold_waits_for).
+    0.16.4 (ADR-0036): answers running on the server, which the hold would break off; an agent's tool calls leave gaps.
+    0.59.0 (ADR-0170): a server still starting, whose models the agent may not know yet; held now, no request could release
+    it again. None = the switch may go ahead, else the 503 verdict (server_starting or server_busy)."""
+    waits_for = openai_node.hold_waits_for(node)
+    if waits_for is None:
+        return None
+    t_wait = time.time()
+    entry = {"event": "wait_server_start" if waits_for == openai_node.STARTING else "wait_server_gap", "role": role_name,
+             "node": node.name, "model": tier["model"], "request_id": request_id}
+    if waits_for == openai_node.ANSWERING:
+        entry["inflight"] = node.server_inflight()
+    state.remember(entry)
+    if await openai_node.wait_until_holdable(node, deadline):
+        return None
+    if openai_node.hold_waits_for(node) == openai_node.STARTING:
+        return scheduler.server_starting(node, tier, time.time() - t_wait)
+    return scheduler.server_busy(node, tier, time.time() - t_wait)
 
 
 def _begin_retry(acquire, req, code, tier_idx, tier, node):
