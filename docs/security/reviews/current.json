@@ -1,22 +1,73 @@
 {
  "schema_version": 1,
  "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "8f299f3980306e947515b28a52b0a070309bf2e6",
- "change_digest": "d872ad6031a13f77eeb72622393e4b2209525e8eb5deeb26b652f41f6b26e0ba",
+ "reviewer": "Claude Code (Fable 5.2) repository security review",
+ "base_sha": "631639166379a5bc0a71439b5c6a5e8ae5395971",
+ "change_digest": "4198e11797755ba857e327f250a02d80ec94235a0fb92b73dbc2bf4d3eac30c7",
  "reviewed_paths": [
   "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "design/portability.md",
+  "docs/adr/0180-a-secret-store-that-is-not-ready-is-a-state-of-its-own-and-the-timer-retries-it.md",
+  "docs/adr/README.md",
+  "docs/install-router.de.md",
+  "docs/install-router.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
+  "router/render-env.sh",
+  "router/skirnir-router-secrets-refresh.service",
+  "router/skirnir-router-secrets.service",
+  "router/skirnir_router/common.py",
+  "test/selftest_render_env.py",
+  "test/unit_hardening/inside.sh",
+  "router/skirnir-router-secrets.timer",
+  "router/skirnir-router.service",
+  "router/install.sh",
+  "deploy/deploy.py",
+  "monitoring/render-monitoring.sh",
+  "test/selftest_privilege_paths.py",
+  "test/unit_hardening_check.sh",
+  "docs/adr/0104-the-secrets-renderer-checks-its-source-and-renders-every-key-on-its-own.md",
+  "docs/security/threat-model.md"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.63.1 / agent 0.41.0 (tag v0.68.1): the two changelog rows written as 'vX (unreleased)' (v0.68.0, v0.68.1) take the table's link form like every earlier row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only public release URLs of this repository.",
+ "risk_ids": [
+  "TM-14"
+ ],
+ "boundaries": [
+  "B8",
+  "B9"
+ ],
+ "summary": "Router 0.63.2 (ADR-0180, proposed): the root secrets renderer render-env.sh gets the final state not-ready (the secret store gave no answer or a 5xx status, at the login or at the fetch of a name) and ends it with exit code 75; every other state still ends with 0. skirnir-router-secrets.service counts 75 as success, skirnir-router-secrets-refresh.service retries on failure every 30 s, at most 40 starts an hour, with exit code 1 excluded. Traced: every path to finish() in render-env.sh, the two callers of the script besides the units (deploy.py runs it with ';' and reads neither exit code nor state line; install.sh only copies it), the router unit's Wants/After on the secrets unit, and the timer. What was checked: (1) the new state is chosen from the HTTP status code alone (curl's %{http_code}, patterns 000 and 5xx), no message text is parsed and nothing from the store's answer is executed or printed; the new output lines name only secret names, the status and the configured store address, as the existing lines do. (2) No write path changes: not-ready leaves secrets.env untouched before the temporary file is created, so the rename, group and mode handling of ADR-0086 and the refusal of values with a line break are as before. (3) Both units keep every hardening option of ADR-0073 (the self-test now compares the full list); no option, user, path or capability is added. (4) The retry is bounded by systemd (StartLimitBurst=40 in 3600 s), so a store that answers 5xx forever, or somebody who can block the path to it, causes at most 40 runs an hour, each one login request with the client secret sent through stdin to the configured address, instead of one a day; the unit then ends as failed. That is more of the same traffic to the same configured endpoint, no new destination and no new data. (5) The router is restarted by the refresh unit only after a run that wrote a changed file, and a run that got through ends the retries, so the retry adds no restart loop: at most one restart per timer run, as before. (6) The router start does not wait for the store and does not fail on it: with the store away the unit in front of the start succeeds and the router starts with the file it has, which is what exit code 0 gave before. No finding.",
  "findings": [],
  "tests": [
   {
+   "command": "python3 test/selftest_render_env.py",
+   "result": "passed",
+   "evidence": "Linux (WSL, bash, curl, jq): 19 tests OK. Against the script and units of origin/main the 7 new checks fail (not-ready for no answer, login 500/503, one name 500; exit code; unit settings). On Windows the 3 unit-file tests pass and the 16 script tests are skipped (no jq)."
+  },
+  {
+   "command": "python3 test/selftest_privilege_paths.py",
+   "result": "passed",
+   "evidence": "Linux (WSL): all passed, including the hardening lines of both secrets units and the renderer cases."
+  },
+  {
+   "command": "python3 test/selftest_install.py",
+   "result": "passed",
+   "evidence": "Linux (WSL): 5 tests OK."
+  },
+  {
+   "command": "bash test/unit_hardening_check.sh --engine podman",
+   "result": "passed",
+   "evidence": "Rootful Podman, Debian 13 image with systemd 257: STATE: passed. New lines: the secrets unit with a store that gives no answer ends '0 success 75 STATE: not-ready', the router restarts (active, 200), the timer's unit is left 'activating auto-restart'."
+  },
+  {
+   "command": "systemd-analyze verify on throwaway unit files (Debian 12 with systemd 252, Debian 13 with systemd 257)",
+   "result": "passed",
+   "evidence": "Restart=on-failure with RestartPreventExitStatus=1 for Type=oneshot loads on 252; RestartForceExitStatus= for Type=oneshot is refused by 252 and accepted by 257. With transient user units on systemd 259: exit 75 is retried until the command succeeds, exit 1 is not retried, StartLimitBurst ends the retries, SuccessExitStatus=75 makes 75 a success."
+  },
+  {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "0 findings, run on the staged change and again after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -25,6 +76,10 @@
   }
  ],
  "limitations": [
-  "Scope is two table cells of CHANGELOG.md; nothing else was reviewed for this change."
+  "The retry was observed under systemd up to its first scheduled restart (unit hardening check) and with transient units that take the same settings; a full sequence on an installed router with a real secret store that comes up later was not run.",
+  "The end-to-end suite (test/run_tests.py) was not run: the change touches no router Python code besides the version number.",
+  "bash test/smoke_container.sh (rootful Podman in WSL) ended as STATE: failed with one failure, '/api/version on published port' (the host could not connect to the published port), while every other check passed, including the health check inside the container with router 0.63.2. An exported copy of origin/main fails the same single check in the same environment, so it is taken as a limit of that environment, not as a result of this change; the image has no secrets renderer.",
+  "Exit codes of render-env.sh other than 0, 1 and 75 (a failing command under set -e with such a status) are retried as well, up to the start limit; ADR-0180 names this.",
+  "A script outside the repository that calls render-env.sh and treats every non-zero exit code as an error was not and cannot be checked here."
  ]
 }

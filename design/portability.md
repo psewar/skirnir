@@ -57,7 +57,12 @@ Small, low-risk PRs, each with its own ADR where it decided something. All of th
   the Windows event-source check no longer reads error text (agent 0.36.0);
 * done: the secrets renderer checks its source and renders every key on its own, without depending on MQTT; MQTT is
   optional in `install.sh` (`--without-mqtt`)
-  ([ADR-0104](../docs/adr/0104-the-secrets-renderer-checks-its-source-and-renders-every-key-on-its-own.md));
+  ([ADR-0104](../docs/adr/0104-the-secrets-renderer-checks-its-source-and-renders-every-key-on-its-own.md)).
+  Later refined: a secret store that gives no answer or a 5xx status is a state of its own (`STATE: not-ready`, exit
+  code 75). The unit in front of the router start counts it as success, so the router starts with the `secrets.env`
+  it has; the timer's unit tries again every 30 s, at most 40 times an hour, which covers a secret store that starts
+  after the router host
+  ([ADR-0180](../docs/adr/0180-a-secret-store-that-is-not-ready-is-a-state-of-its-own-and-the-timer-retries-it.md));
 * done: locale-neutral router: currency-neutral cost keys ([ADR-0105](../docs/adr/0105-currency-neutral-cost-keys.md)) and
   language-dependent defaults such as the benchmark prompt in the configuration
   ([ADR-0106](../docs/adr/0106-language-dependent-defaults-live-in-the-configuration.md));
