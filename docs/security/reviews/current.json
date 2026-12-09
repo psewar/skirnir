@@ -2,17 +2,23 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "8f299f3980306e947515b28a52b0a070309bf2e6",
- "change_digest": "d872ad6031a13f77eeb72622393e4b2209525e8eb5deeb26b652f41f6b26e0ba",
+ "base_sha": "631639166379a5bc0a71439b5c6a5e8ae5395971",
+ "change_digest": "c902e09f7bf73f20c9281ce94b591ab122c47892583583374bf95b8f65a0bd24",
  "reviewed_paths": [
-  "CHANGELOG.md",
+  "docs/adr/0159-a-new-ram-spill-after-an-ollama-version-change-holds-the-rollout.md",
+  "docs/adr/README.md",
   "docs/security/reviews/current.json"
  ],
  "risk_ids": [],
  "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.63.1 / agent 0.41.0 (tag v0.68.1): the two changelog rows written as 'vX (unreleased)' (v0.68.0, v0.68.1) take the table's link form like every earlier row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only public release URLs of this repository.",
+ "summary": "Documentation only: ADR-0159 (a new RAM spill after an Ollama version change holds the rollout) changes its status from proposed to accepted after the maintainer's decision to keep the gate on by default (modes.ollama_update.spill_gate_gib 0.5 GiB, as already merged in router 0.48.0); the decision-makers line records the date and that choice, and the ADR index row is regenerated. The ADR body, code, configuration, workflows, dependencies and review tooling are unchanged, so no trust boundary is touched. The added lines name no host, address or person.",
  "findings": [],
  "tests": [
+  {
+   "command": "python test/check_adr_index.py",
+   "result": "passed",
+   "evidence": "ADR index ok: 179 ADRs, row 0159 shows accepted."
+  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
@@ -25,6 +31,6 @@
   }
  ],
  "limitations": [
-  "Scope is two table cells of CHANGELOG.md; nothing else was reviewed for this change."
+  "Scope is the ADR's front matter and its index row; nothing else was reviewed for this change."
  ]
 }
