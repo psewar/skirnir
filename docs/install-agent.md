@@ -144,7 +144,7 @@ folders outside the agent's data folder, modify only on the child's own folder i
 creates that folder itself before the first start, readable for nobody but the system and the administrators (LOCAL
 SERVICE may only list it), and refuses children with data there if anyone else can change it - remove it then, the agent
 creates it anew. To keep it on another drive, for example the models on a second NVMe, name it with the top-level key
-`children_data_dir: 'G:\skirnir-agent-children'` (agent 0.42.0, ADR-0180): the agent treats it exactly like the default
+`children_data_dir: 'G:\skirnir-agent-children'` (agent 0.42.0, ADR-0181): the agent treats it exactly like the default
 (creates it protected, refuses it while others can change it), and the configuration check refuses drive roots, network
 paths, system folders and any folder that overlaps the agent's data folder. Delete on a drive's root folder (data drives
 grant it to `Authenticated Users`) does not count against a folder below it. To move existing data there: stop the

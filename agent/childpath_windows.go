@@ -51,7 +51,7 @@ func sidName(sid *windows.SID) string {
 
 // exposureMaskFor: the rights that count for kind on path. A volume's root folder can be neither deleted nor renamed, so
 // delete on it moves nothing below it; data drives Windows formats grant Authenticated Users modify on their root, and
-// without this every folder on such a drive would count as changeable by others (ADR-0180). Delete-child, permissions,
+// without this every folder on such a drive would count as changeable by others (ADR-0181). Delete-child, permissions,
 // owner and full control on the root still count.
 func exposureMaskFor(path string, kind exposureKind) uint32 {
 	mask := exposureMask[kind]

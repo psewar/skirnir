@@ -22,7 +22,7 @@
   "agent/ollamaenv_test.go",
   "agent/supervisor.go",
   "agent/upstreamprofile_test.go",
-  "docs/adr/0180-the-childrens-data-folder-can-live-on-another-drive.md",
+  "docs/adr/0181-the-childrens-data-folder-can-live-on-another-drive.md",
   "docs/adr/README.md",
   "docs/install-agent.de.md",
   "docs/install-agent.md",
@@ -32,10 +32,10 @@
  ],
  "risk_ids": ["TM-14"],
  "boundaries": ["B8"],
- "summary": "Agent 0.42.0 (Windows): the new key children_data_dir names the children's data folder (ADR-0091) when it should live elsewhere, e.g. on a second drive; ADR-0180 (proposed). The agent passes one childDirs value (agent data folder, children's data folder) to every place that used the derived folder: access planning, grants, the protected creation and check of the folder (ensureChildRoot), move_to hints, check-config. The named folder gets exactly the protection of the default: created by the LocalSystem agent with the protected SDDL, refused while its owner or anyone besides system/administrators/TrustedInstaller can change it or a folder above, links refused. The configuration is read from the agent's folder, which only administrators can change, so the key is not reachable by a child or a user. Validation refuses relative and network paths, drive roots, '.'/'..' parts, folders in or equal to Windows, Program Files, Program Files (x86), Users, ProgramData itself, and any overlap with the agent's data folder (configuration, keys), and the key on non-Windows platforms. Second change: the ancestor check (pathExposure with exposeAncestor, used for children's program folders under ADR-0085 and for the children's data folder) no longer counts DELETE on a volume's root folder; NTFS volume roots cannot be deleted or renamed, so that right cannot redirect anything below. FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER and GENERIC_ALL on the root still count, as does DELETE on every non-root ancestor and on the checked folder itself. A volume mounted in a folder is not a root by this test and stays fully checked. Default behaviour and existing configurations are unchanged.",
+ "summary": "Agent 0.42.0 (Windows): the new key children_data_dir names the children's data folder (ADR-0091) when it should live elsewhere, e.g. on a second drive; ADR-0181 (proposed). The agent passes one childDirs value (agent data folder, children's data folder) to every place that used the derived folder: access planning, grants, the protected creation and check of the folder (ensureChildRoot), move_to hints, check-config. The named folder gets exactly the protection of the default: created by the LocalSystem agent with the protected SDDL, refused while its owner or anyone besides system/administrators/TrustedInstaller can change it or a folder above, links refused. The configuration is read from the agent's folder, which only administrators can change, so the key is not reachable by a child or a user. Validation refuses relative and network paths, drive roots, '.'/'..' parts, folders in or equal to Windows, Program Files, Program Files (x86), Users, ProgramData itself, and any overlap with the agent's data folder (configuration, keys), and the key on non-Windows platforms. Second change: the ancestor check (pathExposure with exposeAncestor, used for children's program folders under ADR-0085 and for the children's data folder) no longer counts DELETE on a volume's root folder; NTFS volume roots cannot be deleted or renamed, so that right cannot redirect anything below. FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER and GENERIC_ALL on the root still count, as does DELETE on every non-root ancestor and on the checked folder itself. A volume mounted in a folder is not a root by this test and stays fully checked. Default behaviour and existing configurations are unchanged.",
  "findings": [
   {
-   "id": "SR-0180-1",
+   "id": "SR-0181-1",
    "disposition": "fixed",
    "evidence": "First draft refused only exact system folders; children_data_dir inside C:\\Windows or C:\\Program Files would have let the agent grant LOCAL SERVICE modify on a first-level folder there. Reaching it needs an administrator to write the configuration, so this is defence in depth.",
    "resolution": "validateChildrenDataDir refuses any folder in or equal to Windows, Program Files, Program Files (x86) and Users; rejected cases in TestValidateChildrenDataDir."

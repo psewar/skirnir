@@ -151,7 +151,7 @@ angehängtem `-children`). Diesen Ordner legt der Agent vor dem ersten Start sel
 Administratoren (LOCAL SERVICE darf ihn nur auflisten), und lehnt Kinder mit Daten darin ab, wenn jemand anderes ihn
 ändern kann - dann den Ordner löschen, der Agent legt ihn neu an. Soll er auf einem anderen Laufwerk liegen, etwa die Modelle auf einer
 zweiten NVMe, nennt ihn der Schlüssel `children_data_dir: 'G:\skirnir-agent-children'` auf oberster Ebene (Agent 0.42.0,
-ADR-0180): Der Agent behandelt ihn genau wie den Standardordner (legt ihn geschützt an, lehnt ihn ab, solange andere ihn
+ADR-0181): Der Agent behandelt ihn genau wie den Standardordner (legt ihn geschützt an, lehnt ihn ab, solange andere ihn
 ändern können), und die Konfigurationsprüfung lehnt Laufwerkswurzeln, Netzwerkpfade, Systemordner und jeden Ordner ab,
 der sich mit dem Datenordner des Agenten überschneidet. Löschen auf dem Wurzelordner eines Laufwerks (Datenlaufwerke
 geben es `Authentifizierte Benutzer`) zählt nicht gegen einen Ordner darunter. Vorhandene Daten dorthin umziehen: Dienst

@@ -357,15 +357,22 @@ router then does not wait but answers 503 at once. Configuration: [configuration
 `render-env.sh` renders `secrets.env` before every router start (`skirnir-router-secrets.service`) and, with the optional
 timer, daily (`skirnir-router-secrets-refresh.service`, restarts the router when the file changed). Its output is in the
 journal: `journalctl -u skirnir-router-secrets -u skirnir-router-secrets-refresh`. Every run ends with a state line
-([install-router.md](install-router.md#secrets), ADR-0104):
+([install-router.md](install-router.md#secrets), ADR-0104, ADR-0180):
 
 | State | Meaning | Next step |
 |---|---|---|
 | `STATE: written` | The file was replaced; the line before names how many of the names were present. | None. Names reported as `missing in the source` are simply not in the file. |
 | `STATE: unchanged` | Same content as before. | None. |
-| `STATE: kept` | The existing file stays: the source is not ready (`secret store not reachable`, `refused the login (HTTP ...)`, `SECRET_FILE ... missing`), a name could not be fetched (`fetch failed (...)`; nothing is dropped because of a transient fault), or the source holds none of the names. | Fix what the line above names; the next run or `systemctl start skirnir-router-secrets` renders again. To empty the file on purpose, delete it by hand. |
+| `STATE: kept` | The existing file stays: the secret store refused the login or answered it with another status below 500 (`refused the login (HTTP ...)`), `SECRET_FILE` is missing, a name could not be fetched for a reason a new attempt does not change (`fetch failed (HTTP 4xx)`, a 200 without a value), or the source holds none of the names. | Fix what the line above names; the next run or `systemctl start skirnir-router-secrets` renders again. To empty the file on purpose, delete it by hand. |
+| `STATE: not-ready` | The existing file stays: the secret store gave no answer (`secret store not reachable`) or answered with a 5xx status, at the login or for a name (`secret store not ready ...`; nothing is dropped because of a transient fault). Typical for a secret store that starts after the router host. The run ends with exit code 75; every other state ends with 0. | None at first: the timer's unit tries again every 30 s, at most 40 times an hour; then the run counts as failed (`systemctl status skirnir-router-secrets-refresh`), and the next timer run starts anew. If it stays, check the store and `SECRET_STORE_DOMAIN`. |
 | `STATE: not-configured` | No `render-env.conf`: `secrets.env` is maintained by hand. | None, or set up a source. |
 | `STATE: refused` | `render-env.conf`, `SECRET_STORE_AUTH_FILE` or `SECRET_FILE` failed a check (owner, mode, a path the router may write), the configuration is incomplete, or `SECRET_SOURCE` is unknown. | Fix the file the line above names. |
+
+The two units treat `not-ready` differently (ADR-0180). `skirnir-router-secrets.service`, which runs before the router
+starts, counts exit code 75 as success (`SuccessExitStatus=75`) and never retries: the router starts at once with the
+`secrets.env` it has. `skirnir-router-secrets-refresh.service`, which the timer starts 40 s after boot and daily, retries
+(`Restart=on-failure`, `RestartSec=30`, `StartLimitBurst=40` in `StartLimitIntervalSec=3600`) and restarts the router
+once a run wrote a changed file. Without the timer nothing retries.
 
 A value with a line break is never written (it would start a further variable in the router unit's environment); the name
 is reported and skipped. No secret value appears in the output.

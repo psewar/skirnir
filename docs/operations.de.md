@@ -384,15 +384,23 @@ Art: `wake_no_mac`, `wake_send_failed`, `wake_unknown_waker`, `wake_secret_missi
 `render-env.sh` rendert `secrets.env` vor jedem Start des Routers (`skirnir-router-secrets.service`) und mit dem optionalen
 Timer täglich (`skirnir-router-secrets-refresh.service`, startet den Router neu, wenn sich die Datei geändert hat). Seine
 Ausgabe steht im Journal: `journalctl -u skirnir-router-secrets -u skirnir-router-secrets-refresh`. Jeder Lauf endet mit einer
-Zustandszeile ([install-router.de.md](install-router.de.md#secrets), ADR-0104):
+Zustandszeile ([install-router.de.md](install-router.de.md#secrets), ADR-0104, ADR-0180):
 
 | Zustand | Bedeutung | Nächster Schritt |
 |---|---|---|
 | `STATE: written` | Die Datei wurde ersetzt; die Zeile davor nennt, wie viele der Namen vorhanden waren. | Keiner. Als `missing in the source` gemeldete Namen stehen einfach nicht in der Datei. |
 | `STATE: unchanged` | Gleicher Inhalt wie bisher. | Keiner. |
-| `STATE: kept` | Die bestehende Datei bleibt: Die Quelle ist nicht bereit (`secret store not reachable`, `refused the login (HTTP ...)`, `SECRET_FILE ... missing`), ein Name liess sich nicht abrufen (`fetch failed (...)`; ein vorübergehender Fehler lässt nichts wegfallen), oder die Quelle enthält keinen der Namen. | Beheben, was die Zeile davor nennt; der nächste Lauf oder `systemctl start skirnir-router-secrets` rendert erneut. Um die Datei bewusst zu leeren, sie von Hand löschen. |
+| `STATE: kept` | Die bestehende Datei bleibt: Der Secret-Store hat die Anmeldung abgelehnt oder mit einem anderen Status unter 500 beantwortet (`refused the login (HTTP ...)`), `SECRET_FILE` fehlt, ein Name liess sich aus einem Grund nicht abrufen, den ein neuer Versuch nicht ändert (`fetch failed (HTTP 4xx)`, ein 200 ohne Wert), oder die Quelle enthält keinen der Namen. | Beheben, was die Zeile davor nennt; der nächste Lauf oder `systemctl start skirnir-router-secrets` rendert erneut. Um die Datei bewusst zu leeren, sie von Hand löschen. |
+| `STATE: not-ready` | Die bestehende Datei bleibt: Der Secret-Store hat nicht geantwortet (`secret store not reachable`) oder mit einem 5xx-Status geantwortet, bei der Anmeldung oder für einen Namen (`secret store not ready ...`; ein vorübergehender Fehler lässt nichts wegfallen). Typisch für einen Secret-Store, der nach dem Router-Host startet. Der Lauf endet mit Exit-Code 75; jeder andere Zustand endet mit 0. | Zunächst keiner: Die Unit des Timers versucht es alle 30 s erneut, höchstens 40-mal je Stunde; danach gilt der Lauf als fehlgeschlagen (`systemctl status skirnir-router-secrets-refresh`), und der nächste Timer-Lauf beginnt von vorn. Bleibt es dabei, den Store und `SECRET_STORE_DOMAIN` prüfen. |
 | `STATE: not-configured` | Keine `render-env.conf`: `secrets.env` wird von Hand gepflegt. | Keiner, oder eine Quelle einrichten. |
 | `STATE: refused` | `render-env.conf`, `SECRET_STORE_AUTH_FILE` oder `SECRET_FILE` hat eine Prüfung nicht bestanden (Besitzer, Modus, ein Pfad, den der Router schreiben darf), die Konfiguration ist unvollständig, oder `SECRET_SOURCE` ist unbekannt. | Die Datei beheben, die die Zeile davor nennt. |
+
+Die beiden Units behandeln `not-ready` verschieden (ADR-0180). `skirnir-router-secrets.service`, die vor dem Start des
+Routers läuft, wertet Exit-Code 75 als Erfolg (`SuccessExitStatus=75`) und versucht nie erneut: Der Router startet sofort
+mit der `secrets.env`, die er hat. `skirnir-router-secrets-refresh.service`, die der Timer 40 s nach dem Booten und täglich
+startet, versucht es erneut (`Restart=on-failure`, `RestartSec=30`, `StartLimitBurst=40` in `StartLimitIntervalSec=3600`)
+und startet den Router neu, sobald ein Lauf eine geänderte Datei geschrieben hat. Ohne den Timer gibt es keinen neuen
+Versuch.
 
 Ein Wert mit Zeilenumbruch wird nie geschrieben (er würde eine weitere Variable in der Umgebung der Router-Unit beginnen);
 der Name wird gemeldet und übersprungen. Kein Secret-Wert erscheint in der Ausgabe.

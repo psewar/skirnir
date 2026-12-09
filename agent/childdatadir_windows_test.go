@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// ADR-0180: with children_data_dir the child's own folders are in that folder; data still in the agent's folder names it as
+// ADR-0181: with children_data_dir the child's own folders are in that folder; data still in the agent's folder names it as
 // the place it belongs, and the default folder next to the agent's is an ordinary path (read only).
 func TestChildAccessPlanOtherChildrenRoot(t *testing.T) {
 	base := t.TempDir()
@@ -33,7 +33,7 @@ func TestChildAccessPlanOtherChildrenRoot(t *testing.T) {
 	}
 }
 
-// ADR-0180: delete on a volume's root does not count for a folder below it (the root cannot be deleted or renamed); delete
+// ADR-0181: delete on a volume's root does not count for a folder below it (the root cannot be deleted or renamed); delete
 // on any other folder above, and delete-child or permissions on the root, still do.
 func TestExposureMaskForVolumeRoot(t *testing.T) {
 	if m := exposureMaskFor(`G:\`, exposeAncestor); m&accessDelete != 0 || m&fileDeleteChild == 0 || m&accessWriteDAC == 0 {

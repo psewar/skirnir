@@ -12,18 +12,25 @@
 # Steps: (1) the source is ready - checked on its own and reported as a fact (store: the answer to the login; file: the
 # file checks); (2) every name is fetched on its own: present, missing or failed; (3) every present name is rendered.
 # MQTT_PASSWORD is one optional name like the others. A failed fetch, or a source that holds none of the names, keeps the
-# existing file, so a transient fault never drops a secret.
+# existing file, so a transient fault never drops a secret. A secret store that gives no answer or answers with a 5xx status
+# (at the login or at a fetch) is "not ready": the file is kept as well, and the run ends with exit code 75, so that the
+# timer's unit tries again soon (ADR-0180).
 # secrets.env (root:skirnir-router 0640, ADR-0086) is the EnvironmentFile of skirnir-router.service; the router also reads
 # it raw (mqtt.password_file, a provider's secrets_file). Its folder belongs to root, so this root script follows no link
 # the router could have placed.
-# The last line is always STATE: written | unchanged | kept | not-configured | refused.
+# The last line is always STATE: written | unchanged | kept | not-ready | not-configured | refused.
+# Exit code: 75 (EX_TEMPFAIL) for not-ready, 0 for every other state.
 #
 # Without an argument (dependency of skirnir-router.service): only render, never touch the router - otherwise systemd
 # deadlocks (the start waits for us, we would wait for its restart).
 # With --restart (daily timer): restart the router when secrets.env changed.
 set -e
 RESTART=0; [ "$1" = "--restart" ] && RESTART=1
-finish() { echo "STATE: $1"; exit 0; }
+# not-ready is the one state a new attempt soon can change, so it has its own exit code (ADR-0180):
+# skirnir-router-secrets.service counts it as success (the router starts with the file it has),
+# skirnir-router-secrets-refresh.service runs again.
+NOT_READY_EXIT=75
+finish() { echo "STATE: $1"; [ "$1" = not-ready ] && exit "$NOT_READY_EXIT"; exit 0; }
 # The access file is SOURCED AS ROOT. It lives outside every path the router service may write (ADR-0073): the router runs
 # as root without capabilities, so it can still rewrite root-owned files in /etc/skirnir-router; a timer that sourced a file
 # from there would run the router's code with full root. The checks below refuse instead of sourcing.
@@ -88,7 +95,7 @@ set +f
 is_key() { case " $KEYS " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # --- step 1: the source is ready (a fact of its own, never inferred from a missing value) -------------------------------
-# Each source defines fetch NAME, which sets FOUND (present | missing | failed), VALUE and DETAIL.
+# Each source defines fetch NAME, which sets FOUND (present | missing | not-ready | failed), VALUE and DETAIL.
 case "$SECRET_SOURCE" in
   store)
     if [ -n "$SECRET_STORE_AUTH_FILE" ]; then
@@ -99,14 +106,16 @@ case "$SECRET_SOURCE" in
       || { echo "render-env.conf incomplete for SECRET_SOURCE=store (SECRET_STORE_DOMAIN, SECRET_STORE_CLIENT_ID, SECRET_STORE_CLIENT_SECRET, PROJECT_ID) - nothing rendered"; finish refused; }
     ENVIRONMENT=${ENVIRONMENT:-prod}
     # The login body goes through stdin (-d @-) and the token through stdin as a header (-H @-), so neither the client
-    # secret nor the token appears in the process list. The HTTP status is the reachability fact: no answer, refused, ready.
+    # secret nor the token appears in the process list. The HTTP status is the reachability fact: no answer or 5xx (not
+    # ready, a new attempt can change it), refused, ready.
     RESP=$(printf '{"clientId":"%s","clientSecret":"%s"}' "$SECRET_STORE_CLIENT_ID" "$SECRET_STORE_CLIENT_SECRET" \
            | curl -s -m 15 -w '\n%{http_code}' "$SECRET_STORE_DOMAIN/api/v1/auth/universal-auth/login" \
                   -H 'Content-Type: application/json' -d @-) || RESP=$'\n000'
     CODE=${RESP##*$'\n'}
     case "$CODE" in
       200) T=$(printf '%s' "${RESP%$'\n'*}" | jq -er '.accessToken | strings' 2>/dev/null) || T="" ;;
-      000) echo "source: secret store not reachable (no answer from $SECRET_STORE_DOMAIN within 15 s) - keeping the existing $OUT"; finish kept ;;
+      000) echo "source: secret store not reachable (no answer from $SECRET_STORE_DOMAIN within 15 s) - keeping the existing $OUT"; finish not-ready ;;
+      5[0-9][0-9]) echo "source: secret store not ready (it answered the login with HTTP $CODE) - keeping the existing $OUT"; finish not-ready ;;
       400|401|403) echo "source: secret store refused the login (HTTP $CODE; check the client id and secret) - keeping the existing $OUT"; finish kept ;;
       *) echo "source: secret store answered the login with HTTP $CODE - keeping the existing $OUT"; finish kept ;;
     esac
@@ -124,7 +133,8 @@ case "$SECRET_SOURCE" in
         200) if VALUE=$(printf '%s' "${resp%$'\n'*}" | jq -er '.secret.secretValue | strings' 2>/dev/null); then FOUND=present
              else FOUND=failed; DETAIL="HTTP 200 without a secret value"; fi ;;
         404) FOUND=missing ;;
-        000) FOUND=failed; DETAIL="no answer" ;;
+        000) FOUND=not-ready; DETAIL="no answer" ;;
+        5[0-9][0-9]) FOUND=not-ready; DETAIL="HTTP $code" ;;
         *) FOUND=failed; DETAIL="HTTP $code" ;;
       esac
     }
@@ -167,11 +177,12 @@ esac
 
 # --- step 2: every name on its own ------------------------------------------------------------------------------------
 # A missing name is reported by name, never a value. An empty value counts as missing.
-LINES=""; PRESENT=0; FAILED=""; TOTAL=0
+LINES=""; PRESENT=0; FAILED=""; NOT_READY=""; TOTAL=0
 for K in $KEYS; do
   TOTAL=$((TOTAL + 1))
   fetch "$K"
   case "$FOUND" in
+    not-ready) echo "$K: fetch failed ($DETAIL)"; NOT_READY="$NOT_READY $K"; continue ;;
     failed) echo "$K: fetch failed ($DETAIL)"; FAILED="$FAILED $K"; continue ;;
     missing) echo "$K: missing in the source - not rendered"; continue ;;
   esac
@@ -180,6 +191,9 @@ for K in $KEYS; do
   LINES="$LINES$K=$VALUE"$'\n'
   PRESENT=$((PRESENT + 1))
 done
+# A name the store did not answer, or answered with 5xx, makes the run not-ready, also beside a failure of another kind:
+# a new attempt can still get further, and it ends as kept once only failures remain that an attempt does not change.
+[ -z "$NOT_READY" ] || { echo "secret store not ready for:$NOT_READY${FAILED:+ (fetch failed otherwise for:$FAILED)} - keeping the existing $OUT, so no secret is dropped"; finish not-ready; }
 [ -z "$FAILED" ] || { echo "fetch failed for:$FAILED - keeping the existing $OUT, so no secret is dropped"; finish kept; }
 [ "$PRESENT" -gt 0 ] || { echo "the source holds none of the $TOTAL names (check PROJECT_ID, ENVIRONMENT or SECRET_FILE) - keeping the existing $OUT"; finish kept; }
 

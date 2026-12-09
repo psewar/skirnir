@@ -26,7 +26,7 @@ type Config struct {
 	Health      struct{ Listen string } `yaml:"health"`
 	Logging     LogCfg
 	Children    []ChildSpec `yaml:"children"`
-	// ChildrenDataDir (Windows, agent 0.42.0, ADR-0180): the children's data folder when it is not next to the agent's
+	// ChildrenDataDir (Windows, agent 0.42.0, ADR-0181): the children's data folder when it is not next to the agent's
 	// (<data folder>-children, ADR-0091), e.g. on another drive for the models. Empty = the default.
 	ChildrenDataDir string `yaml:"children_data_dir"`
 	Install         InstallCfg
@@ -460,7 +460,7 @@ func mqttDefaults(m *MQTTCfg, node string) {
 }
 
 // childDirs: the agent's data folder (the configuration's folder, absolute) and the children's data folder (ADR-0091,
-// ADR-0180).
+// ADR-0181).
 func (c *Config) childDirs() childDirs {
 	data := filepath.Dir(c.path)
 	if abs, err := filepath.Abs(c.path); err == nil {

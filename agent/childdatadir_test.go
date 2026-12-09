@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ADR-0180: children_data_dir is Windows-only, a folder of its own on a local drive, apart from the agent's data folder.
+// ADR-0181: children_data_dir is Windows-only, a folder of its own on a local drive, apart from the agent's data folder.
 func TestValidateChildrenDataDir(t *testing.T) {
 	data := `C:\ProgramData\skirnir-agent`
 	ok := []string{"", `G:\skirnir-agent-children`, `g:\models\skirnir`, `C:\ProgramData\skirnir-agent-children`}

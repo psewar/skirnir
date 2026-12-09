@@ -73,7 +73,7 @@ func childDataRoot(dataDir string) string {
 }
 
 // childDirs: the agent's data folder (the configuration's folder) and the children's data folder (ADR-0091) - next to it
-// by default, elsewhere when children_data_dir names it (ADR-0180, e.g. on another drive for the models).
+// by default, elsewhere when children_data_dir names it (ADR-0181, e.g. on another drive for the models).
 type childDirs struct{ data, root string }
 
 func childDirsFor(dataDir, childrenDataDir string) childDirs {
@@ -84,7 +84,7 @@ func childDirsFor(dataDir, childrenDataDir string) childDirs {
 	return d
 }
 
-// validateChildrenDataDir (ADR-0180): children_data_dir is Windows-only, an absolute local folder that is neither a drive
+// validateChildrenDataDir (ADR-0181): children_data_dir is Windows-only, an absolute local folder that is neither a drive
 // root nor a system folder, and neither inside nor around the agent's data folder (configuration, keys). The agent creates
 // it with the same protected access as the default folder and refuses the children while it is open to others.
 func validateChildrenDataDir(dir, dataDir, goos string) error {
