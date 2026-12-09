@@ -2,8 +2,8 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "631639166379a5bc0a71439b5c6a5e8ae5395971",
- "change_digest": "c902e09f7bf73f20c9281ce94b591ab122c47892583583374bf95b8f65a0bd24",
+ "base_sha": "05e3971bcbfaf1ef57ce0036e97fc9317c5fd52f",
+ "change_digest": "6ce44705d316bc45f09f32ee393bfb0dd9ad6c03896f2ba5d80a3d782a0f8b57",
  "reviewed_paths": [
   "docs/adr/0159-a-new-ram-spill-after-an-ollama-version-change-holds-the-rollout.md",
   "docs/adr/README.md",
@@ -11,7 +11,7 @@
  ],
  "risk_ids": [],
  "boundaries": [],
- "summary": "Documentation only: ADR-0159 (a new RAM spill after an Ollama version change holds the rollout) changes its status from proposed to accepted after the maintainer's decision to keep the gate on by default (modes.ollama_update.spill_gate_gib 0.5 GiB, as already merged in router 0.48.0); the decision-makers line records the date and that choice, and the ADR index row is regenerated. The ADR body, code, configuration, workflows, dependencies and review tooling are unchanged, so no trust boundary is touched. The added lines name no host, address or person.",
+ "summary": "Documentation only: ADR-0159 (a new RAM spill after an Ollama version change holds the rollout) changes its status from proposed to accepted after the maintainer's decision to keep the gate on by default (modes.ollama_update.spill_gate_gib 0.5 GiB, as already merged in router 0.48.0); the decision-makers line records the date and that choice, and the ADR index row is regenerated. The ADR body, code, configuration, workflows, dependencies and review tooling are unchanged, so no trust boundary is touched. The added lines name no host, address or person. Renewed on 2026-12-09 after merging origin/main (only this record conflicted; the PR's own lines are unchanged and were re-read).",
  "findings": [],
  "tests": [
   {
