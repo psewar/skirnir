@@ -2,15 +2,15 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Fable 5.2) repository security review",
- "base_sha": "05e3971bcbfaf1ef57ce0036e97fc9317c5fd52f",
- "change_digest": "9a6780b6b8e07de358f01e909fb393c31be4f697feed5da1e66dfd5bee99ddb4",
+ "base_sha": "621dc6dffc2ea4c1e239785017705fa0369b3744",
+ "change_digest": "7920c4b3493bb149b8eb08665a543e9e42b257cda3aa03a1a69c6314efb871b3",
  "reviewed_paths": [
   "CHANGELOG.md",
   "docs/security/reviews/current.json"
  ],
  "risk_ids": [],
  "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.63.2 / agent 0.41.0 (tag v0.68.2): the changelog row written as 'v0.68.2 (unreleased)' takes the table's link form like every earlier row. No text of the row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added line names only a public release URL of this repository.",
+ "summary": "Documentation only, release preparation for router 0.63.2 / agent 0.41.0 (tag v0.68.2): the changelog row written as 'v0.68.2 (unreleased)' takes the table's link form like every earlier row. No text of the row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added line names only a public release URL of this repository. Renewed after merging origin/main (only this record conflicted; the change of this pull request is unchanged and was read again).",
  "findings": [],
  "tests": [
   {
