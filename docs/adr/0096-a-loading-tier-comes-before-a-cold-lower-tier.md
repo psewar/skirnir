@@ -6,7 +6,7 @@ decision-makers: operator
 
 # A loading tier comes before a cold lower tier
 
-> Source: the re-measurement of [ADR-0095](0095-a-loading-local-tier-comes-before-the-cloud.md) on 2026-11-16: five
+> Source: the re-measurement of [ADR-0095](0095-a-loading-local-tier-comes-before-the-cloud.md): five
 > voice-assistant questions sent 0/3/6/10/15 s after a node switched from an OpenAI-compatible server back to its Ollama.
 > Extends ADR-0095 from cloud tiers to cold local tiers.
 

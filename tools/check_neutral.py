@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+r"""Keeps the repository free of personal and site information (ADR-0182).
+
+    python tools/check_neutral.py                 every tracked or new (not ignored) file, and the messages of this
+                                                 branch's commits (origin/main..HEAD) when origin/main exists
+    python tools/check_neutral.py --text FILE...  any text, e.g. a commit message or a pull request description
+    python tools/check_neutral.py --commits REV   the messages of all commits in REV (e.g. origin/main..HEAD)
+
+Two kinds of rules:
+- Generic rules, here in the code: private and carrier-grade NAT addresses and global IPv6 addresses (examples use
+  192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32 or 3fff::/20), host names in URLs that are neither
+  placeholders (*.example, *.invalid, *.test, example.org) nor a public site in PUBLIC, e-mail addresses other than
+  GitHub's, placeholders and loopback (a version pin such as name@v1.2.3 is no address), paths outside the repository
+  (/mnt/<drive>/, /home/<user>/, a Windows user profile, \\wsl$\), the wording of an operations log ("first real", "at
+  home") and the date of a run or an observation ("on 2026-11-16 the node ..."). Dates of a proposal, acceptance,
+  decision or of reading a source stay allowed.
+- Site terms: names of people, host names, domains, devices and paths of one installation. They stay outside the
+  repository, because a list in here would give them away. Every *.txt file in $NEUTRAL_SITE_TERMS (files or
+  directories, separated by the platform's path separator), else in ~/.config/neutral/. One term per line, matched as
+  a whole word without regard to case; "re:<regex>" for a regular expression; "person:<name>" for a person (no
+  exception anywhere: decisions name a role such as "maintainer"). "#" starts a comment line; " # " after a term starts
+  a hint printed with each hit. Without a list the check refuses (exit 2) and says how to go on, or runs the generic
+  rules only with NEUTRAL_SITE_TERMS="none: <reason>"; the reason is printed with every run.
+
+Not matched, each with its reason in the code: the publishing account (from the Go module path in agent/go.mod) as
+"@account", as "account/" (URLs, merge commits) and in the copyright line of LICENSE; this project's own name;
+the words in ALLOWED_TERMS. SYNTHETIC files hold made-up user text, so the operations-log and date rules skip them.
+This file and its self-test are checked against site terms only. Exit 0 clean, 1 hits (file:line and what matched),
+2 no site list or the commits could not be read.
+"""
+
+import glob
+import ipaddress
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SELF = os.path.abspath(__file__)
+SELF_TEST = os.path.join(ROOT, "test", "selftest_check_neutral.py")  # its cases are what the rules look for
+GO_MOD = os.path.join(ROOT, "agent", "go.mod")
+
+PUBLIC = (
+    "adr.github.io",
+    "anthropic.com",
+    "api.eu.mistral.ai",
+    "api.openai.com",
+    "astral.sh",
+    "azure.microsoft.com",
+    "cabforum.org",
+    "ccadb.my.salesforce-sites.com",
+    "certum.eu",
+    "certum.pl",
+    "claude.com",
+    "docs.signpath.io",
+    "download.pytorch.org",
+    "github.com",
+    "github.io",
+    "hindsight.vectorize.io",
+    "json-schema.org",
+    "learn.microsoft.com",
+    "msrc.microsoft.com",
+    "pypi.org",
+    "python.org",
+    "semver.org",
+    "signpath.org",
+    "support.microsoft.com",
+)
+PLACEHOLDER_SUFFIXES = (".example", ".invalid", ".test", ".localhost", "example.org", "example.com", "example.net")
+# Site terms that are not site information in this repository. A word here is allowed wherever it appears; the reason
+# says why. The words are ordinary vocabulary or public products, so naming them reveals nothing about a site.
+ALLOWED_TERMS = {
+    "hermes": "public product: Hermes Agent and its Hindsight plugin are a supported client",
+    "wohnzimmer": "ordinary German room word in the synthetic training templates and privacy corpus",
+    "büro": "ordinary German room word in the synthetic training templates and privacy corpus",
+    "kinderzimmer": "ordinary German room word in the synthetic training templates and privacy corpus",
+}
+# Files of made-up user text (decision training data, privacy test corpus): a prompt such as "Wann ist Lea zu Hause?"
+# is test input, not an operations log. Every other rule still applies to them.
+SYNTHETIC = ("decision-eval/data/", "decision-embed/privacy/data/", "test/privacy_default_corpus.json")
+
+EXAMPLE_NETS_V4 = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
+# Unique local, link local and global unicast; not the documentation prefixes 2001:db8::/32 and 3fff::/20 (RFC 9637).
+SITE_V6 = re.compile(
+    r"^(?:f[cd][0-9a-f]{0,2}|fe[89ab][0-9a-f]?|(?!2001:0?db8:|3fff:0?[0-9a-f]{0,2}:)[23][0-9a-f]{3}):", re.IGNORECASE
+)
+
+IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")
+IPV6 = re.compile(r"(?<![\w:.])[0-9a-fA-F]{1,4}:[0-9a-fA-F]{0,4}:[0-9a-fA-F:]*(?:/\d{1,3})?(?![\w:])")
+URL_HOST = re.compile(r"\b(?:https?|wss?|ssh|mqtts?|tcp)://(?:[^@/\s\"'`<>]+@)?([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+EMAIL_ALLOWED = ("users.noreply.github.com", "noreply.github.com", "github.com", "anthropic.com", *PLACEHOLDER_SUFFIXES)
+VERSION_PIN = re.compile(r"v?\d+(?:\.\d+)+")  # go install tool@v1.9.0, module@v0.31.0: a version, not a mail domain
+OUTSIDE_PATHS = re.compile(
+    r"/mnt/[a-z]/|/home/(?!assistant\b|runner\b)[a-z_][\w.-]*/|[A-Za-z]:\\+Users\\+|[\\/]{2}wsl(?:\.localhost|\$)[\\/]",
+    re.IGNORECASE,
+)
+OPERATIONS = re.compile(
+    r"\bfirst real\b|\breal test\b|\blive[- ]probe\b|\bin the pilot\b|\bhome network\b|\bin the house\b"
+    r"|\bat home\b(?!\s+assistant)|\bour (?:house|kids|children|family|satellites?)\b"
+    r"|\bmy (?:house|kids|children|family)\b"
+    r"|\bim Haus\b|\bzu Hause\b|\bdaheim\b|\bunsere[nrm]? (?:Kinder|Familie|Satelliten)\b",
+    re.IGNORECASE,
+)
+# An ISO date after on/since/until/as of, or a German day and month ("am 9.12.", "seit 9.12.2026"). A version such as
+# "seit 0.9.1" is no date: the day is never 0, and a year has four digits.
+DATED = re.compile(
+    r"\b(?:on|since|until|as of)\s+20\d\d-[01]\d-[0-3]\d\b"
+    r"|\b(?:am|seit|bis|vom)\s+(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:(?:19|20)\d\d\b|(?!\d))",
+    re.IGNORECASE,
+)
+DATE_ALLOWED = re.compile(r"^(?:date|decision-makers):|^## \d", re.IGNORECASE)
+# The date of a proposal, acceptance or decision, or when a source was read, is part of the record, not an operations log.
+DATE_OF_RECORD = re.compile(
+    r"\b(?:proposed|accepted|approved|decided|revised|read|backfilled|vorgeschlagen|angenommen|entschieden)\b[^.;:]{0,60}$",
+    re.IGNORECASE,
+)
+QUOTED = re.compile(r"\"[^\"]*\"|`[^`]*`")
+
+
+def generic(line: str, synthetic: bool = False) -> list[str]:
+    """What the generic rules find in one line; synthetic text skips the operations-log and date rules."""
+    found = []
+    for m in IPV4.finditer(line):
+        parts = m.group().split(".")
+        if any(len(p) > 1 and p[0] == "0" or int(p) > 255 for p in parts):
+            continue  # a version string, no address
+        if _site_v4(ipaddress.ip_address(m.group())):
+            found.append(f"site address {m.group()}")
+    for m in IPV6.finditer(line):
+        if m.group().count(":") >= 2 and SITE_V6.match(m.group()):
+            found.append(f"address {m.group()}")
+    for m in URL_HOST.finditer(line):
+        host = m.group(1).lower().rstrip(".")
+        if re.fullmatch(r"[\d.]+", host):
+            continue  # an IPv4 literal: the address rule decides
+        if host.endswith(PLACEHOLDER_SUFFIXES) or any(host == p or host.endswith("." + p) for p in PUBLIC):
+            continue
+        found.append(f"host name {host} (use a placeholder like host-a.example.org, or add a public site to PUBLIC)")
+    for m in EMAIL.finditer(line):
+        domain = m.group(1).lower()
+        kind = _loopback_or_address(domain)
+        if kind == "loopback" or (not kind and VERSION_PIN.fullmatch(domain)) or domain.endswith(EMAIL_ALLOWED):
+            continue
+        found.append(f"e-mail address {m.group()}")
+    m = OUTSIDE_PATHS.search(line)
+    if m:
+        found.append(f"path outside the repository {m.group()!r}")
+    if synthetic:
+        return found
+    plain = QUOTED.sub("", line)
+    m = OPERATIONS.search(plain)
+    if m:
+        found.append(f"operations log {m.group()!r} (state the design, not what happened at one installation)")
+    if not DATE_ALLOWED.search(line):
+        for m in DATED.finditer(plain):
+            if not DATE_OF_RECORD.search(plain[: m.start()]):
+                found.append(f"dated observation {m.group()!r} (state what holds, not when it was seen)")
+                break
+    return found
+
+
+def _site_v4(address) -> bool:
+    """Private and carrier-grade NAT ranges: not global, and none of loopback, link local, multicast, reserved,
+    unspecified or the documentation ranges, which reveal nothing about a site."""
+    plain = address.is_loopback or address.is_link_local or address.is_multicast or address.is_reserved
+    return not (address.is_global or plain or address.is_unspecified or any(address in n for n in EXAMPLE_NETS_V4))
+
+
+def _loopback_or_address(domain: str) -> str:
+    """'loopback' for 127.0.0.0/8, 'address' for any other IPv4 literal, '' for a name or version."""
+    if not re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", domain) or any(int(p) > 255 for p in domain.split(".")):
+        return ""
+    return "loopback" if ipaddress.ip_address(domain).is_loopback else "address"
+
+
+def load_terms() -> tuple[list | None, str | None, str | None]:
+    """(site terms as (pattern, hint), reason for the generic rules only, place where no list was found)."""
+    setting = os.environ.get("NEUTRAL_SITE_TERMS", "")
+    if setting.lower().startswith("none:") and setting[5:].strip():
+        return None, setting[5:].strip(), None
+    places = [os.path.expanduser(p) for p in (setting.split(os.pathsep) if setting else ["~/.config/neutral"]) if p]
+    files = []
+    for place in places:
+        if os.path.isdir(place):
+            files += sorted(glob.glob(os.path.join(place, "*.txt")))
+        elif os.path.isfile(place):
+            files.append(place)
+    if not files:
+        return None, None, os.pathsep.join(places)
+    terms = []
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                t, _, hint = line.partition(" # ")
+                t, hint = t.strip(), hint.strip()
+                if t.startswith("person:"):
+                    t = t[len("person:") :].strip()
+                if t.startswith("re:"):
+                    terms.append((re.compile(t[3:], re.IGNORECASE), hint))
+                elif t:
+                    terms.append(
+                        (re.compile(r"(?<![A-Za-z0-9])" + re.escape(t) + r"(?![A-Za-z0-9])", re.IGNORECASE), hint)
+                    )
+    return terms, None, None
+
+
+def publishing_location() -> tuple[str | None, str | None]:
+    """(account, project) of the publishing location, from the Go module path github.com/<account>/<project>/agent."""
+    if not os.path.isfile(GO_MOD):
+        return None, None
+    with open(GO_MOD, encoding="utf-8") as f:
+        m = re.search(r"^module\s+github\.com/([^/\s]+)/([^/\s]+)", f.read(), re.MULTILINE)
+    return (m.group(1), m.group(2)) if m else (None, None)
+
+
+def repo_files() -> list[str]:
+    out = subprocess.run(
+        [shutil.which("git"), "-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    names = [p for p in out.decode("utf-8").split("\0") if p]
+    return sorted(p for p in names if os.path.isfile(os.path.join(ROOT, p)))
+
+
+def check_text(text: str, rel: str, terms, location, own: bool = False) -> list[str]:
+    account, project = location
+    own_names = {n.lower() for n in (project,) if n} | set(ALLOWED_TERMS)
+    synthetic = rel.replace(os.sep, "/").startswith(SYNTHETIC)
+    hits = []
+    for no, line in enumerate(text.splitlines(), 1):
+        found = [] if own else generic(line, synthetic)
+        plain = line
+        if account:
+            plain = re.sub(rf"github\.com/{re.escape(account)}/", "github.com/", plain, flags=re.IGNORECASE)
+            plain = plain.replace("@" + account, "@")
+            plain = re.sub(rf"(?<![\w-])(?:\d+\+)?{re.escape(account)}@users\.noreply\.github\.com", "", plain, flags=re.I)
+            plain = re.sub(rf"(?<![\w-]){re.escape(account)}/", "/", plain)  # "account/branch" in merge commits
+            if rel == "LICENSE" and line.startswith("Copyright"):
+                plain = plain.replace(account, "")
+        for pattern, hint in terms or []:
+            m = next((m for m in pattern.finditer(plain) if m.group().lower() not in own_names), None)
+            if m:
+                found.append(f"site term {m.group()!r}" + (f": {hint}" if hint else ""))
+        hits += [f"{rel}:{no}: {what}" for what in found]
+    return hits
+
+
+def check_file(path: str, rel: str, terms, location) -> list[str]:
+    with open(path, "rb") as f:
+        raw = f.read()
+    if b"\0" in raw[:8192]:
+        return []  # binary
+    own = os.path.abspath(path) in (SELF, SELF_TEST)
+    return check_text(raw.decode("utf-8", errors="replace"), rel, terms, location, own)
+
+
+def commit_messages(rev: str) -> list[tuple[str, str]] | None:
+    """Messages of the commits in rev as (name, text), or None when git cannot list them."""
+    if not rev or rev.startswith("-"):
+        return None  # an option-looking revision would reach git log as an option (e.g. --output=<file>)
+    done = subprocess.run(
+        [shutil.which("git"), "-C", ROOT, "log", "--format=%h%x00%B%x01", rev, "--"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if done.returncode != 0:
+        return None
+    entries = [e.strip("\n") for e in done.stdout.split("\x01") if e.strip()]
+    return [(f"commit {e.split(chr(0), 1)[0]}", e.split(chr(0), 1)[1]) for e in entries]
+
+
+def has_ref(ref: str) -> bool:
+    git = shutil.which("git")
+    return subprocess.run([git, "-C", ROOT, "rev-parse", "--verify", "--quiet", ref], capture_output=True).returncode == 0
+
+
+def main(argv: list[str]) -> int:
+    if not shutil.which("git"):
+        print("check_neutral: git not found on PATH; install it to list the repository's files", file=sys.stderr)
+        return 2
+    terms, why_generic_only, missing = load_terms()
+    if missing is not None:
+        sys.stderr.write(
+            f"check_neutral: no site term list at {missing}.\n"
+            "  Next step: write the names of people, host names, domains and paths of your installation into a .txt\n"
+            "  file there, one per line (an empty file is fine), or set NEUTRAL_SITE_TERMS to files or directories,\n"
+            '  or to "none: <reason>" for the generic rules only.\n'
+        )
+        return 2
+    location = publishing_location()
+    notes = []
+    if argv[:1] == ["--text"] and len(argv) > 1:
+        hits = [h for p in argv[1:] for h in check_file(p, p, terms, location)]
+        what = f"{len(argv) - 1} text(s)"
+    elif argv[:1] == ["--commits"] and len(argv) == 2:
+        msgs = commit_messages(argv[1])
+        if msgs is None:
+            print(f"check_neutral: git cannot list the commits {argv[1]!r}; name a revision range", file=sys.stderr)
+            return 2
+        hits = [h for name, text in msgs for h in check_text(text, name, terms, location)]
+        what = f"{len(msgs)} commit message(s)"
+    elif not argv:
+        files = repo_files()
+        hits = [h for r in files for h in check_file(os.path.join(ROOT, r), r, terms, location)]
+        what = f"{len(files)} files"
+        if has_ref("origin/main"):
+            msgs = commit_messages("origin/main..HEAD") or []
+            hits += [h for name, text in msgs for h in check_text(text, name, terms, location)]
+            what += f" and {len(msgs)} commit message(s) of this branch"
+        else:
+            notes.append("no origin/main in this checkout, commit messages not checked")
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    if why_generic_only:
+        print(f"check_neutral: generic rules only, no site terms: {why_generic_only}")
+    for note in notes:
+        print(f"check_neutral: {note}")
+    if hits:
+        print("check_neutral: no personal or site information in the repository (ADR-0182):", file=sys.stderr)
+        print("\n".join("  " + h for h in hits), file=sys.stderr)
+        return 1
+    print(f"check_neutral: {what} checked, clean")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

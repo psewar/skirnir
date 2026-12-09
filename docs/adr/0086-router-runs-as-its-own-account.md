@@ -14,7 +14,7 @@ decision-makers: operator
 The router ran as root without capabilities (ADR-0044) and wrote its own files next to `config.yaml` in
 `/etc/skirnir-router`, which its unit therefore opened for writing. Root without capabilities is still uid 0: the owner
 check passes for every file root owns. On a host running other services next to the router, a check from inside the
-router's namespace on 2026-11-12 found 14 root-only files it could read: `/etc/shadow`, an SSH host key and the
+router's namespace found 14 root-only files it could read: `/etc/shadow`, an SSH host key and the
 environment and secret-store access files of the other services. A compromised router would have had the secrets of every
 service on that host.
 

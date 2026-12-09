@@ -32,7 +32,7 @@ keep node state and serve a web UI.
 Chosen option: "One Python process with aiohttp", because one event loop handles streaming and the tunnel well, the
 dependencies stay at `aiohttp`, `pyyaml`, `cryptography` (optionally `paho-mqtt`, `uvloop`), and state that must survive
 restarts (registry, usage, metrics, journal) fits in small JSON files. The single 2800-line `router.py` was split into a
-package on 2026-09-09 before any further growth, without behaviour changes.
+package before any further growth, without behaviour changes.
 
 ### Consequences
 

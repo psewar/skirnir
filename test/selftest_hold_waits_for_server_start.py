@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test (router 0.59.0, ADR-0174): the router does not hold an OpenAI-compatible server while it is still starting.
 
-Found on 2026-12-08 while checking whether a concrete model name of a held server is reachable. The agent keeps the held
+Found while checking whether a concrete model name of a held server is reachable. The agent keeps the held
 server's models in its report (the tags it last saw the server answer with), so a role and a concrete name both release
 it. One case lost them: a request for a model only the standby Ollama has held the server while it was still starting,
 after an agent start without remembered models (no upstream.json yet). The agent had never seen the server's /v1/models

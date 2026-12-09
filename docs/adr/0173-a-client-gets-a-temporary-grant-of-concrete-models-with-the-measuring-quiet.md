@@ -95,8 +95,8 @@ cloud provider, ends by itself even across a restart, and is one approval instea
 * **Restart.** The grant lives in memory and is not restored. The router keeps the active grants in
   `temporary_grants.json` in its state folder (owner-only, [ADR-0056](0056-owner-only-router-files-and-log-canaries.md)) for one purpose: at the next start it writes the
   end of each grant found there (`why: router_restart`, with `until_passed`) and empties the file, so the audit has an
-  end for every start, also after a crash. The file is never read back as a right. The maintainer confirmed this point
-  on 2026-12-08: a measuring run that outlives a restart asks for its grant again. The ends are written once the
+  end for every start, also after a crash. The file is never read back as a right. The maintainer confirmed this point:
+  a measuring run that outlives a restart asks for its grant again. The ends are written once the
   router's listeners are bound (router 0.62.0, after the follow-up review): in direct mode there is no state-folder
   lock, and a second router started by hand on the same folder stops at the port bind instead of ending the running
   router's grants. An `until` in the file that is no number a float holds (text, infinity, NaN, an integer beyond

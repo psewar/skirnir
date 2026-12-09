@@ -48,7 +48,7 @@ SYSTEM=$(uname -s)
 case "$SYSTEM" in
   *_NT-*|MINGW*|MSYS*|CYGWIN*)
     dir=$(printf '%s\n' "$ROOT" | sed -nE 's#^(/cygdrive)?/([a-zA-Z])(/.*)?$#/mnt/\L\2\E\3#p')   # this checkout in WSL
-    if inert "${dir// /}"; then dir="\"$dir\""; else dir="/mnt/c/<checkout>"; fi
+    if inert "${dir// /}"; then dir="\"$dir\""; else dir="<checkout in WSL>"; fi
     refuse "this shell is $SYSTEM (Git Bash, MSYS2 or Cygwin on Windows): it rewrites the container paths this test
 passes, so only the build would work. Run it on Linux or inside WSL (Docker Desktop's distribution or the rootful Podman
 machine), e.g. from this shell:

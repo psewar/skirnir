@@ -16,7 +16,7 @@ import (
 // Game and main memory as fact (0.17.0). Trigger 2026-10-04: Diablo IV + qwen3.8@196k -> RAM 94 %, free commit 1.8 GB,
 // ~900 Hard Faults/s. The router kept the node free because Diablo used little VRAM (no foreign VRAM) and it did not know about
 // main memory. Now the agent reports both: the router marks the node busy during a game and
-// does not cold-load anything when memory is tight. Detection is via the game watcher (PowerShell, since 2026-09-25):
+// does not cold-load anything when memory is tight. Detection is via the game watcher (PowerShell):
 // process path under a game folder; if the path is unreadable (anti-cheat), match by name of large .exe in the folder.
 
 // GameFact is sent with every heartbeat as block "game". Supported=false: this platform does not detect games (Linux).

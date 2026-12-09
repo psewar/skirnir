@@ -1,5 +1,5 @@
 #!/bin/bash
-# Baut die Windows-Binary aus WSL. Aufruf: wsl -e bash -lc '/mnt/c/<workspace>/skirnir/agent/build.sh'
+# Baut die Windows-Binary aus WSL. Aufruf: wsl -e bash -lc '<checkout in WSL>/agent/build.sh'
 set -e
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/go/bin:$PATH"

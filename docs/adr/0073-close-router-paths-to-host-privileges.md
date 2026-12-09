@@ -6,7 +6,7 @@ decision-makers: operator
 
 # Close the paths from a compromised router to host privileges
 
-> Source: TM-14 review on 2026-11-09 of what the router and the agent can reach with their rights.
+> Source: TM-14 review of what the router and the agent can reach with their rights.
 
 ## Context and Problem Statement
 

@@ -6,7 +6,7 @@ decision-makers: operator
 
 # The router reports TLS files it could change, from its own view
 
-> Source: follow-up to ADR-0073 after the v0.31.0 rollout on 2026-11-10: a deployment kept its certificate copy in
+> Source: follow-up to ADR-0073 after the v0.31.0 rollout: a deployment kept its certificate copy in
 > another folder below `/etc/skirnir-router`, which the router unit could still write.
 
 ## Context and Problem Statement

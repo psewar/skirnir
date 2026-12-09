@@ -132,7 +132,7 @@ async def handle_ha(request):
 class HAPublisher:
     """Registers the router as device 'Skirnir' with HA (MQTT discovery) and publishes the state.
     LWT: <base>/status = offline -> all entities in HA 'unavailable' as soon as the router dies.
-    Names since 2026-09-25 (Router 0.2.0): base_topic `skirnir-router`, Discovery node ID `skirnir_router`, unique_ids
+    Names since router 0.2.0: base_topic `skirnir-router`, Discovery node ID `skirnir_router`, unique_ids
     `skirnir_router_<oid>`. Since 0.9.0, `default_entity_id` sets the Entity-ID in English (`<domain>.skirnir_<entity>`);
     previously HA derived it from the German display names (design/english-names.md). Existing installations keep their
     IDs until the registry is renamed. The retained topics of the old names (`ollama-router`, `ollama_router`) are cleaned
@@ -214,7 +214,7 @@ class HAPublisher:
                 self.legacy_state.add(msg.topic)
 
     def _dev(self):
-        # Device "Skirnir" (since 2026-09-16, earlier under another name); identifiers/unique_ids since 2026-09-25 skirnir-router.
+        # Device "Skirnir" (earlier under another name); identifiers/unique_ids since router 0.2.0 skirnir-router.
         return {"identifiers": ["skirnir-router"], "name": "Skirnir", "manufacturer": "Skirnir",
                 "model": "skirnir-router", "sw_version": VERSION,
                 "configuration_url": state.CFG.public_url or None}

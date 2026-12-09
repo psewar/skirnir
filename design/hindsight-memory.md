@@ -50,7 +50,7 @@ deletion lifecycle (ADR-0076) cannot hold.
 
 ## Contract and compatibility
 
-The official REST reference and retain/recall/Hermes guides were checked on 2026-10-18:
+The official REST reference and retain/recall/Hermes guides were read on 2026-10-18:
 
 - https://hindsight.vectorize.io/api-reference
 - https://hindsight.vectorize.io/developer/api/recall

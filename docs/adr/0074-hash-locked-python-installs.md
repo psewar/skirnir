@@ -6,7 +6,7 @@ decision-makers: operator
 
 # Hash-locked Python installs on top of distribution packages
 
-> Source: TM-16 next action "hash-locked Python installs"; inspection of the router host on 2026-11-09.
+> Source: TM-16 next action "hash-locked Python installs"; inspection of a router host.
 
 ## Context and Problem Statement
 

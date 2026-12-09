@@ -50,7 +50,7 @@ func decodeThrottle(mask uint64) []string {
 			rest &^= b.bit
 		}
 	}
-	if rest != 0 { // keep undocumented bits visible (seen on an RTX 5090: 0x400 with GPU-Z PerfCap "vRel")
+	if rest != 0 { // keep undocumented bits visible (seen on a 575 W card: 0x400 with GPU-Z PerfCap "vRel")
 		out = append(out, fmt.Sprintf("bit_0x%x", rest))
 	}
 	return out

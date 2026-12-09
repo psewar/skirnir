@@ -47,7 +47,7 @@ class OpenRouting(request.Routing):
 
 def loading_node(free_gib=1.0, loading=LOCAL):
     """A node whose router-triggered load of `loading` is still running; with 1 GiB free no local tier fits beside the
-    claim, with 9 GiB the small tier does (as on 2026-11-16 11:21)."""
+    claim, with 9 GiB the small tier does (as once observed)."""
     now = time.time()
     n = nodes.Node("gpu-node", {"vram_total_gib": 32.0})
     n.state, n.hb_ts, n.free_at = "free", now, now

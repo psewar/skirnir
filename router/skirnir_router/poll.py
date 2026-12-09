@@ -49,7 +49,7 @@ async def poll_node(node):
     if node.ollama_push_active(time.time()):
         # 0.32.4 (issue #162): callers that poll on demand (end of a prewarm, after a cold load, a measurement) still
         # refresh the loaded models, but while the agent's reports are fresh its model list stands. Polled, a node whose
-        # OpenAI-compatible server is held answers with its standby's models only: on 2026-11-16 the poll at the end of
+        # OpenAI-compatible server is held answers with its standby's models only: once the poll at the end of
         # the prewarm one second after a router restart removed the held server's model until the agent's next report
         # 30 s later, and a request for it got 503 "no node has this model".
         tag_models = list(node.model_details.values())
@@ -310,7 +310,7 @@ def evaluate(node, now):
                 state.spawn(prewarm(node, state.CFG.prewarm_free_delay, "free", since=node.free_at))
     # 0.8.8: retry a prewarm that was blocked by an unassessed game (game_sustain window), as soon as the
     # game is deemed light or finished and the node remains free. Found 2026-10-21: after agent update, came
-    # psewar online with running game, prewarm fell into the window, and the card stayed idle next to the light game.
+    # A gaming PC online with a running game, prewarm fell into the window, and the card stayed idle next to the light game.
     if (node.state == "free" and node.prewarm_after_game and not node.mem_pressure and not game_blocks_prewarm(node, now)):
         node.prewarm_after_game = False
         why = "game_light" if node.game_since is not None else "game_ended"
@@ -384,7 +384,7 @@ async def prewarm(node, delay, reason, since=None):
         log.info("prewarm on %s skipped (%s): quiet (%s)", node.name, reason, node.quiet_reason)
         return
     # Let the heartbeat judge first. A freshly (re)started router initially holds every reachable node
-    # as free; on 2026-09-06, it thus loaded qwen3.6 into VRAM occupied by a game (overflow into Shared Memory,
+    # as free; it thus once loaded qwen3.6 into VRAM occupied by a game (overflow into Shared Memory,
     # game stuttered). Wait until GPU data is available and no foreign VRAM is present; without agent, continue after the hold window.
     deadline = time.time() + 4   # Agent reports every 3 s; without agent, continue after 4 s as before
     while time.time() < deadline:
@@ -553,7 +553,7 @@ def residency_check(node, now):
 
     Why: "warm first" picks the first tier with a WARM node. If a specific request (e.g., glm)
     evicts the rank-1 model on the main node, the fallback tier on the other node is warm and wins permanently -
-    there is no state change to trigger prewarm. On 2026-09-10, every language and
+    there is no state change to trigger prewarm. Once every language and
     standard request ran on gpu-laptop/gemma4:12b (69 vs 214 tok/s) until someone manually restored qwen.
     Foreign model = loaded, but not a rank-1 model of any role. Rank-1 models among themselves (coder evicts
     qwen) are not a case for this rule: it would just load back and forth. No ping-pong with the evictor: as long as

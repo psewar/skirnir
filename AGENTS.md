@@ -26,6 +26,13 @@ source; tool-specific files such as `CLAUDE.md` only import it.
   content and secrets. Keep any private matching rules outside the repository.
   `python test/check_public_changes.py` scans the lines added since `origin/main` for common leaks (CI runs it on pull
   requests); it does not replace the manual review. The same applies to pull request texts and release notes.
+- No names of people, host names, domains, devices, workstation paths or dated stories of one installation ("on
+  2026-11-16 the node ..."; state what holds, or name the version). Decisions name a role (`decision-makers:
+  maintainer`), never a person. `python tools/check_neutral.py` checks every file and the commit messages of the
+  branch against generic rules and a private list of site terms kept outside the repository (`~/.config/neutral/*.txt`
+  or `NEUTRAL_SITE_TERMS`); CI runs the generic rules only (ADR-0182). Check pull request texts and release notes with
+  `python tools/check_neutral.py --text <file>` before publishing them. Exceptions (the project's name, a supported
+  product, synthetic vocabulary) live in the tool with their reason, never as a silent switch.
 - Do not test against personal infrastructure or import real memory/session content.
 
 ## What a change brings along
@@ -73,6 +80,7 @@ python test/selftest_control_flow.py && python test/check_control_flow.py   # ex
 python test/selftest_<topic>.py                                # the self-tests your change touches
 python test/run_tests.py       # end-to-end suite, ~3 min; needs the loopback ports 21434/21435 and 210xx free
 python test/check_public_changes.py                            # public-data scan of your added lines
+python tools/check_neutral.py                                  # personal and site information, files + commits (ADR-0182)
 bash test/smoke_container.sh   # router image: build, --init, start, health (Docker or Podman, rootful; Linux or WSL); --selftests too
 bash test/smoke_decision_images.sh   # decision service images: build, compile, imports load (Docker or Podman)
 bash test/unit_hardening_check.sh    # router under its real systemd unit: install.sh, TLS, API, UI, writes, reload (rootful, Linux or WSL)

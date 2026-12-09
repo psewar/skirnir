@@ -122,7 +122,7 @@ check("UI save with changed numbers replaces (operator wins)", other["models"][Q
 
 # --- Baseline only when memory is truly free (reproducing error from 0.3.5) ---
 class Clock:
-    """Virtual time for perf: it runs only when perf sleeps. Until 2026-09-30 the replica ran on the wall clock
+    """Virtual time for perf: it runs only when perf sleeps. At first the replica ran on the wall clock
     (Heartbeat 0.2 s, query 0.5 s, card 1.0 s full): whether the query at ~1.0 s saw the full or already empty
     Heartbeat was decided by Windows timer resolution - the counter-test read 0.9 in 2 of 3 runs."""
 

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// GPU guard (gpu_guard, since 0.7.0; draft in design/gpu-guard.md): At 575 W the 12V-2x6 connector of an RTX 5090 carries
+// GPU guard (gpu_guard, since 0.7.0; draft in design/gpu-guard.md): At 575 W the 12V-2x6 connector of a high-end card carries
 // about 48 A over six wires without per-pin measurement. Software cannot detect a bad contact, but can reduce total current
 // (Power Limit), cap sustained load, and warn early (voltage drop at the connector, memory temperature).
 //

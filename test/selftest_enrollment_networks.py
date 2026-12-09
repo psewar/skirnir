@@ -30,7 +30,7 @@ class NetworkValueTests(unittest.TestCase):
         for inside in ("192.0.2.10", "2001:db8::5", "198.51.100.7", "::ffff:192.0.2.10"):
             with self.subTest(inside=inside):
                 self.assertTrue(values.in_networks(inside, nets))
-        for outside in ("203.0.113.5", "198.51.100.8", "2001:db9::1", "::ffff:203.0.113.5", None, "", "not-an-address"):
+        for outside in ("203.0.113.5", "198.51.100.8", "3fff::1", "::ffff:203.0.113.5", None, "", "not-an-address"):
             with self.subTest(outside=outside):
                 self.assertFalse(values.in_networks(outside, nets))
         for bad in ("nope", "300.1.1.0/24", "192.0.2.0/33", ""):

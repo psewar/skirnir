@@ -52,7 +52,7 @@ func TestTruncationContextFullDetected(t *testing.T) {
 }
 
 // The normal line differs only in "truncated = 0" - exactly that one must not count, otherwise the
-// agent reports every request (over 5000 such lines since 2026-09-18).
+// agent reports every request (thousands of such lines).
 func TestNormalLineDoesNotCount(t *testing.T) {
 	k := newTruncations()
 	for _, z := range []string{lineNormal, "", "truncated = 1", `msg="truncating input prompt"`} {

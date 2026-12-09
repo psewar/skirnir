@@ -1,7 +1,7 @@
 ---
 status: proposed
 date: 2026-12-08
-decision-makers: kay (maintainer; proposed by Claude)
+decision-makers: maintainer (proposed by Claude)
 ---
 
 # The agent reports a declared profile of its OpenAI-compatible upstream
@@ -128,7 +128,7 @@ starts, and the keyed digest notices every change without revealing anything.
   the node only as a number, as a flag or as a word the operator wrote down to be shown.
 * Good, because the digest notices a changed run file, argument or environment even when the label was not updated.
 * Bad, because a numeric secret (a PIN) under an argument declared as `number` would still be sent, and so would a secret
-  the operator types into the label or the list of allowed values. This residual risk was accepted by kay on 2026-12-08:
+  the operator types into the label or the list of allowed values. This residual risk was accepted by the maintainer on 2026-12-08:
   it can only be closed by sending nothing readable. Since agent 0.41.0 it is bounded to a number of at most 20
   characters; a longer numeric token is refused.
 * Bad, because a server binary replaced in place under the same path keeps the digest; name the server version in the

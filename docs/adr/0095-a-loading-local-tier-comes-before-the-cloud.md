@@ -19,7 +19,7 @@ node's budget, so neither the loading model nor any other local tier fitted. The
 with no local candidate before it and treated it as ready (`reason: cloud`). The cloud model answered in 0.9 s, with a
 wrong answer; the local model was ready five seconds later and served every following request.
 
-Waiting for a loading model already exists (`_wait_for_load`, since 2026-09-25), but only when the scheduler finds no
+Waiting for a loading model already exists (`_wait_for_load`), but only when the scheduler finds no
 candidate at all. A role with a cloud tier always has one, so its requests never waited and went to the cloud during
 every load of its local models. That contradicts ADR-0014's order: the house rule is "local before cloud", and a model
 being loaded is a cold local model a few seconds further along.

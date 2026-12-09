@@ -56,4 +56,4 @@ the agent without a new key and independent of the agent rebuild.
 
 The job uses only actions already pinned by commit (ADR-0055; `test/check_pinned_references.py`). Locally, the same
 `git archive` command produced an archive whose `router/` folder holds every file `install.sh` requires; the release
-workflow itself runs only on a published release, so its first real run is the next release.
+workflow itself runs only on a published release, so it first runs with the next release.

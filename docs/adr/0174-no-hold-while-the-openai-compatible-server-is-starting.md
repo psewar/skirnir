@@ -18,7 +18,7 @@ is held, the agent keeps listing the server's models in its report, the ones it 
 request for the server's model, by a role's tier or by its concrete name, finds the node and releases the server.
 
 An analysis of what the router could do better for local models (recommendation 9) claimed that a held server lists no
-models, so that a concrete model name cannot release it while a role can. Checked on 2026-12-08, the claim held only in
+models, so that a concrete model name cannot release it while a role can. On checking, the claim held only in
 one case, and in that case roles fail as well:
 
 * An agent with a standby starts without remembered models (its first start, or `upstream.json` missing or

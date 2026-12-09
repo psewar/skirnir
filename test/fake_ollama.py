@@ -84,7 +84,7 @@ async def infer(req):
         return web.json_response({"error": "fake failure"}, status=int(b["fail_status"]))
     if b.get("slow_load"):   # Test helper: only appears in /api/ps after this time - like a real cold start,
         # where nvidia-smi already sees the VRAM. Like real Ollama, the old model is evicted BEFORE loading:
-        # /api/ps shows neither during that time (the case that led to 503 'no node' on 2026-09-25).
+        # /api/ps shows neither during that time (the case that led to 503 'no node').
         while loaded and m not in loaded and sum(SIZES.get(k, 5.0) for k in loaded) + SIZES.get(m, 5.0) > 31.8:
             loaded.pop(next(iter(loaded)))
         await asyncio.sleep(float(b["slow_load"]))
@@ -101,7 +101,7 @@ async def infer(req):
                                   "eval_count": 30, "eval_duration": int(0.5e9), "prompt_eval_count": 20, "prompt_eval_duration": int(0.02e9),
                                   "load_duration": int(5e6), "total_duration": int(0.6e9)})
     # Model writes the call in the wrong dialect: Ollama does not parse it and returns it
-    # as text. This is how qwen3-coder:30b came back above ~12k tokens on 2026-09-15.
+    # as text. This is how qwen3-coder:30b came back above ~12k tokens.
     if b.get("broken_tool_call"):
         broken = "\n".join(["<function=get_time>", "<parameter=tz>", "CET",
                             "</parameter>", "</function>", "</tool_call>"])
@@ -122,7 +122,7 @@ async def infer(req):
         await resp.write_eof()
         return resp
 
-    if b.get("stream_error") and b.get("stream", True):   # Abort mid-stream, wording like Ollama 0.35 on 2026-10-02
+    if b.get("stream_error") and b.get("stream", True):   # Abort mid-stream, wording like Ollama 0.35
         resp = web.StreamResponse(headers={"Content-Type": "application/x-ndjson"})
         await resp.prepare(req)
         for tok in ["Ich ", "rufe "]:

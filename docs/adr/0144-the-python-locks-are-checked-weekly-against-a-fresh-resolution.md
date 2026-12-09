@@ -106,5 +106,5 @@ bound, and the check stays green.
 * The job runs only on schedule and dispatch, never on push or pull request.
 * It uses the default grace.
 
-A live run against PyPI on 2026-11-25 found 0 pending changes: pip resolved 31 packages, all equal to the CI lock. A
+A live run against PyPI found 0 pending changes: pip resolved 31 packages, all equal to the CI lock. A
 probe with one lowered entry was reported as overdue with its real release date.
