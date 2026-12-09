@@ -143,7 +143,12 @@ folders outside the agent's data folder, modify only on the child's own folder i
 `C:\ProgramData\skirnir-agent-children\<folder>` (ADR-0091; the agent's data folder with `-children` appended). The agent
 creates that folder itself before the first start, readable for nobody but the system and the administrators (LOCAL
 SERVICE may only list it), and refuses children with data there if anyone else can change it - remove it then, the agent
-creates it anew. Keep the children's data (Ollama's models and home, caches, logs a child writes itself) there, not in
+creates it anew. To keep it on another drive, for example the models on a second NVMe, name it with the top-level key
+`children_data_dir: 'G:\skirnir-agent-children'` (agent 0.42.0, ADR-0181): the agent treats it exactly like the default
+(creates it protected, refuses it while others can change it), and the configuration check refuses drive roots, network
+paths, system folders and any folder that overlaps the agent's data folder. Delete on a drive's root folder (data drives
+grant it to `Authenticated Users`) does not count against a folder below it. To move existing data there: stop the
+service, move the folders as an administrator, set the key and the paths in `env`/`args`, start the service. Keep the children's data (Ollama's models and home, caches, logs a child writes itself) there, not in
 the agent's own folder: LOCAL SERVICE may not list the agent's folder, and a program that resolves its paths (Ollama,
 any Go program) fails below it with "Access is denied" although it may open the files. Data still in the agent's folder
 keeps working for other programs; the log and `check-config` name it with `move to <folder>` - stop the child, move the

@@ -1,30 +1,91 @@
 {
  "schema_version": 1,
  "status": "completed",
- "reviewer": "Claude Code (Fable 5.2) repository security review",
- "base_sha": "621dc6dffc2ea4c1e239785017705fa0369b3744",
- "change_digest": "7920c4b3493bb149b8eb08665a543e9e42b257cda3aa03a1a69c6314efb871b3",
+ "reviewer": "Claude Code (Opus 5.5) repository security review",
+ "base_sha": "8d68c5c43c8cd1c9790ecd625cd8d8e6be703a9a",
+ "change_digest": "c8e675fea48e0de8a5abc0ea53909c309b88d3b1907426ba98e33e4e449ae3e9",
  "reviewed_paths": [
   "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "agent/app.go",
+  "agent/childdatadir_test.go",
+  "agent/childdatadir_windows_test.go",
+  "agent/childidentity.go",
+  "agent/childidentity_other.go",
+  "agent/childidentity_test.go",
+  "agent/childidentity_windows.go",
+  "agent/childidentity_windows_test.go",
+  "agent/childpath_test.go",
+  "agent/childpath_windows.go",
+  "agent/config.example.yaml",
+  "agent/config.go",
+  "agent/main.go",
+  "agent/ollamaenv_test.go",
+  "agent/supervisor.go",
+  "agent/upstreamprofile_test.go",
+  "docs/adr/0181-the-childrens-data-folder-can-live-on-another-drive.md",
+  "docs/adr/README.md",
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
+  "docs/security/reviews/current.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.63.2 / agent 0.41.0 (tag v0.68.2): the changelog row written as 'v0.68.2 (unreleased)' takes the table's link form like every earlier row. No text of the row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added line names only a public release URL of this repository. Renewed after merging origin/main (only this record conflicted; the change of this pull request is unchanged and was read again).",
- "findings": [],
+ "risk_ids": [
+  "TM-14"
+ ],
+ "boundaries": [
+  "B8"
+ ],
+ "summary": "Agent 0.42.0 (Windows): the new key children_data_dir names the children's data folder (ADR-0091) when it should live elsewhere, e.g. on a second drive; ADR-0181 (proposed). The agent passes one childDirs value (agent data folder, children's data folder) to every place that used the derived folder: access planning, grants, the protected creation and check of the folder (ensureChildRoot), move_to hints, check-config. The named folder gets exactly the protection of the default: created by the LocalSystem agent with the protected SDDL, refused while its owner or anyone besides system/administrators/TrustedInstaller can change it or a folder above, links refused. The configuration is read from the agent's folder, which only administrators can change, so the key is not reachable by a child or a user. Validation refuses relative and network paths, drive roots, '.'/'..' parts, folders in or equal to Windows, Program Files, Program Files (x86), Users, ProgramData itself, and any overlap with the agent's data folder (configuration, keys), and the key on non-Windows platforms. Second change: the ancestor check (pathExposure with exposeAncestor, used for children's program folders under ADR-0085 and for the children's data folder) no longer counts DELETE on a volume's root folder; NTFS volume roots cannot be deleted or renamed, so that right cannot redirect anything below. FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER and GENERIC_ALL on the root still count, as does DELETE on every non-root ancestor and on the checked folder itself. A volume mounted in a folder is not a root by this test and stays fully checked. Default behaviour and existing configurations are unchanged. Renewed on 2026-12-09 after merging origin/main: router 0.63.2 (#255) took ADR-0180, so this change's ADR and finding ids became ADR-0181 and SR-0181-*, and its CHANGELOG section became the table row v0.69.0 (agent 0.42.0) as AGENTS.md asks for a version change; the agent code is unchanged by the merge and was re-read. Bound again on 2026-12-09 after merging origin/main with #253 (ADR-0159 accepted, docs only); this change's own lines are unchanged. Bound again on 2026-12-09 after merging origin/main with #256 (release preparation for router 0.63.2, docs only); the row v0.69.0 stays on top, this change's own lines are unchanged.",
+ "findings": [
+  {
+   "id": "SR-0181-1",
+   "disposition": "fixed",
+   "evidence": "First draft refused only exact system folders; children_data_dir inside C:\\Windows or C:\\Program Files would have let the agent grant LOCAL SERVICE modify on a first-level folder there. Reaching it needs an administrator to write the configuration, so this is defence in depth.",
+   "resolution": "validateChildrenDataDir refuses any folder in or equal to Windows, Program Files, Program Files (x86) and Users; rejected cases in TestValidateChildrenDataDir."
+  }
+ ],
  "tests": [
+  {
+   "command": "go test ./... (agent, Windows, go1.27.4)",
+   "result": "passed",
+   "evidence": "includes TestValidateChildrenDataDir, TestChildDirsFor, TestChildAccessPlanOtherChildrenRoot, TestExposureMaskForVolumeRoot and the unchanged ADR-0091 tests TestEnsureChildRoot and TestChildAccessPlanChildrenRoot."
+  },
+  {
+   "command": "go test ./... (agent, Linux under WSL, go1.27.3)",
+   "result": "passed",
+   "evidence": "the platform-independent validation tests run there too."
+  },
+  {
+   "command": "gofmt -l . ; go vet ./... ; GOOS=linux go vet ./...",
+   "result": "passed",
+   "evidence": "no gofmt output, vet clean for both platforms."
+  },
+  {
+   "command": "python test/check_adr_index.py",
+   "result": "passed",
+   "evidence": "180 ADRs."
+  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "0 findings; the added example paths are generic."
   },
   {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
+   "command": "cd agent && gofmt -l . && GOOS=linux go vet ./... && GOOS=windows go vet ./...",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "after merging origin/main on 2026-12-09: gofmt printed nothing, both vet runs exit 0."
+  },
+  {
+   "command": "cd agent && go test ./... (Windows host)",
+   "result": "passed",
+   "evidence": "after merging origin/main on 2026-12-09: ok github.com/psewar/skirnir/agent (20 s), incl. the *_windows_test.go files of this change."
   }
  ],
  "limitations": [
-  "Scope is one table cell of CHANGELOG.md; nothing else was reviewed for this change."
+  "Creating and protecting a children's data folder on a second drive under LocalSystem is not exercised in CI (the runner is not LocalSystem); it is checked on the first node by check-config and the status before any data is moved.",
+  "That NTFS refuses delete and rename of a volume root for every caller is taken from documented NTFS behaviour, not tested here.",
+  "Moving existing data is an operator step outside the agent and not reviewed as code.",
+  "Re-review after merging origin/main (2026-12-09): the system-folder guard of children_data_dir compares literal paths, so an 8.3 short name (e.g. C:\\PROGRA~1) or a junction is not recognised as the system folder it names. The key is written by the operator, who controls the configuration anyway, so the guard protects against mistakes, not against an attacker; the exposure check still refuses a folder that others can change."
  ]
 }

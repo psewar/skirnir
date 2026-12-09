@@ -19,24 +19,27 @@ import (
 // a node only needs router.url; the agent reports Name, GPU, MAC itself, and the Router provisions MQTT access and intervals
 // after release. Local settings here override the provisioned ones.
 type Config struct {
-	Node         string `yaml:"node"` // leer = Hostname (klein)
-	Router       RouterCfg
-	MQTT         MQTTCfg                 // optional: local override (Host set) or enabled: false
-	SecretStore  SecretStoreCfg          `yaml:"secret_store"` // optional: only for mqtt.password_secret (Universal-Auth-API)
-	Health       struct{ Listen string } `yaml:"health"`
-	Logging      LogCfg
-	Children     []ChildSpec `yaml:"children"`
-	Install      InstallCfg
-	OllamaProxy  ProxyCfg        `yaml:"ollama_proxy"`
-	Tunnel       TunnelCfg       `yaml:"tunnel"`
-	GPU          GPUCfg          `yaml:"gpu"`           // gpu.probe: auto | nvidia | none (gpu.go, agent 0.36.0, ADR-0102)
-	Game         GameCfg         `yaml:"game"`          // game.enabled: game detection (game.go, agent 0.36.0, ADR-0103)
-	GPUZ         GPUZCfg         `yaml:"gpuz"`          // GPU-Z-Sensoren als Zusatzquelle (Windows), Standard an
-	GPUGuard     GuardCfg        `yaml:"gpu_guard"`     // GPU guard: Power limit, high-load stage, warnings (guard.go), enabled by default
-	Update       UpdateCfg       `yaml:"update"`        // Self-update via the Router (updater.go): operator's public_key, enabled
-	OllamaUpdate OllamaUpdateCfg `yaml:"ollama_update"` // Ollama update via the Router (ollamaupdate.go, 0.12.0): enabled, source
-	path         string          // Path of the loaded file (for restart after an update)
-	Identity     struct {
+	Node        string `yaml:"node"` // leer = Hostname (klein)
+	Router      RouterCfg
+	MQTT        MQTTCfg                 // optional: local override (Host set) or enabled: false
+	SecretStore SecretStoreCfg          `yaml:"secret_store"` // optional: only for mqtt.password_secret (Universal-Auth-API)
+	Health      struct{ Listen string } `yaml:"health"`
+	Logging     LogCfg
+	Children    []ChildSpec `yaml:"children"`
+	// ChildrenDataDir (Windows, agent 0.42.0, ADR-0181): the children's data folder when it is not next to the agent's
+	// (<data folder>-children, ADR-0091), e.g. on another drive for the models. Empty = the default.
+	ChildrenDataDir string `yaml:"children_data_dir"`
+	Install         InstallCfg
+	OllamaProxy     ProxyCfg        `yaml:"ollama_proxy"`
+	Tunnel          TunnelCfg       `yaml:"tunnel"`
+	GPU             GPUCfg          `yaml:"gpu"`           // gpu.probe: auto | nvidia | none (gpu.go, agent 0.36.0, ADR-0102)
+	Game            GameCfg         `yaml:"game"`          // game.enabled: game detection (game.go, agent 0.36.0, ADR-0103)
+	GPUZ            GPUZCfg         `yaml:"gpuz"`          // GPU-Z-Sensoren als Zusatzquelle (Windows), Standard an
+	GPUGuard        GuardCfg        `yaml:"gpu_guard"`     // GPU guard: Power limit, high-load stage, warnings (guard.go), enabled by default
+	Update          UpdateCfg       `yaml:"update"`        // Self-update via the Router (updater.go): operator's public_key, enabled
+	OllamaUpdate    OllamaUpdateCfg `yaml:"ollama_update"` // Ollama update via the Router (ollamaupdate.go, 0.12.0): enabled, source
+	path            string          // Path of the loaded file (for restart after an update)
+	Identity        struct {
 		Dir string `yaml:"dir"`
 	} `yaml:"identity"`
 }
@@ -456,6 +459,16 @@ func mqttDefaults(m *MQTTCfg, node string) {
 	}
 }
 
+// childDirs: the agent's data folder (the configuration's folder, absolute) and the children's data folder (ADR-0091,
+// ADR-0181).
+func (c *Config) childDirs() childDirs {
+	data := filepath.Dir(c.path)
+	if abs, err := filepath.Abs(c.path); err == nil {
+		data = filepath.Dir(abs)
+	}
+	return childDirsFor(data, c.ChildrenDataDir)
+}
+
 func (c *Config) validate() error {
 	if c.Node == "" {
 		return fmt.Errorf("node missing and host name not available")
@@ -488,6 +501,9 @@ func (c *Config) validate() error {
 	}
 	if l := c.MQTT.EntityLanguage; l != "" && l != entityLanguageDE && l != entityLanguageEN {
 		return fmt.Errorf("mqtt.entity_language: %q is not de or en", l)
+	}
+	if err := validateChildrenDataDir(c.ChildrenDataDir, c.childDirs().data, runtime.GOOS); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, ch := range c.Children {

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -182,7 +181,7 @@ func main() {
 		fmt.Printf("ok: node=%s router=%s upstream=%s mqtt-local=%v children=%d identity=%s service=%s account=%s\n", cfg.Node, cfg.Router.URL, cfg.Tunnel.Upstream,
 			cfg.MQTT.Host != "", len(cfg.Children), cfg.Identity.Dir, cfg.Install.ServiceName, firstNonEmpty(cfg.Install.Account, "LocalSystem"))
 		verr = reportChildExposures(cfg.Children, os.Stdout)
-		if err := reportChildIdentities(cfg.Children, filepath.Dir(cfgPath), os.Stdout); verr == nil {
+		if err := reportChildIdentities(cfg.Children, cfg.childDirs(), os.Stdout); verr == nil {
 			verr = err
 		}
 		reportUpstreamProfile(cfg, os.Stdout) // notes only: a run file is a digest input, not a reason to refuse

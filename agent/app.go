@@ -54,7 +54,7 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	} else if cfg.GPUZ.on() {
 		gpu.enableGPUZ(log)
 	}
-	sup, err := newSupervisor(cfg.Children, cfg.Logging, log, filepath.Dir(cfg.path))
+	sup, err := newSupervisor(cfg.Children, cfg.Logging, log, cfg.childDirs())
 	if err != nil {
 		return nil, err
 	}

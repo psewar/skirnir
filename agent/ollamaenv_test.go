@@ -119,7 +119,7 @@ func TestSupervisorRecordsTheSettingsItsOllamaChildStartedWith(t *testing.T) {
 	ollama := ChildSpec{Name: "ollama", Cmd: copyTestBinary(t, "ollama"), Args: args,
 		Env: []string{ollamaEnvHelper + "=1", "OLLAMA_NUM_PARALLEL=2", "SYNTHETIC_TOKEN=synthetic-secret-value"}}
 	stt := ChildSpec{Name: "stt", Cmd: copyTestBinary(t, "stt"), Args: args, Env: []string{ollamaEnvHelper + "=1", "OLLAMA_NUM_PARALLEL=8"}}
-	s, err := newSupervisor([]ChildSpec{ollama, stt}, LogCfg{Dir: t.TempDir()}, quietLogger(), t.TempDir())
+	s, err := newSupervisor([]ChildSpec{ollama, stt}, LogCfg{Dir: t.TempDir()}, quietLogger(), childDirsFor(t.TempDir(), ""))
 	if err != nil {
 		t.Fatal(err)
 	}

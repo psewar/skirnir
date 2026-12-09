@@ -72,6 +72,61 @@ func childDataRoot(dataDir string) string {
 	return filepath.Join(filepath.Dir(d), filepath.Base(d)+"-children")
 }
 
+// childDirs: the agent's data folder (the configuration's folder) and the children's data folder (ADR-0091) - next to it
+// by default, elsewhere when children_data_dir names it (ADR-0181, e.g. on another drive for the models).
+type childDirs struct{ data, root string }
+
+func childDirsFor(dataDir, childrenDataDir string) childDirs {
+	d := childDirs{data: filepath.Clean(dataDir), root: childDataRoot(dataDir)}
+	if childrenDataDir != "" {
+		d.root = filepath.Clean(childrenDataDir)
+	}
+	return d
+}
+
+// validateChildrenDataDir (ADR-0181): children_data_dir is Windows-only, an absolute local folder that is neither a drive
+// root nor a system folder, and neither inside nor around the agent's data folder (configuration, keys). The agent creates
+// it with the same protected access as the default folder and refuses the children while it is open to others.
+func validateChildrenDataDir(dir, dataDir, goos string) error {
+	if dir == "" {
+		return nil
+	}
+	if goos != "windows" {
+		return fmt.Errorf("children_data_dir applies only on Windows; here children run as the agent's own account (ADR-0084)")
+	}
+	if !winDrivePath.MatchString(dir) {
+		return fmt.Errorf("children_data_dir %q is not an absolute path on a local drive (X:\\...)", dir)
+	}
+	for _, part := range strings.Split(dir, `\`) {
+		if part == ".." || part == "." {
+			return fmt.Errorf("children_data_dir %q contains %q; name the folder directly", dir, part)
+		}
+	}
+	d, data := strings.TrimRight(dir, `\`), strings.TrimRight(dataDir, `\`)
+	if len(d) <= 2 {
+		return fmt.Errorf("children_data_dir %q is a drive root; name a folder on it", dir)
+	}
+	// the agent grants each child modify on its first-level folder in children_data_dir: never inside the system's or the
+	// installed programs' folders or a user's profile. ProgramData itself is refused, folders in it are fine (the default).
+	for _, sys := range []string{`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\Users`} {
+		if winInside(d, sys) {
+			return fmt.Errorf("children_data_dir %q is or lies in the system folder %s; name a folder of its own", dir, sys)
+		}
+	}
+	if strings.EqualFold(d, `C:\ProgramData`) {
+		return fmt.Errorf("children_data_dir %q is a system folder; name a folder of its own in it", dir)
+	}
+	if winInside(d, data) || winInside(data, d) {
+		return fmt.Errorf("children_data_dir %q overlaps the agent's data folder %s (configuration, keys; ADR-0091)", dir, dataDir)
+	}
+	return nil
+}
+
+// winInside: p is base or below it, compared the way Windows compares paths (case-insensitive, backslashes).
+func winInside(p, base string) bool {
+	return strings.EqualFold(p, base) || (len(p) > len(base) && strings.EqualFold(p[:len(base)+1], base+`\`))
+}
+
 // childRunAs: the identity a child runs as on the given platform.
 func childRunAs(sp ChildSpec, goos string) string {
 	if goos != "windows" {
@@ -84,6 +139,9 @@ func childRunAs(sp ChildSpec, goos string) string {
 }
 
 var winAbsPath = regexp.MustCompile(`^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)`)
+
+// winDrivePath: an absolute path on a local drive (no network share).
+var winDrivePath = regexp.MustCompile(`^[A-Za-z]:\\`)
 
 // validateRunAs: run_as is localservice (default) or system with a reason; the keys exist only on Windows.
 func validateRunAs(sp ChildSpec, goos string) error {
@@ -118,13 +176,13 @@ func validateRunAs(sp ChildSpec, goos string) error {
 // reportChildIdentities prints, for check-config, the identity of every enabled child and its access as checked now (no
 // change). An error only when a child could not be started under its identity at all; missing grants are not an error,
 // the agent sets them before the start.
-func reportChildIdentities(specs []ChildSpec, dataDir string, w io.Writer) error {
+func reportChildIdentities(specs []ChildSpec, dirs childDirs, w io.Writer) error {
 	refused := 0
 	for _, sp := range specs {
 		if !sp.on() {
 			continue
 		}
-		who, access, note, err := checkChildIdentity(sp, dataDir)
+		who, access, note, err := checkChildIdentity(sp, dirs)
 		if err != nil {
 			refused++
 			fmt.Fprintf(w, "refused: child %s runs as %s, but: %v\n", sp.Name, who, err)

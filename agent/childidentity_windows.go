@@ -57,7 +57,7 @@ func runningAsSystem() bool {
 
 // prepareChildLaunch: the token, environment and folder access for one start (ADR-0088). With an error the child is
 // refused; the returned launch still carries the access found, for the status.
-func prepareChildLaunch(sp ChildSpec, dataDir string) (*childLaunch, error) {
+func prepareChildLaunch(sp ChildSpec, dirs childDirs) (*childLaunch, error) {
 	who := childRunAs(sp, "windows")
 	if who == runAsSystem {
 		return &childLaunch{runAs: who, attr: childProcAttr(), env: os.Environ(), release: func() {}}, nil
@@ -67,8 +67,8 @@ func prepareChildLaunch(sp ChildSpec, dataDir string) (*childLaunch, error) {
 	if err != nil {
 		return l, err
 	}
-	l.access = childAccessPlan(sp, dataDir)
-	ensureAccess(l.access, dataDir, func(a ChildAccess) error { return accessAs(tok, a) }, grantLocalService)
+	l.access = childAccessPlan(sp, dirs)
+	ensureAccess(l.access, dirs, func(a ChildAccess) error { return accessAs(tok, a) }, grantLocalService)
 	markResolve(l.access, func(p string) string { return resolveAs(tok, p) })
 	for _, a := range l.access {
 		if a.refuses() {
@@ -89,12 +89,12 @@ func prepareChildLaunch(sp ChildSpec, dataDir string) (*childLaunch, error) {
 
 // checkChildIdentity: what check-config reports. Checks access as LOCAL SERVICE but grants nothing; only LocalSystem can
 // log on that account, so from an administrator's console the access stays "not checked" (said as a note, not an error).
-func checkChildIdentity(sp ChildSpec, dataDir string) (string, []ChildAccess, string, error) {
+func checkChildIdentity(sp ChildSpec, dirs childDirs) (string, []ChildAccess, string, error) {
 	who := childRunAs(sp, "windows")
 	if who == runAsSystem {
 		return who, nil, "", nil
 	}
-	plan := childAccessPlan(sp, dataDir)
+	plan := childAccessPlan(sp, dirs)
 	if !runningAsSystem() {
 		for i := range plan {
 			plan[i].State = "not checked"
@@ -106,7 +106,7 @@ func checkChildIdentity(sp ChildSpec, dataDir string) (string, []ChildAccess, st
 		return who, nil, "", err
 	}
 	defer tok.Close()
-	ensureAccess(plan, dataDir, func(a ChildAccess) error { return accessAs(tok, a) }, nil)
+	ensureAccess(plan, dirs, func(a ChildAccess) error { return accessAs(tok, a) }, nil)
 	markResolve(plan, func(p string) string { return resolveAs(tok, p) })
 	return who, plan, "", nil
 }
@@ -115,7 +115,7 @@ func checkChildIdentity(sp ChildSpec, dataDir string) (string, []ChildAccess, st
 // absolute path, read_paths and write_paths. Paths in the children's data folder (or, from before ADR-0091, the agent's
 // own folder) become modify on the child's own folder there (the first level below it); everything else is read. Parents come before their contents, so a folder's inherited
 // grant is seen before its subfolders are checked.
-func childAccessPlan(sp ChildSpec, dataDir string) []ChildAccess {
+func childAccessPlan(sp ChildSpec, dirs childDirs) []ChildAccess {
 	type cand struct{ path, from, need string }
 	var cands []cand
 	if exe, err := exec.LookPath(sp.Cmd); err == nil {
@@ -153,7 +153,7 @@ func childAccessPlan(sp ChildSpec, dataDir string) []ChildAccess {
 	var out []ChildAccess
 	at := map[string]int{}
 	for _, c := range cands {
-		a := classifyAccess(c.path, c.from, c.need, dataDir)
+		a := classifyAccess(c.path, c.from, c.need, dirs)
 		k := strings.ToLower(a.Path)
 		if i, ok := at[k]; ok {
 			if out[i].Need == needRead && a.Need == needModify {
@@ -184,13 +184,13 @@ func underDir(p, base string) (string, bool) {
 
 // classifyAccess: in the children's data folder (ADR-0091) or, from before, the agent's own folder, a path becomes modify
 // on the child's own folder there (the first level); anything else is read, never granted when too broad.
-func classifyAccess(path, from, need, dataDir string) ChildAccess {
+func classifyAccess(path, from, need string, dirs childDirs) ChildAccess {
 	p := filepath.Clean(path)
 	a := ChildAccess{Path: p, From: from, Need: needRead}
 	if need == needModify {
 		a.Need = needModify
 	}
-	root, data := childDataRoot(dataDir), filepath.Clean(dataDir)
+	root, data := dirs.root, dirs.data
 	for _, base := range []string{root, data} {
 		rel, ok := underDir(p, base)
 		if !ok {
@@ -243,8 +243,8 @@ func tooBroad(p string) string {
 
 // ensureAccess fills in each entry's state: checks it as the child's account, grants what is missing (grant nil = only
 // check, for check-config) and checks again. The child's own data folder is created when it does not exist yet.
-func ensureAccess(plan []ChildAccess, dataDir string, check func(ChildAccess) error, grant func(ChildAccess) error) {
-	root, rootIssue, rootSeen := childDataRoot(dataDir), "", false
+func ensureAccess(plan []ChildAccess, dirs childDirs, check func(ChildAccess) error, grant func(ChildAccess) error) {
+	root, rootIssue, rootSeen := dirs.root, "", false
 	for i := range plan {
 		a := &plan[i]
 		if a.inRoot {
