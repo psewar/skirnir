@@ -1,7 +1,7 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-04
-decision-makers: maintainer
+decision-makers: maintainer (accepted on 2026-12-09, with the gate on by default: `spill_gate_gib` 0.5 GiB)
 ---
 
 # A new RAM spill after an Ollama version change holds the rollout
