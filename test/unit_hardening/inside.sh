@@ -33,4 +33,21 @@ expect "after reload" "active 200" "$(systemctl is-active skirnir-router) $(code
 problems=$(journalctl -u skirnir-router --no-pager -o cat | grep -i -E 'traceback|permission denied|not permitted|operation not permitted|EPERM|read-only file system' || true)
 expect "journal without refused calls or files" "" "$problems"
 echo "exposure: $(systemd-analyze security skirnir-router 2>/dev/null | tail -1)"
+# The secrets units with a secret store that gives no answer (ADR-0180): a loopback port nobody listens on. The unit in
+# front of the router start counts render-env.sh's exit code 75 as success, the timer's unit schedules a new attempt.
+state_line() { journalctl -u "$1" --no-pager -o cat | grep '^STATE: ' | tail -1; }
+printf '%s\n' 'SECRET_STORE_DOMAIN=http://127.0.0.1:9' 'SECRET_STORE_CLIENT_ID=client-synthetic' \
+  'SECRET_STORE_CLIENT_SECRET=secret-synthetic' 'PROJECT_ID=project-synthetic' > /etc/skirnir-router-secrets/render-env.conf
+chmod 0600 /etc/skirnir-router-secrets/render-env.conf
+systemctl start skirnir-router-secrets.service; started=$?
+expect "secrets unit, store without an answer" "0 success 75 STATE: not-ready" \
+  "$started $(systemctl show skirnir-router-secrets.service -P Result) $(systemctl show skirnir-router-secrets.service -P ExecMainStatus) $(state_line skirnir-router-secrets.service)"
+systemctl restart skirnir-router
+for _ in $(seq 1 30); do curl -sk -o /dev/null https://127.0.0.1:11434/api/version && break; sleep 0.5; done
+expect "router restart with a store that is not ready" "active 200" "$(systemctl is-active skirnir-router) $(code https://127.0.0.1:11434/api/version)"
+systemctl start skirnir-router-secrets-refresh.service 2>/dev/null; started=$?   # the first run fails: that is the case
+expect "timer's unit, store without an answer: a new attempt is scheduled" "1 activating auto-restart STATE: not-ready" \
+  "$started $(systemctl show skirnir-router-secrets-refresh.service -P ActiveState) $(systemctl show skirnir-router-secrets-refresh.service -P SubState) $(state_line skirnir-router-secrets-refresh.service)"
+systemctl stop skirnir-router-secrets-refresh.service
+rm -f /etc/skirnir-router-secrets/render-env.conf
 exit $FAILED
