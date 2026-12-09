@@ -3,7 +3,7 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "342ce85b7815f3064973a9127e8f3a635ffef035",
- "change_digest": "0c9b05ebe78f11a2a77bde97f80d9c8a392117909cd4e4e8d4999ea518bd2f54",
+ "change_digest": "52842004f10a418d25e4d933008ce88e2b0538f0badc93cafcedaf43a933351f",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "AGENTS.md",
@@ -121,6 +121,11 @@
    "evidence": "every self-test whose file or fixture changed passes."
   },
   {
+   "command": "every run step of the CI jobs python and sessions-postgres, read from ci.yml (Linux, Python 3.11, pip-seeded venv from requirements-ci-lock.txt; the two pwsh self-tests on Windows)",
+   "result": "passed",
+   "evidence": "all steps pass, including selftest_container_image.py, which the first CI run of this branch failed: the refusal message's fallback placeholder must stay a WSL path under /mnt/, now /mnt/<drive>/<checkout>. check_neutral now reports a folder git cannot read (exit 2) instead of a traceback, with a self-test."
+  },
+  {
    "command": "python test/run_tests.py",
    "result": "passed",
    "evidence": "346 PASS, 0 failures; covers the changed fake_agent GPU name."
@@ -143,7 +148,7 @@
  ],
  "limitations": [
   "go test ran on Windows only; the agent change is comments and test strings, so Linux was covered by go vet with GOOS=linux.",
-  "test/smoke_container.sh was not run; its only change is the placeholder text of a refusal message.",
+  "test/smoke_container.sh itself (container build) was not run; its only change is the placeholder of a refusal message, which selftest_container_image.py covers.",
   "CI has no site term list, so only the generic rules run there; the full check ran with the maintainer's list.",
   "The published git history still holds the removed information; rewriting it was decided against."
  ]

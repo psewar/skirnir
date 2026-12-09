@@ -142,6 +142,9 @@ with tempfile.TemporaryDirectory() as tmp:
         cn.commit_messages(f"--output={out}") is None and cn.main(["--commits", f"--output={out}"]) == 2
         and not os.path.exists(out),
     )
+    root, cn.ROOT = cn.ROOT, os.path.join(tmp, "a")  # a folder that is no git checkout
+    check("a folder git cannot read is reported, not a traceback", cn.repo_files() is None and cn.main([]) == 2)
+    cn.ROOT = root
 if saved is None:
     os.environ.pop("NEUTRAL_SITE_TERMS", None)
 else:

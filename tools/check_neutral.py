@@ -26,7 +26,7 @@ Not matched, each with its reason in the code: the publishing account (from the 
 "@account", as "account/" (URLs, merge commits) and in the copyright line of LICENSE; this project's own name;
 the words in ALLOWED_TERMS. SYNTHETIC files hold made-up user text, so the operations-log and date rules skip them.
 This file and its self-test are checked against site terms only. Exit 0 clean, 1 hits (file:line and what matched),
-2 no site list or the commits could not be read.
+2 no site list, or git cannot read the checkout or the commits.
 """
 
 import glob
@@ -219,13 +219,15 @@ def publishing_location() -> tuple[str | None, str | None]:
     return (m.group(1), m.group(2)) if m else (None, None)
 
 
-def repo_files() -> list[str]:
-    out = subprocess.run(
+def repo_files() -> list[str] | None:
+    """Tracked and untracked, not ignored files of the checkout, or None when git cannot read it."""
+    done = subprocess.run(
         [shutil.which("git"), "-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         capture_output=True,
-        check=True,
-    ).stdout
-    names = [p for p in out.decode("utf-8").split("\0") if p]
+    )
+    if done.returncode != 0:
+        return None
+    names = [p for p in done.stdout.decode("utf-8").split("\0") if p]
     return sorted(p for p in names if os.path.isfile(os.path.join(ROOT, p)))
 
 
@@ -309,6 +311,13 @@ def main(argv: list[str]) -> int:
         what = f"{len(msgs)} commit message(s)"
     elif not argv:
         files = repo_files()
+        if files is None:
+            print(
+                f"check_neutral: git cannot list the files of {ROOT}; run it in a git checkout, or name the files"
+                " with --text",
+                file=sys.stderr,
+            )
+            return 2
         hits = [h for r in files for h in check_file(os.path.join(ROOT, r), r, terms, location)]
         what = f"{len(files)} files"
         if has_ref("origin/main"):
