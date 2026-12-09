@@ -306,7 +306,7 @@ func TestSupervisorRecordsTheProfileOfTheUpstreamChildOnly(t *testing.T) {
 	args := []string{"-test.run=^TestUpstreamProfileHelperProcess$", "serve", "--n-cpu-moe", "12"}
 	server := ChildSpec{Name: "server", Cmd: copyTestBinary(t, "server"), Args: args, Env: []string{profileHelper + "=1"}}
 	stt := ChildSpec{Name: "stt", Cmd: copyTestBinary(t, "stt"), Args: args, Env: []string{profileHelper + "=1"}}
-	s, err := newSupervisor([]ChildSpec{server, stt}, LogCfg{Dir: t.TempDir()}, quietLogger(), t.TempDir())
+	s, err := newSupervisor([]ChildSpec{server, stt}, LogCfg{Dir: t.TempDir()}, quietLogger(), childDirsFor(t.TempDir(), ""))
 	if err != nil {
 		t.Fatal(err)
 	}

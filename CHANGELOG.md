@@ -1,5 +1,19 @@
 # Changelog
 
+## Children's data folder on another drive (unreleased; agent 0.42.0, router unchanged)
+
+- **Agent 0.42.0 (Windows): new top-level key `children_data_dir`** names the children's data folder when it should
+  not sit next to the agent's (`<data folder>-children`, ADR-0091), for example to keep the models on a second drive
+  (ADR-0180, proposed). No breaking change: empty keeps the default. The agent creates and checks the named folder
+  exactly like the default one; the configuration check refuses drive roots, relative and network paths, `..`,
+  system folders and any folder that overlaps the agent's data folder, and the key on other platforms.
+- The ancestor check (ADR-0085, also for the children's data folder) no longer counts delete on a volume's root
+  folder, which can be neither deleted nor renamed. Data drives grant `Authenticated Users` modify on their root, so
+  until now every program or data folder on such a drive was refused. Delete-child, permissions, owner and full
+  control on the root still count.
+- Moving data to the new folder is an operator step (stop, move as administrator, set the key and the paths, start);
+  see `docs/install-agent.md`.
+
 ## Weekly lock freshness check (unreleased; router and agent unchanged)
 
 - The weekly *Security checks* run has a new job `python-lock-freshness` (also on manual dispatch, never on pushes or

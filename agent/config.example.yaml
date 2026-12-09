@@ -155,6 +155,9 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #   client_id: ...
 #   client_secret: ...
 
+# children_data_dir: 'G:\skirnir-agent-children' # nur Windows, ADR-0180: Datenordner der Kinder auf einem anderen
+#                                             #   Laufwerk (leer = Datenordner des Agenten + '-children', ADR-0091);
+#                                             #   der Agent legt ihn geschuetzt an wie den Standardordner
 # children:                                     # optionale Kindprozesse, die der Agent startet/ueberwacht (Beispiel: ein STT-Server)
 #   - name: stt
 #     # enabled: false                          # Eintrag behalten, aber nicht starten

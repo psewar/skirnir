@@ -70,7 +70,7 @@ func TestSupervisorRefusesChildWithoutIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { log.file.Close() })
-	s, err := newSupervisor([]ChildSpec{sp}, logc, log, t.TempDir())
+	s, err := newSupervisor([]ChildSpec{sp}, logc, log, childDirsFor(t.TempDir(), ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestReportChildIdentities(t *testing.T) {
 	var out bytes.Buffer
 	off := false
 	specs := []ChildSpec{{Name: "stt", Cmd: "x"}, {Name: "off", Cmd: "y", Enabled: &off}}
-	if err := reportChildIdentities(specs, t.TempDir(), &out); err != nil {
+	if err := reportChildIdentities(specs, childDirsFor(t.TempDir(), ""), &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "identity: child stt runs as ") || strings.Contains(out.String(), "child off") {

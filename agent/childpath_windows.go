@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -48,6 +49,18 @@ func sidName(sid *windows.SID) string {
 	return sid.String()
 }
 
+// exposureMaskFor: the rights that count for kind on path. A volume's root folder can be neither deleted nor renamed, so
+// delete on it moves nothing below it; data drives Windows formats grant Authenticated Users modify on their root, and
+// without this every folder on such a drive would count as changeable by others (ADR-0180). Delete-child, permissions,
+// owner and full control on the root still count.
+func exposureMaskFor(path string, kind exposureKind) uint32 {
+	mask := exposureMask[kind]
+	if c := filepath.Clean(path); kind == exposeAncestor && filepath.Dir(c) == c {
+		mask &^= accessDelete
+	}
+	return mask
+}
+
 func pathExposure(path string, kind exposureKind) (string, error) {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
@@ -68,7 +81,7 @@ func pathExposure(path string, kind exposureKind) (string, error) {
 	if dacl == nil {
 		return "everyone (no access list)", nil
 	}
-	mask := exposureMask[kind]
+	mask := exposureMaskFor(path, kind)
 	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {

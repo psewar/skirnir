@@ -149,7 +149,13 @@ Lesen auf Ordnern ausserhalb des Datenordners des Agenten, Ändern nur auf dem e
 **Datenordner der Kinder** `C:\ProgramData\skirnir-agent-children\<ordner>` (ADR-0091; der Datenordner des Agenten mit
 angehängtem `-children`). Diesen Ordner legt der Agent vor dem ersten Start selbst an, lesbar nur für System und
 Administratoren (LOCAL SERVICE darf ihn nur auflisten), und lehnt Kinder mit Daten darin ab, wenn jemand anderes ihn
-ändern kann - dann den Ordner löschen, der Agent legt ihn neu an. Die Daten der Kinder (Modelle und Home von Ollama,
+ändern kann - dann den Ordner löschen, der Agent legt ihn neu an. Soll er auf einem anderen Laufwerk liegen, etwa die Modelle auf einer
+zweiten NVMe, nennt ihn der Schlüssel `children_data_dir: 'G:\skirnir-agent-children'` auf oberster Ebene (Agent 0.42.0,
+ADR-0180): Der Agent behandelt ihn genau wie den Standardordner (legt ihn geschützt an, lehnt ihn ab, solange andere ihn
+ändern können), und die Konfigurationsprüfung lehnt Laufwerkswurzeln, Netzwerkpfade, Systemordner und jeden Ordner ab,
+der sich mit dem Datenordner des Agenten überschneidet. Löschen auf dem Wurzelordner eines Laufwerks (Datenlaufwerke
+geben es `Authentifizierte Benutzer`) zählt nicht gegen einen Ordner darunter. Vorhandene Daten dorthin umziehen: Dienst
+stoppen, Ordner als Administrator verschieben, Schlüssel und die Pfade in `env`/`args` setzen, Dienst starten. Die Daten der Kinder (Modelle und Home von Ollama,
 Caches, Logs, die ein Kind selbst schreibt) gehören dorthin, nicht in den Ordner des Agenten: LOCAL SERVICE darf den
 Ordner des Agenten nicht auflisten, und ein Programm, das seine Pfade auflöst (Ollama, jedes Go-Programm), scheitert
 darunter mit "Access is denied", obwohl es die Dateien öffnen dürfte. Daten, die noch im Ordner des Agenten liegen,

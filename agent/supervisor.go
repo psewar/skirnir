@@ -67,15 +67,16 @@ var restartBackoff = []time.Duration{time.Second, 5 * time.Second, 30 * time.Sec
 // exposureRecheck: a refused child is checked again this often, so it starts by itself once its folder is fixed.
 var exposureRecheck = time.Minute
 
-// dataDir: the agent's data folder (next to config.yaml); a LOCAL SERVICE child may write only its own folder below it.
-func newSupervisor(specs []ChildSpec, logc LogCfg, log *Logger, dataDir string) (*Supervisor, error) {
+// dirs: the agent's data folder (next to config.yaml) and the children's data folder; a LOCAL SERVICE child may write
+// only its own folder in the latter.
+func newSupervisor(specs []ChildSpec, logc LogCfg, log *Logger, dirs childDirs) (*Supervisor, error) {
 	g, err := newChildGroup()
 	if err != nil {
 		return nil, err
 	}
 	s := &Supervisor{specs: specs, logc: logc, log: log, group: g, children: map[string]*childState{},
 		truncations: newTruncations(), exposure: childExposure}
-	s.launch = func(sp ChildSpec) (*childLaunch, error) { return prepareChildLaunch(sp, dataDir) }
+	s.launch = func(sp ChildSpec) (*childLaunch, error) { return prepareChildLaunch(sp, dirs) }
 	for _, sp := range specs {
 		s.children[sp.Name] = &childState{spec: sp}
 	}

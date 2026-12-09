@@ -31,7 +31,7 @@ func TestChildAccessPlan(t *testing.T) {
 		Args: []string{"app.py", "--log-file", filepath.Join(data, "stt", "stt.log"), "--model=" + filepath.Join(models, "whisper"),
 			"relative\\path", "--config", filepath.Join(data, "config.yaml")},
 		ReadPaths: []string{filepath.Join(root, "extra")}, WritePaths: []string{filepath.Join(data, "STT")}}
-	plan := childAccessPlan(sp, data)
+	plan := childAccessPlan(sp, childDirsFor(data, ""))
 	got := map[string]ChildAccess{}
 	for i, a := range plan {
 		got[strings.ToLower(a.Path)] = a
@@ -86,7 +86,7 @@ func TestChildAccessPlanChildrenRoot(t *testing.T) {
 		Args:      []string{"--cache=" + filepath.Join(root, "ollama-models", "cache", "x.bin")},
 		ReadPaths: []string{root, filepath.Join(root, "notes.txt")}}
 	got := map[string]ChildAccess{}
-	for _, a := range childAccessPlan(sp, data) {
+	for _, a := range childAccessPlan(sp, childDirsFor(data, "")) {
 		got[strings.ToLower(a.Path)] = a
 	}
 	for _, n := range []string{"ollama-models", "ollama-home"} {
@@ -139,7 +139,7 @@ func TestEnsureChildRoot(t *testing.T) {
 	}
 	plan := []ChildAccess{{Path: filepath.Join(root, "ollama"), Need: needModify, ownData: true, inRoot: true}}
 	granted := false
-	ensureAccess(plan, filepath.Join(base, "agent"), func(ChildAccess) error { return errors.New("Access is denied.") },
+	ensureAccess(plan, childDirsFor(filepath.Join(base, "agent"), ""), func(ChildAccess) error { return errors.New("Access is denied.") },
 		func(ChildAccess) error { granted = true; return nil })
 	if !plan[0].refuses() || !strings.Contains(plan[0].State, "children's data folder") || granted {
 		t.Fatalf("a child's folder in an unsafe children's data folder: want refused without grant, got %q (granted %v)",
@@ -214,7 +214,7 @@ func TestEnsureAccess(t *testing.T) {
 	}
 
 	plan := mk()
-	ensureAccess(plan, data, check, nil) // check-config: nothing changes
+	ensureAccess(plan, childDirsFor(data, ""), check, nil) // check-config: nothing changes
 	if _, err := os.Stat(own); err == nil {
 		t.Fatal("check only must not create the child's folder")
 	}
@@ -226,7 +226,7 @@ func TestEnsureAccess(t *testing.T) {
 	}
 
 	plan = mk()
-	ensureAccess(plan, data, check, grant)
+	ensureAccess(plan, childDirsFor(data, ""), check, grant)
 	wantStart := []string{"ok", "granted", "denied: grant failed", "denied: still no access", "not granted", "missing", "granted"}
 	for i, a := range plan {
 		if !strings.HasPrefix(a.State, wantStart[i]) {
@@ -263,7 +263,7 @@ func TestEnsureAccessNeverGrantsThroughLinks(t *testing.T) {
 	denied := func(ChildAccess) error { return errors.New("Access is denied.") }
 	var grantedPaths []string
 	grant := func(a ChildAccess) error { grantedPaths = append(grantedPaths, a.Path); return nil }
-	ensureAccess(plan, filepath.Join(root, "agent"), denied, grant)
+	ensureAccess(plan, childDirsFor(filepath.Join(root, "agent"), ""), denied, grant)
 	want := []string{"is a link", "is a link", "can change it or a folder above", ""}
 	for i, a := range plan[:3] {
 		if !strings.HasPrefix(a.State, "not granted: ") || !strings.Contains(a.State, want[i]) || a.refuses() {
