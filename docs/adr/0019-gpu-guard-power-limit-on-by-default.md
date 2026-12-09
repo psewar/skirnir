@@ -44,4 +44,4 @@ that arrive over localhost (review fix in 0.9.0).
 
 ### Confirmation
 
-`agent/guard_test.go`; load test and night run measured on 2026-09-25 (`design/gpu-guard.md` 5a, 5b).
+`agent/guard_test.go`; load test and night run measured (`design/gpu-guard.md` 5a, 5b).

@@ -26,7 +26,7 @@ them from somewhere, reproducibly, and needs a fixed account that volume owners 
   at build time.
 * Rebuilding the same commit gives the same packages; a base image update arrives as a reviewable digest change.
 * Hosts keep their behaviour: the systemd install and its lock do not change.
-* The image works on amd64 and arm64 (Raspberry Pi, many NAS boxes) without a compiler.
+* The image works on amd64 and arm64 (single-board computers, many NAS boxes) without a compiler.
 * Operators can give bind-mounted folders to the router's account without knowing image internals.
 
 ## Considered Options

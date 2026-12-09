@@ -54,7 +54,7 @@ func newChildGroup() (*childGroup, error) {
 // starts lands in it automatically - including processes created later.
 //
 // Why: killChild only terminated the main process on Windows. Ollama starts its model as a separate
-// process (llama-server). On 2026-09-23 the Supervisor restarted Ollama after failed
+// process (llama-server). Once the Supervisor restarted Ollama after failed
 // health checks - the model process survived as an orphan with 23.5 GiB of GPU memory, the new
 // Ollama did not know about it, the router counted it as foreign VRAM and kept the node "busy" for hours.
 // The service Job Object only cleans up when the whole service dies; this one does so on every restart.

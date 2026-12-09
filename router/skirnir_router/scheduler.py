@@ -144,7 +144,7 @@ def _interactive_pick(per_tier, req, now):
     voice command waited up to 60 s behind a minute-long agent request, although a free tier was ready on a second node.
     Order: free warm tier (tier rank), then free cold tier. Never cloud tiers (cost, data class -
     handled by the normal path). None = no free tier: proceed normally, then wait at the warm node.
-    A cold tier on the busy node only if it fits beside the answering model (ADR-0097): on 2026-11-16 a cold fallback
+    A cold tier on the busy node only if it fits beside the answering model (ADR-0097): a cold fallback
     loaded next to the busy first model evicted it as soon as its request ended, and the requests waiting for it went
     to the cloud."""
     local = [pt for pt in per_tier if not pt[1].get("cloud")]
@@ -404,7 +404,7 @@ def assess(n, t, ctx, now):
     if n.is_loaded(model) and (lc is None or lc >= ctx):
         # Already loaded with sufficient context: needs no extra VRAM, so no budget check.
         # The Heartbeat during/shortly after a response shows little free VRAM (compute buffer, KV); with the
-        # Budget check failed on 2026-09-10 for the warm primary node 0.2 s after its own response,
+        # Budget check once failed for the warm primary node 0.2 s after its own response,
         # and the follow-up request ran on the fallback tier of the other node.
         return None, {}
     if n.mem_pressure:   # Agent >= 0.17.0: RAM tight - do not load cold (the loaded one above keeps answering)

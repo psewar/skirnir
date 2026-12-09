@@ -159,8 +159,8 @@ _e("modes.ollama_update.quality_min_lost", "int", "Qualitaets-Halt ab verlorenen
    label_en="Quality hold from lost probes", help_en="when a model on the canary lost this many probes more than it gained after the update (and at least this many), the rollout holds (ADR-0176); only with quality_probes in config.yaml")
 _e("modes.ollama_update.quality_pass_budget_min", "float", "Zeitbudget je Probendurchgang (min)", "ein Durchgang ueber alle Proben; die Basislinie braucht zwei, das Nachtfenster muss das Doppelte plus 10 min fassen; was nicht ins Restfenster passt, beginnt nicht, was laenger dauert, ist unklar (ADR-0176)", G, 15, min=1, max=240,
    label_en="Time budget per probe pass (min)", help_en="one pass over all probes; the baseline needs two, so the night window must hold twice this plus 10 min; a pass that does not fit the rest of the window does not start, one that takes longer is unclear (ADR-0176)")
-_e("modes.ollama_update.timezone", "str", "Zeitzone des Fensters", "IANA-Name, z. B. Europe/Zurich; leer = Ortszeit des Routers (Container laufen oft auf UTC)", G, "",
-   label_en="Window time zone", help_en="IANA name, e.g. Europe/Zurich; empty = router local time (containers often run on UTC)")
+_e("modes.ollama_update.timezone", "str", "Zeitzone des Fensters", "IANA-Name, z. B. America/New_York; leer = Ortszeit des Routers (Container laufen oft auf UTC)", G, "",
+   label_en="Window time zone", help_en="IANA name, e.g. America/New_York; empty = router local time (containers often run on UTC)")
 _e("modes.ollama_update.check_interval_h", "float", "Pruefung alle h", "wie oft der Router die neueste Version erfragt", G, 6, min=1, max=168,
    label_en="Check every h", help_en="how often the router asks for the latest version")
 _e("modes.ollama_update.release_url", "str", "Release-Quelle", "GitHub-API des neuesten Releases (tag_name, assets, sha256sum.txt) oder bei Art 'document' die endgueltige HTTPS-Adresse des Release-Dokuments; der Agent laedt von seiner eigenen festen Quelle", G, "https://api.github.com/repos/ollama/ollama/releases/latest",
@@ -177,8 +177,8 @@ _e("modes.upstream_window.window_start", "str", "Fenster von (HH:MM)", "darf ueb
    label_en="Window from (HH:MM)", help_en="may cross midnight")
 _e("modes.upstream_window.window_end", "str", "Fenster bis (HH:MM)", "z. B. 01:00 bis 07:00", G, "07:00",
    label_en="Window to (HH:MM)", help_en="e.g. 01:00 to 07:00")
-_e("modes.upstream_window.timezone", "str", "Zeitzone des Fensters", "IANA-Name, z. B. Europe/Zurich; leer = Ortszeit des Routers", G, "",
-   label_en="Time zone of the window", help_en="IANA name, e.g. Europe/Zurich; empty = router local time")
+_e("modes.upstream_window.timezone", "str", "Zeitzone des Fensters", "IANA-Name, z. B. America/New_York; leer = Ortszeit des Routers", G, "",
+   label_en="Time zone of the window", help_en="IANA name, e.g. America/New_York; empty = router local time")
 _e("modes.upstream_window.idle_hold_s", "float", "außerhalb anhalten nach Leerlauf (s)",
    "so lange muss das Modell des Servers außerhalb des Fensters ungenutzt sein, bevor der Router ihn wieder anhaelt", G, 900, min=60, max=86400,
    label_en="hold outside after idle (s)", help_en="the server's model must be unused this long outside the window before the router holds it again")

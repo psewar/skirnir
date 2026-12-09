@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-25
-decision-makers: kay (maintainer), accepted 2026-11-25; proposed by Claude while working through the open risk-register items
+decision-makers: maintainer, accepted 2026-11-25; proposed by Claude while working through the open risk-register items
 ---
 
 # Writes into a shared memory scope can wait for a reviewer before they reach the bank

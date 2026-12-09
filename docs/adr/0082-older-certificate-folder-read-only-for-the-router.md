@@ -6,7 +6,7 @@ decision-makers: operator
 
 # The router sees the older certificate folder read-only too
 
-> Source: follow-up to the TM-14 review (ADR-0073), found while rolling it out on 2026-11-12. Complements ADR-0073.
+> Source: follow-up to the TM-14 review (ADR-0073), found while rolling it out. Complements ADR-0073.
 
 ## Context and Problem Statement
 

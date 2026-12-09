@@ -87,7 +87,7 @@ invalid override changes nothing, and what an OpenAI-compatible node and a cloud
 router journal names the tier of each request; the same voice question is repeated against the role after setting
 `options`.
 
-Checked in operation on 2026-11-15 with router 0.30.0 and `options: { temperature: 0 }` on the voice role, the 2-bit
+Checked in operation with router 0.30.0 and `options: { temperature: 0 }` on the voice role, the 2-bit
 mixture-of-experts model as its first tier and no sampling set on the server itself: the same question through the
 voice pipeline answered **6 of 6** correctly, each with 2 tool calls, in 1.9-4.7 s; the router journal shows all 18
 calls on that first tier. Before, with the server's default sampling, 5 of 12.

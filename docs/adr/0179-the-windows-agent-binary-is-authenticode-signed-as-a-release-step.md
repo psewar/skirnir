@@ -25,7 +25,7 @@ in the Microsoft Trusted Root Program. An unsigned app is blocked. There are no 
 out are turning Smart App Control off or having the developer sign the app. A release binary is new on the day of the
 release, so it usually has no cloud reputation yet.
 
-That is what happened with release v0.67.1 (router 0.62.1, agent 0.41.0) on 2026-12-08. The release asset, which
+That is what happened with release v0.67.1 (router 0.62.1, agent 0.41.0). The release asset, which
 *Release provenance* had rebuilt and attested, was blocked on a Windows node with Smart App Control. The update ended
 as `failed` with kind `app_control` (agent 0.19.1 and later report the kind from the Windows error code; the router
 then retries every 30 minutes), and the old agent kept running. To get the new agent onto the node, the operator
@@ -34,7 +34,7 @@ covers what runs there.
 
 The repository is inconsistent on this point:
 
-* Since 2026-09-26 it has had `agent/sign.ps1` (signtool, SHA-256, RFC 3161 timestamp, a certificate from the user's
+* It has had `agent/sign.ps1` (signtool, SHA-256, RFC 3161 timestamp, a certificate from the user's
   store, a smart card or a cloud key provider). `deploy.py --agent` also refuses an unsigned Windows binary once
   `AGENT_SIGN_THUMBPRINT` is set. ADR-0020 and `docs/operations.md` say the release binary is signed after the build.
 * Since provenance by rebuild (ADR-0075, v0.31.0), the release notes of every release from v0.32.0 to v0.67.1 instead
@@ -160,7 +160,7 @@ Whichever signing option is chosen, these rules apply:
 * **What a signature allows.** Smart App Control, and App Control policies that trust the Microsoft roots, start the
   file. A signature proves who signed, not that the file is safe.
 * **Key custody.** Option 3: the maintainer's card. The CA/Browser Forum has required a hardware module for subscriber
-  keys since 2023-06-01, so the key cannot be exported. A workstation compromised while the card is inserted and
+  keys since June 2023, so the key cannot be exported. A workstation compromised while the card is inserted and
   unlocked can still use it as a signing oracle, the same exposure as the Ed25519 key on that workstation. Options 2a
   and 2b: the service holds the key; whoever can run the signing job, or approve the request, can sign. Bind that to
   release events, a protected GitHub environment with the maintainer as required reviewer, and (2a) a federated
@@ -214,7 +214,7 @@ Every later release is then checked by CI against this record; a failure leaves 
   * waiting for a cloud verdict (the router retries every 30 minutes; with few downloads a verdict may never come);
   * turning Smart App Control off (recent Windows updates allow turning it back on where the device supports it);
   * an App Control policy for managed devices that allows each release's hash;
-  * a local build that no attestation covers, as on 2026-12-08.
+  * a local build that no attestation covers, as with release v0.67.1.
 
   Each of these weakens a protection or the provenance chain. A first installation by starting the file is blocked in
   the same way.
@@ -286,7 +286,7 @@ Sources, read on 2026-12-08:
   in the [CCADB report](https://ccadb.my.salesforce-sites.com/microsoft/IncludedCACertificateReportForMSFT).
 * CA/Browser Forum [Baseline Requirements for Code Signing Certificates](https://cabforum.org/working-groups/code-signing/requirements/),
   version 3.11.0, by section: 460 days for certificates issued from 2026-03-01 (6.3.2), a hardware crypto module for
-  subscriber keys since 2023-06-01 (6.2.7, subscriber private key protection), revocation within 24 hours of a key
+  subscriber keys since June 2023 (6.2.7, subscriber private key protection), revocation within 24 hours of a key
   compromise (4.9.1), a revocation date set to the earliest suspected compromise (4.9.5).
 * [PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format): the attribute certificate table at the
   end of the file, not loaded into memory; the regions excluded from the Authenticode image hash (Appendix A).

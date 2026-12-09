@@ -21,7 +21,7 @@ func fakeGPUZ(sensors map[string]float64) []byte {
 	binary.LittleEndian.PutUint32(b[8:], 123456)
 	off := gpuzHeaderSize
 	putUTF16(b[off:], "CardName")
-	putUTF16(b[off+512:], "NVIDIA GeForce RTX 5090")
+	putUTF16(b[off+512:], "Example GPU 32 GB")
 	off += gpuzRecSize
 	putUTF16(b[off:], "Monitor 1\\Serial")
 	putUTF16(b[off+512:], "GEHEIM")
@@ -46,7 +46,7 @@ func TestParseGPUZ(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Version != 1 || d.LastUpdate != 123456 || d.Card != "NVIDIA GeForce RTX 5090" {
+	if d.Version != 1 || d.LastUpdate != 123456 || d.Card != "Example GPU 32 GB" {
 		t.Fatalf("Kopf falsch: %+v", d)
 	}
 	if len(d.Sensors) != 10 {

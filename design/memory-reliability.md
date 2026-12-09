@@ -176,6 +176,6 @@ it does not install an entire agent environment or run a full model-driven agent
 Both live scenarios wait for actual extraction before cleanup. Cleanup targets only
 run-owned UUID documents, not the shared bank. A cleanup failure fails the test;
 check the disposable service before reusing it. Real model extraction is stochastic,
-so a missing marker is a real test failure, not silently converted to success.
+so a missing marker fails the test instead of being silently converted to success.
 Without isolated backend/model credentials, real extraction and Hermes-provider
 smoke tests remain **not performed**; mock tests cannot replace that evidence.

@@ -6,7 +6,7 @@ client - silently, with `done_reason: "stop"` and no error message
 (ollama/ollama#17274). llama.cpp enforces a grammar at this point and cannot
 encounter this case; Ollama cannot, so we clean up afterwards.
 
-Measured on 2026-09-15 (local-toolcall-context series): `qwen3-coder:30b`
+Measured (local-toolcall-context series): `qwen3-coder:30b`
 loses **80 %** of its calls above ~12k prompt tokens this way - even though
 tool names and arguments were correct every time. `gemma4:26b`, `glm-4.7-flash`,
 `granite4.2:8b`, and `qwen3.6:35b-a3b` were error-free in the same measurement. This tier
@@ -14,7 +14,7 @@ is therefore not for the normal case, but for the one outlier - and for the
 next one we do not know yet.
 
 PRINCIPLE: better a lost call than a fabricated one. A falsely rescued
-call executes a tool the client did not want - at home, that means a
+call executes a tool the client did not want - in a smart home, that means a
 shutter, a lock, or a shell command. Therefore, this tier only acts under strict
 conditions and leaves everything unchanged in case of doubt.
 """

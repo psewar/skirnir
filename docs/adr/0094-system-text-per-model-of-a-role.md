@@ -22,7 +22,7 @@ rules in such a prompt are only needed because of one model's weaknesses, and th
   values only from a tool result because another model invented them).
 
 The client cannot know which model answers. The router picks the tier per request: a warm model wins over a higher
-ranked cold one, a busy node skips tiers, a canary takes a share. Measured on 2026-11-16: the role listed the dense
+ranked cold one, a busy node skips tiers, a canary takes a share. Measured: the role listed the dense
 model first, but all 42 calls of a test went to the mixture-of-experts model, because it was loaded and the dense model
 was only in the node's standby store. A rule keyed to "the configured first model" would have been applied to the wrong
 model in every one of them.

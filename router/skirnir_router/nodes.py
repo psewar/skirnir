@@ -429,7 +429,7 @@ class Node(Breaker):
         """Learn desktop baseline: per hour count/sum/min of (VRAM used - Ollama) in
         `nodes.json`, then the **median of hourly means** over 24 h.
 
-        Until 2026-09-08 it was the global minimum. That drifts to the quietest moment of the day - on
+        At first it was the global minimum. That drifts to the quietest moment of the day - on
         gpu-desktop 2.89 GiB with a sleeping monitor, while the active desktop needs 6.1 GiB. The difference was
         treated as foreign VRAM and made the node busy for no reason (twice in four minutes, GPU utilization 0). A
         minimum does not describe normal operation, but its extreme.

@@ -44,7 +44,7 @@ async def handle_ui_style(request):
                                                     "Cache-Control": "no-store"})
 
 
-ASSETS = {"skirnir.png": "skirnir.png", "favicon.png": "favicon.png", "favicon.ico": "favicon.png"}   # Operator logo (tile since 2026-09-16; previously Raven) cut out + icon with tile
+ASSETS = {"skirnir.png": "skirnir.png", "favicon.png": "favicon.png", "favicon.ico": "favicon.png"}   # Operator logo (tile; previously Raven) cut out + icon with tile
 
 
 async def handle_asset(request):

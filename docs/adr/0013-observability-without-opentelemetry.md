@@ -31,7 +31,7 @@ the home automation system that is already there.
 
 Chosen option: "Prometheus endpoint, journal and MQTT discovery", because they need no collector and fit what exists.
 OpenTelemetry was deliberately left out: there is no collector in the installation. The endpoint was built ready for a
-Prometheus server; on 2026-09-25 a Prometheus (90 days retention) and Grafana pair was added next to the router
+Prometheus server; later a Prometheus (90 days retention) and Grafana pair was added next to the router
 (`monitoring/`), because a router is not a time-series database. The Home Assistant part is optional; installations
 without it lose nothing else.
 

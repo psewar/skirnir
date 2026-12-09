@@ -6,7 +6,7 @@ decision-makers: operator
 
 # The interactive fallback does not evict the answering model
 
-> Source: the re-measurement of [ADR-0096](0096-a-loading-tier-comes-before-a-cold-lower-tier.md) on 2026-11-16 13:35:
+> Source: the re-measurement of [ADR-0096](0096-a-loading-tier-comes-before-a-cold-lower-tier.md):
 > five voice-assistant questions during a node's switch from an OpenAI-compatible server back to its Ollama. Router
 > 0.32.0 was rolled back to 0.31.1 after it.
 

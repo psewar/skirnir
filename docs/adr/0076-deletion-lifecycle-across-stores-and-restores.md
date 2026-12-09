@@ -6,7 +6,7 @@ decision-makers: operator
 
 # Deletion lifecycle across stores and restores
 
-> Source: TM-12 review on 2026-11-09 (deletion paths, crash and restore behaviour of sessions, memory outbox and
+> Source: TM-12 review (deletion paths, crash and restore behaviour of sessions, memory outbox and
 > Hindsight).
 
 ## Context and Problem Statement

@@ -3,15 +3,15 @@ package main
 import "testing"
 
 func TestUninstallUpdate(t *testing.T) {
-	dir := `C:\Users\u\AppData\Local\Programs\Ollama`
+	dir := `C:\Program Files\Ollama`
 	cases := []struct {
 		loc, name, ver, want, wantName string
 		change                         bool
 	}{
-		// Case from 2026-10-01: Installer entry with trailing separator, old version
+		// Installer entry with trailing separator, old version
 		{dir + `\`, "Ollama version 0.34.0", "0.34.0", "0.35.0", "Ollama version 0.35.0", true},
 		// Different path casing (upper/lower, slashes) counts as the same folder
-		{`c:/users/U/AppData/Local/Programs/Ollama/`, "Ollama version 0.34.0", "0.34.0", "0.35.0", "Ollama version 0.35.0", true},
+		{`c:/program files/OLLAMA/`, "Ollama version 0.34.0", "0.34.0", "0.35.0", "Ollama version 0.35.0", true},
 		// Already up to date: do not write
 		{dir + `\`, "Ollama version 0.35.0", "0.35.0", "0.35.0", "Ollama version 0.35.0", false},
 		// Foreign folder (different installation, different program): do not touch

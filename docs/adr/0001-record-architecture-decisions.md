@@ -58,4 +58,4 @@ mode of operation names an ADR. `docs/adr/README.md` lists every ADR.
 ## More Information
 
 Format: [MADR 4.0](https://adr.github.io/madr/), after Michael Nygard's original idea. ADR-0002 to ADR-0039 were backfilled
-on 2026-10-30 from the changelog, the release notes, `design/` and the PR history.
+from the changelog, the release notes, `design/` and the PR history.

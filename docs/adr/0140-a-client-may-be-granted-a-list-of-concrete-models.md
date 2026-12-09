@@ -1,7 +1,7 @@
 ---
 status: proposed
 date: 2026-11-25
-decision-makers: maintainer (asked for by kay, proposed by Claude)
+decision-makers: maintainer (proposed by Claude)
 ---
 
 # A client may be granted a list of concrete models

@@ -6,7 +6,7 @@ decision-makers: operator
 
 # Quiet a single node for a measurement
 
-> Source: a test-bench run on 2026-11-09 in which 6 of 9 runs were void. Replaces an operator-side workaround that
+> Source: a test-bench run in which 6 of 9 runs were void. Replaces an operator-side workaround that
 > switched global settings.
 
 ## Context and Problem Statement

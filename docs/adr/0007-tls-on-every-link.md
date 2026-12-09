@@ -24,11 +24,11 @@ Prompts can contain personal data from the home.
 * TLS on every link (inference and admin port with the router's certificate, tunnel over WSS, MQTT over TLS), Ollama on
   localhost
 * TLS only at the router's public edge
-* Plain HTTP inside the home network
+* Plain HTTP inside the local network
 
 ## Decision Outcome
 
-Chosen option: "TLS on every link", because the home network is not a trust boundary. Nodes need no certificate of their
+Chosen option: "TLS on every link", because the local network is not a trust boundary. Nodes need no certificate of their
 own: the agent reaches Ollama on localhost and talks to the router through its outbound tunnel (ADR-0008).
 
 ### Consequences

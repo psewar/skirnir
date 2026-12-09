@@ -7,7 +7,7 @@ decision-makers: operator
 # Institutional providers take their own data class limit
 
 > Refines [ADR-0014](0014-cloud-as-a-role-tier-with-declared-data-classes.md) without superseding it. Source: the
-> operator's request on 2026-11-18 to use a model server that a team's own organisation runs on its compute cluster.
+> operator's request to use a model server that a team's own organisation runs on its compute cluster.
 
 ## Context and Problem Statement
 

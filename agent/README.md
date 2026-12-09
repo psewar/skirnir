@@ -7,7 +7,7 @@ Seit 0.36.0 laeuft er auch auf Rechnern ohne NVIDIA-GPU (Abschnitt [Ohne GPU](#o
 | Datei | Zweck |
 |---|---|
 | `*.go` | `main` (Verben), `app` (Verdrahtung), `config`, `logging`, `gpu` (NVML direkt aus `nvml.dll`, Rueckfall nvidia-smi; `gpu_nvml_windows.go`), `sensors` + `gpuz_*` (Sensoren, GPU-Z), `guard` (GPU-Schutz), `kuerzung` (Kuerzungsmeldung), `heartbeat`, `tunnel`, `routes` (Tunnel-Routen zu weiteren lokalen Diensten), `identity`, `provision`, `facts`, `updater*` (Selbst-Update), `ollamaupdate*` (Ollama-Update ueber den Router), `ollamawatch` (Ollama-Zustand melden), `proxy` (TLS-Vorschaltstelle), `secrets` (Secret-Store, Universal-Auth-API), `mqtt`, `supervisor` (Kinder + Job-Objekt), `health`, `service` (SCM), `install` |
-| `build.sh` | Cross-Compile aus WSL: `wsl -e bash -lc '/mnt/c/<workspace>/skirnir/agent/build.sh 0.1.1'` → `dist/skirnir-agent.exe` |
+| `build.sh` | Cross-Compile aus WSL: `wsl -e bash -lc '<checkout in WSL>/agent/build.sh 0.1.1'` → `dist/skirnir-agent.exe` |
 | `config.example.yaml` | Vorlage fuer neue Rechner **mit Installationsanleitung Windows/Linux im Kopf**; die echte Datei liegt unter `C:\ProgramData\skirnir-agent\config.yaml` |
 | `skirnir-agent.service` | systemd-Unit fuer Linux-Knoten (`run --config /etc/skirnir-agent/config.yaml`) |
 | `sign.ps1` | Authenticode-Signatur der gebauten Exe mit dem Betreiber-Zertifikat (Smart App Control / WDAC blockt Unsigniertes); Thumbprint aus `AGENT_SIGN_THUMBPRINT` in `deploy.env`, `deploy.py --agent` prueft die Signatur |
@@ -322,7 +322,7 @@ auf einen Wechsel, Version im Heartbeat).
 
 ## GPU-Schutz (0.7.0)
 
-Hintergrund und Abwaegung: [design/gpu-guard.md](../design/gpu-guard.md). Der 12V-2x6-Stecker einer RTX 5090 fuehrt bei
+Hintergrund und Abwaegung: [design/gpu-guard.md](../design/gpu-guard.md). Der 12V-2x6-Stecker einer 575-W-Karte fuehrt bei
 575 W rund 48 A ohne Einzelpin-Messung; Software sieht einen schlechten Kontakt nicht, kann aber den Gesamtstrom senken,
 Dauer-Vollast begrenzen und frueh warnen. Der Agent tut genau das (`guard.go`, reine Zustandsfunktion, Tests in
 `guard_test.go` mit Karten-Attrappe):

@@ -6,7 +6,7 @@ decision-makers: operator
 
 # Windows node script that binds Ollama to loopback
 
-> Source: TM-11 inspection on 2026-11-09 - Ollama on both Windows nodes listened on all addresses; only the host
+> Source: TM-11 inspection - Ollama on the Windows nodes listened on all addresses; only the host
 > firewall kept the router host out. The operator asked for one script to run per node.
 
 ## Context and Problem Statement

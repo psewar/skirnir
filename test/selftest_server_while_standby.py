@@ -19,7 +19,7 @@ from skirnir_router import config, nodes, poll, scheduler, state  # noqa: E402
 FAILS = []
 BIG = "big-moe"
 DENSE = "dense:27b"
-NEED = {BIG: 28.8, DENSE: 25.7}   # 28.8 = the router's planning figure for the server on 2026-10-24
+NEED = {BIG: 28.8, DENSE: 25.7}   # 28.8 = the router's planning figure for the server in one measurement
 
 
 def check(name, cond, info=""):

@@ -143,7 +143,7 @@ def main():
             except Exception: pass  # noqa: BLE001
         big = next((n for n in (reg or {"nodes": []})["nodes"] if n["name"] == "big"), None)
         check("Agent key registered -> waiting for release", big is not None and big["state"] == "pending" and big["connected"], str(big and {k: big[k] for k in ("state", "connected")}))
-        check("Facts taken over from agent (GPU, VRAM, MAC)", big and big["facts"].get("gpu") == "Fake RTX 5090" and big["facts"].get("vram_total_mib") == 32563 and big["facts"].get("mac") == "00:11:22:33:44:55", str(big and big["facts"]))
+        check("Facts taken over from agent (GPU, VRAM, MAC)", big and big["facts"].get("gpu") == "Fake GPU 32 GB" and big["facts"].get("vram_total_mib") == 32563 and big["facts"].get("mac") == "00:11:22:33:44:55", str(big and big["facts"]))
         check("pending node is NOT routed", "big" not in state()["nodes"], str(list(state()["nodes"])))
         ha = json.loads(http(C + "/admin/ha")[1])
         check("/admin/ha counts waiting nodes", ha["nodes_pending"] == 1 and ha["pending"] == ["big"], str(ha.get("pending")))
@@ -409,7 +409,7 @@ def main():
 
         # Warm-Fit: an already loaded model needs no extra VRAM. The heartbeat right after a response
         # shows little free VRAM (compute buffer); with budget check (1.27 + 20.6 - 1 = 20.9 < 21.5 GiB) the
-        # warm node would fail and the request would go to the fallback tier - this happened on 2026-09-10 for the second
+        # warm node would fail and the request would go to the fallback tier - this happened for the second
         # voice round on gpu-laptop/gemma instead of the warm qwen.
         hb("big", 2, 31300, 1300)
         st, txt = chat("standard:latest", ctx=16384)   # qwen is loaded with 16384 (last request), so warm for <= 16384
@@ -992,7 +992,7 @@ def main():
         time.sleep(1.0)             # mitten im Ladevorgang
         hb("big", 2, 26600, 6000)   # nvidia-smi sees the model already: 26000 MiB busy
         n = state()["nodes"]["big"]
-        # since 2026-09-11, during loading, at least the foreign VRAM from BEFORE loading continues to count (here 0.8 GiB from
+        # during loading, at least the foreign VRAM from BEFORE loading continues to count (here 0.8 GiB from
         # 7.8 busy - 7 baseline); only the loading model itself must not appear as foreign
         check("Load tail: loading model not counted as foreign VRAM", not n["loaded"]
               and n["foreign_vram_gib"] <= 0.9 and n["state"] == "free",

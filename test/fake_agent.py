@@ -20,7 +20,7 @@ ROUTER_WS, NODE, UPSTREAM, KEYFILE = sys.argv[1:5]
 UP_TOKEN = sys.argv[5] if len(sys.argv) > 5 else None
 REQ, RESP, DATA, END, ERR, CANCEL, HB, HBACK, OLLAMA = 1, 2, 3, 4, 5, 6, 7, 8, 9
 FACTS = {"hostname": NODE.upper(), "os": "windows", "arch": "amd64", "manufacturer": "Fake", "model": "Testrechner",
-         "gpu": "Fake RTX 5090", "vram_total_mib": 32563, "mac": "00:11:22:33:44:55", "local_ip": "127.0.0.1",
+         "gpu": "Fake GPU 32 GB", "vram_total_mib": 32563, "mac": "00:11:22:33:44:55", "local_ip": "127.0.0.1",
          "ollama_version": "0.11.0", "ollama_url": UPSTREAM, "agent_version": "test",
          "ollama_managed": os.environ.get("FAKE_OLLAMA_MANAGED", "1") == "1",   # like Agent 0.12.1: Ollama is a child of the agent
          "ollama_push": os.environ.get("FAKE_OLLAMA_PUSH", "1") == "1",         # like Agent 0.14.0: reports Ollama status itself

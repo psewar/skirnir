@@ -75,7 +75,7 @@ class MiddlewareTests(unittest.TestCase):
     def test_an_address_outside_is_refused_before_the_login(self):
         self.configure("192.0.2.0/24", "2001:db8::/32")
         for path in ("/", "/ui.js", "/ui.css", "/favicon.ico", "/admin/state", "/admin/config", "/metrics", "/admin/ha"):
-            for remote in ("203.0.113.9", "::ffff:203.0.113.9", "2001:db9::1", None, "not-an-address"):
+            for remote in ("203.0.113.9", "::ffff:203.0.113.9", "3fff::1", None, "not-an-address"):
                 with self.subTest(path=path, remote=remote):
                     result, reached = call(Request(path, remote, headers=self.login))
                     self.assertEqual((status(result), reached), (403, 0), "refused even with valid credentials")

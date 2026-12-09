@@ -156,6 +156,10 @@ jobs:
       - run: python test/integration_deletion_lifecycle.py
       - run: python test/integration_interoperability.py
       - run: python test/benchmark_context.py
+      - name: Personal and site information, generic rules (ADR-0182)
+        env:
+          NEUTRAL_SITE_TERMS: "none: CI has no site term list; the maintainer runs the full check locally (ADR-0182)"
+        run: python test/selftest_check_neutral.py && python tools/check_neutral.py
       - name: Check added lines for common public-data leaks
         if: github.event_name == 'pull_request'
         env:

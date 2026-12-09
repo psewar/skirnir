@@ -17,7 +17,7 @@ ecosystem docker). CI builds the router image (job `container`), but nothing bui
 Their Dockerfiles install the newest packages at build time (`numpy onnxruntime tokenizers`; `torch` from the PyTorch
 CPU index and `jevlike` from a pinned commit archive).
 
-Dependabot proposed Python 3.15 for `decision-embed` twice (#150 on 2026-11-15, #173 on 2026-11-24). Both pull requests
+Dependabot proposed Python 3.15 for `decision-embed` twice (#150 and #173). Both pull requests
 looked green apart from the security evidence, but the image could not be built: onnxruntime publishes no wheel for
 Python 3.15. Each time a person found it by building the image by hand. `decision-jevlike` moved to Python 3.15 without
 any build check (it does build, as the first run of this check showed).
