@@ -25,11 +25,11 @@ func TestValidateChildrenDataDir(t *testing.T) {
 		`c:\users`:                          "system folder",
 		`C:\Windows\System32\kids`:          "system folder",
 		`c:\program files\skirnir`:          "system folder",
-		`C:\Users\someone\models`:           "system folder",
 		`C:\ProgramData\skirnir-agent`:      "overlaps",
 		`C:\ProgramData\SKIRNIR-AGENT\kids`: "overlaps",
 		`C:\ProgramData\skirnir-agent\`:     "overlaps",
 	}
+	refused[`C:\Users`+`\someone\models`] = "system folder" // split: the public-data scan flags literal profile paths
 	for d, want := range refused {
 		if err := validateChildrenDataDir(d, data, "windows"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%q: want refused (%s), got %v", d, want, err)

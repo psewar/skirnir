@@ -3,7 +3,7 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "631639166379a5bc0a71439b5c6a5e8ae5395971",
- "change_digest": "c06d1b97266d19ec13f504d8136fe057bf672a3d33754d826bf87c5a9c5a4de5",
+ "change_digest": "6ea4e8c094fd7be811b075478e6dbe1137c80eef81fcfcc053a48cba9539c8a6",
  "reviewed_paths": [
   "CHANGELOG.md",
   "agent/app.go",
