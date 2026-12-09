@@ -28,8 +28,8 @@ source; tool-specific files such as `CLAUDE.md` only import it.
   requests); it does not replace the manual review. The same applies to pull request texts and release notes.
 - No names of people, host names, domains, devices, workstation paths or dated stories of one installation ("on
   2026-11-16 the node ..."; state what holds, or name the version). Decisions name a role (`decision-makers:
-  maintainer`), never a person. `python tools/check_neutral.py` checks every file and the commit messages of the
-  branch against generic rules and a private list of site terms kept outside the repository (`~/.config/neutral/*.txt`
+  maintainer`), never a person. Commit with the account's GitHub no-reply address as `user.email`. `python
+  tools/check_neutral.py` checks every file and the commits of the branch (message, author and committer) against generic rules and a private list of site terms kept outside the repository (`~/.config/neutral/*.txt`
   or `NEUTRAL_SITE_TERMS`); CI runs the generic rules only (ADR-0182). Check pull request texts and release notes with
   `python tools/check_neutral.py --text <file>` before publishing them. Exceptions (the project's name, a supported
   product, synthetic vocabulary) live in the tool with their reason, never as a silent switch.

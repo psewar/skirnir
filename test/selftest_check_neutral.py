@@ -7,6 +7,7 @@ network; the site terms are made up here."""
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -16,6 +17,9 @@ cn = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cn)
 
 FAILS = []
+# GIT_DIR or GIT_WORK_TREE would point the git calls below at the real repository (and send the test commits into
+# it); they are restored at the end.
+git_env = {v: os.environ.pop(v) for v in [v for v in os.environ if v.startswith("GIT_")]}
 
 
 def check(name, cond, info=""):
@@ -145,10 +149,46 @@ with tempfile.TemporaryDirectory() as tmp:
     root, cn.ROOT = cn.ROOT, os.path.join(tmp, "a")  # a folder that is no git checkout
     check("a folder git cannot read is reported, not a traceback", cn.repo_files() is None and cn.main([]) == 2)
     cn.ROOT = root
+
+# --- commit identities: only GitHub no-reply addresses, no site term in the name
+NOREPLY = "users.noreply." + "github.com"
+OWN = "dev@" + "example" + ".org"  # a placeholder: allowed in text, still no no-reply address
+GOOD = f"acct <123+acct@{NOREPLY}>"
+for person in (GOOD, "GitHub <noreply@" + "github.com>", f"bot[bot] <456+bot[bot]@{NOREPLY}>"):
+    check(f"no-reply identity is accepted: {person}", not cn.check_identities((person, person), "commit x", None, (None, None)))
+for person, why in ((f"Some One <{OWN}>", "own address"), ("acct <acct@" + "github.com>", "GitHub but no no-reply")):
+    hits = cn.check_identities((person, GOOD), "commit x", None, (None, None))
+    check(f"identity with {why} is a hit", len(hits) == 1 and "author address" in hits[0], str(hits))
+hits = cn.check_identities((f"Alice Doe <1+acct@{NOREPLY}>", GOOD), "commit x", terms("alice"), (None, None))
+check("a site term in the author's name is a hit", len(hits) == 1 and "commit x author" in hits[0], str(hits))
+hits = cn.check_identities((GOOD, GOOD), "commit x", terms("acct"), ("acct", "proj"))
+check("the publishing account as author name is no hit, even when it is a site term", not hits, str(hits))
+hits = cn.check_identities((f"acct Doe <1+acct@{NOREPLY}>", GOOD), "commit x", terms("acct"), ("acct", "proj"))
+check("the account inside a longer name is still a hit", len(hits) == 1, str(hits))
+
+with tempfile.TemporaryDirectory() as tmp:
+    git = ["git", "-C", tmp, "-c", "commit.gpgsign=false"]
+    ok = subprocess.run(["git", "init", "-q", tmp], capture_output=True).returncode == 0
+    for who, mail in (("acct", f"1+acct@{NOREPLY}"), ("Some One", OWN)):
+        ok = ok and subprocess.run(
+            [*git, "-c", f"user.name={who}", "-c", f"user.email={mail}", "commit", "-q", "--allow-empty", "-m", "x"],
+            capture_output=True,
+        ).returncode == 0
+    root, cn.ROOT = cn.ROOT, tmp
+    commits = cn.commit_messages("HEAD") or []
+    hits = cn.check_commits(commits, None, (None, None))
+    cn.ROOT = root
+    check(
+        "commits carry author and committer; only the one with an own address is a hit",
+        ok and len(commits) == 2 and all(len(p) == 2 for _, p, _ in commits) and len(hits) == 2
+        and all("Some One" not in h and "address" in h for h in hits),
+        str(hits),
+    )
 if saved is None:
     os.environ.pop("NEUTRAL_SITE_TERMS", None)
 else:
     os.environ["NEUTRAL_SITE_TERMS"] = saved
+os.environ.update(git_env)
 
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'all passed'}")
 sys.exit(1 if FAILS else 0)

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 r"""Keeps the repository free of personal and site information (ADR-0182).
 
-    python tools/check_neutral.py                 every tracked or new (not ignored) file, and the messages of this
-                                                 branch's commits (origin/main..HEAD) when origin/main exists
+    python tools/check_neutral.py                 every tracked or new (not ignored) file, and this branch's commits
+                                                 (origin/main..HEAD) when origin/main exists
     python tools/check_neutral.py --text FILE...  any text, e.g. a commit message or a pull request description
-    python tools/check_neutral.py --commits REV   the messages of all commits in REV (e.g. origin/main..HEAD)
+    python tools/check_neutral.py --commits REV   all commits in REV (e.g. origin/main..HEAD)
+
+A commit is checked by its message and by its author and committer: their addresses must be GitHub no-reply addresses
+(<id>+<account>@users.noreply.github.com, a bot's, or GitHub's own for merges), their names hold no site term.
 
 Two kinds of rules:
 - Generic rules, here in the code: private and carrier-grade NAT addresses and global IPv6 addresses (examples use
@@ -23,7 +26,8 @@ Two kinds of rules:
   rules only with NEUTRAL_SITE_TERMS="none: <reason>"; the reason is printed with every run.
 
 Not matched, each with its reason in the code: the publishing account (from the Go module path in agent/go.mod) as
-"@account", as "account/" (URLs, merge commits) and in the copyright line of LICENSE; this project's own name;
+"@account", as "account/" (URLs, merge commits), as the whole name of a commit's author or committer and in the
+copyright line of LICENSE; this project's own name;
 the words in ALLOWED_TERMS. SYNTHETIC files hold made-up user text, so the operations-log and date rules skip them.
 This file and its self-test are checked against site terms only. Exit 0 clean, 1 hits (file:line and what matched),
 2 no site list, or git cannot read the checkout or the commits.
@@ -263,20 +267,58 @@ def check_file(path: str, rel: str, terms, location) -> list[str]:
     return check_text(raw.decode("utf-8", errors="replace"), rel, terms, location, own)
 
 
-def commit_messages(rev: str) -> list[tuple[str, str]] | None:
-    """Messages of the commits in rev as (name, text), or None when git cannot list them."""
+def commit_messages(rev: str) -> list[tuple[str, tuple[str, ...], str]] | None:
+    """The commits in rev as (name, (author, committer) as "Name <address>", message), or None when git cannot list
+    them."""
     if not rev or rev.startswith("-"):
         return None  # an option-looking revision would reach git log as an option (e.g. --output=<file>)
     done = subprocess.run(
-        [shutil.which("git"), "-C", ROOT, "log", "--format=%h%x00%B%x01", rev, "--"],
+        [shutil.which("git"), "-C", ROOT, "log", "--format=%h%x00%an <%ae>%x00%cn <%ce>%x00%B%x01", rev, "--"],
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
     if done.returncode != 0:
         return None
-    entries = [e.strip("\n") for e in done.stdout.split("\x01") if e.strip()]
-    return [(f"commit {e.split(chr(0), 1)[0]}", e.split(chr(0), 1)[1]) for e in entries]
+    commits = []
+    for entry in (e.strip("\n") for e in done.stdout.split("\x01") if e.strip()):
+        short, author, committer, message = entry.split("\0", 3)
+        commits.append((f"commit {short}", (author, committer), message))
+    return commits
+
+
+# A published commit names its author and committer. Only GitHub's no-reply addresses keep the person's own address
+# (work, private domain) out of the history: the account's no-reply address, a bot's, and GitHub's own for merges.
+IDENTITY = re.compile(r"^(?P<name>.*) <(?P<address>[^<>]*)>$")
+GITHUB_NOREPLY = "noreply" + "@github.com"  # in pieces: test/check_public_changes.py reports whole addresses
+
+
+def check_identities(people: tuple[str, str], name: str, terms, location) -> list[str]:
+    """Author and committer of one commit: the address must be a GitHub no-reply one, the name holds no site term.
+    The publishing account as the whole name is no hit: it is the one that publishes."""
+    account = (location[0] or "").lower()
+    hits = []
+    for role, person in zip(("author", "committer"), people, strict=True):
+        m = IDENTITY.match(person)
+        address = m.group("address").lower() if m else ""
+        if not (address.endswith("@users.noreply.github.com") or address == GITHUB_NOREPLY):
+            hits.append(
+                f"{name}: {role} address {address!r} is no GitHub no-reply address (set user.email to the account's"
+                " <id>+<account>@users.noreply.github.com and rewrite the commit before it is pushed)"
+            )
+        shown = m.group("name") if m else person
+        if not (account and shown.strip().lower() == account):
+            hits += check_text(shown, f"{name} {role}", terms, location)
+    return hits
+
+
+def check_commits(commits, terms, location) -> list[str]:
+    """Identities and message of every commit."""
+    return [
+        h
+        for name, people, text in commits
+        for h in check_identities(people, name, terms, location) + check_text(text, name, terms, location)
+    ]
 
 
 def has_ref(ref: str) -> bool:
@@ -307,8 +349,8 @@ def main(argv: list[str]) -> int:
         if msgs is None:
             print(f"check_neutral: git cannot list the commits {argv[1]!r}; name a revision range", file=sys.stderr)
             return 2
-        hits = [h for name, text in msgs for h in check_text(text, name, terms, location)]
-        what = f"{len(msgs)} commit message(s)"
+        hits = check_commits(msgs, terms, location)
+        what = f"{len(msgs)} commit(s)"
     elif not argv:
         files = repo_files()
         if files is None:
@@ -322,10 +364,10 @@ def main(argv: list[str]) -> int:
         what = f"{len(files)} files"
         if has_ref("origin/main"):
             msgs = commit_messages("origin/main..HEAD") or []
-            hits += [h for name, text in msgs for h in check_text(text, name, terms, location)]
-            what += f" and {len(msgs)} commit message(s) of this branch"
+            hits += check_commits(msgs, terms, location)
+            what += f" and {len(msgs)} commit(s) of this branch"
         else:
-            notes.append("no origin/main in this checkout, commit messages not checked")
+            notes.append("no origin/main in this checkout, commits not checked")
     else:
         print(__doc__, file=sys.stderr)
         return 2

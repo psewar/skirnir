@@ -42,8 +42,14 @@ there, and it does not read commit messages.
 Chosen option: "A check with generic rules plus an outside list", because a rule in a text is the weakest protection,
 and removing ordinary words would change the training data and the documented integrations without hiding anything.
 
-`tools/check_neutral.py` checks every tracked file and the messages of the branch's commits (`origin/main..HEAD`) in one
-run, any other revision range (`--commits`) and any text (`--text`, for pull request descriptions and release notes).
+`tools/check_neutral.py` checks every tracked file and the branch's commits (`origin/main..HEAD`) in one run, any other
+revision range (`--commits`) and any text (`--text`, for pull request descriptions and release notes).
+
+* A commit is checked by its message and by its author and committer. Their addresses must be GitHub no-reply
+  addresses (the account's `<id>+<account>@users.noreply.github.com`, a bot's, or GitHub's own for merges), and
+  their names hold no site term. A commit made with a work or private address would otherwise publish that address
+  and the full name with it, whatever its message says. The address rule is generic, so CI applies it to the commits
+  of every pull request; GitHub's own test merge commit carries the author's and GitHub's no-reply addresses.
 
 * Generic rules live in the code: private and carrier-grade NAT addresses, global IPv6 addresses outside the
   documentation prefixes, host names in URLs that are neither placeholders nor a listed public site, e-mail addresses
