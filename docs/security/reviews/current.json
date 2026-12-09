@@ -2,8 +2,8 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "631639166379a5bc0a71439b5c6a5e8ae5395971",
- "change_digest": "6ea4e8c094fd7be811b075478e6dbe1137c80eef81fcfcc053a48cba9539c8a6",
+ "base_sha": "05e3971bcbfaf1ef57ce0036e97fc9317c5fd52f",
+ "change_digest": "7e1678ed6c85862d0934894f4c002e5ceedec2e00fa9a3cbd62b6e81147d02f2",
  "reviewed_paths": [
   "CHANGELOG.md",
   "agent/app.go",
@@ -26,13 +26,17 @@
   "docs/adr/README.md",
   "docs/install-agent.de.md",
   "docs/install-agent.md",
+  "docs/security/reviews/current.json",
   "docs/security/threat-model.de.md",
-  "docs/security/threat-model.md",
-  "docs/security/reviews/current.json"
+  "docs/security/threat-model.md"
  ],
- "risk_ids": ["TM-14"],
- "boundaries": ["B8"],
- "summary": "Agent 0.42.0 (Windows): the new key children_data_dir names the children's data folder (ADR-0091) when it should live elsewhere, e.g. on a second drive; ADR-0181 (proposed). The agent passes one childDirs value (agent data folder, children's data folder) to every place that used the derived folder: access planning, grants, the protected creation and check of the folder (ensureChildRoot), move_to hints, check-config. The named folder gets exactly the protection of the default: created by the LocalSystem agent with the protected SDDL, refused while its owner or anyone besides system/administrators/TrustedInstaller can change it or a folder above, links refused. The configuration is read from the agent's folder, which only administrators can change, so the key is not reachable by a child or a user. Validation refuses relative and network paths, drive roots, '.'/'..' parts, folders in or equal to Windows, Program Files, Program Files (x86), Users, ProgramData itself, and any overlap with the agent's data folder (configuration, keys), and the key on non-Windows platforms. Second change: the ancestor check (pathExposure with exposeAncestor, used for children's program folders under ADR-0085 and for the children's data folder) no longer counts DELETE on a volume's root folder; NTFS volume roots cannot be deleted or renamed, so that right cannot redirect anything below. FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER and GENERIC_ALL on the root still count, as does DELETE on every non-root ancestor and on the checked folder itself. A volume mounted in a folder is not a root by this test and stays fully checked. Default behaviour and existing configurations are unchanged.",
+ "risk_ids": [
+  "TM-14"
+ ],
+ "boundaries": [
+  "B8"
+ ],
+ "summary": "Agent 0.42.0 (Windows): the new key children_data_dir names the children's data folder (ADR-0091) when it should live elsewhere, e.g. on a second drive; ADR-0181 (proposed). The agent passes one childDirs value (agent data folder, children's data folder) to every place that used the derived folder: access planning, grants, the protected creation and check of the folder (ensureChildRoot), move_to hints, check-config. The named folder gets exactly the protection of the default: created by the LocalSystem agent with the protected SDDL, refused while its owner or anyone besides system/administrators/TrustedInstaller can change it or a folder above, links refused. The configuration is read from the agent's folder, which only administrators can change, so the key is not reachable by a child or a user. Validation refuses relative and network paths, drive roots, '.'/'..' parts, folders in or equal to Windows, Program Files, Program Files (x86), Users, ProgramData itself, and any overlap with the agent's data folder (configuration, keys), and the key on non-Windows platforms. Second change: the ancestor check (pathExposure with exposeAncestor, used for children's program folders under ADR-0085 and for the children's data folder) no longer counts DELETE on a volume's root folder; NTFS volume roots cannot be deleted or renamed, so that right cannot redirect anything below. FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER and GENERIC_ALL on the root still count, as does DELETE on every non-root ancestor and on the checked folder itself. A volume mounted in a folder is not a root by this test and stays fully checked. Default behaviour and existing configurations are unchanged. Renewed on 2026-12-09 after merging origin/main: router 0.63.2 (#255) took ADR-0180, so this change's ADR and finding ids became ADR-0181 and SR-0181-*, and its CHANGELOG section became the table row v0.69.0 (agent 0.42.0) as AGENTS.md asks for a version change; the agent code is unchanged by the merge and was re-read.",
  "findings": [
   {
    "id": "SR-0181-1",
@@ -66,11 +70,22 @@
    "command": "python test/check_public_changes.py",
    "result": "passed",
    "evidence": "0 findings; the added example paths are generic."
+  },
+  {
+   "command": "cd agent && gofmt -l . && GOOS=linux go vet ./... && GOOS=windows go vet ./...",
+   "result": "passed",
+   "evidence": "after merging origin/main on 2026-12-09: gofmt printed nothing, both vet runs exit 0."
+  },
+  {
+   "command": "cd agent && go test ./... (Windows host)",
+   "result": "passed",
+   "evidence": "after merging origin/main on 2026-12-09: ok github.com/psewar/skirnir/agent (20 s), incl. the *_windows_test.go files of this change."
   }
  ],
  "limitations": [
   "Creating and protecting a children's data folder on a second drive under LocalSystem is not exercised in CI (the runner is not LocalSystem); it is checked on the first node by check-config and the status before any data is moved.",
   "That NTFS refuses delete and rename of a volume root for every caller is taken from documented NTFS behaviour, not tested here.",
-  "Moving existing data is an operator step outside the agent and not reviewed as code."
+  "Moving existing data is an operator step outside the agent and not reviewed as code.",
+  "Re-review after merging origin/main (2026-12-09): the system-folder guard of children_data_dir compares literal paths, so an 8.3 short name (e.g. C:\\PROGRA~1) or a junction is not recognised as the system folder it names. The key is written by the operator, who controls the configuration anyway, so the guard protects against mistakes, not against an attacker; the exposure check still refuses a folder that others can change."
  ]
 }
