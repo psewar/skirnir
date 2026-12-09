@@ -1,14 +1,18 @@
-"""render-env.sh (ADR-0104, ADR-0080): sources, reachability as a fact, every name on its own, refused names and values.
+"""render-env.sh (ADR-0104, ADR-0080, ADR-0180): sources, reachability as a fact, every name on its own, refused names
+and values, and the state that is retried.
 
 Against a fake secret store: built-in keys, EXTRA_SECRET_KEYS, no MQTT_PASSWORD at all, a store that does not answer,
 refuses the login or fails one name, a store that holds none of the names, and the bearer token sent through stdin.
+A store that gives no answer or a 5xx, at the login or at one name, ends as STATE: not-ready with exit code 75 and
+leaves the file as it is; every other state ends with 0. The two units that run the script carry the matching settings.
 Against SECRET_SOURCE=file: a root-only KEY=value file is copied with the same name and value checks, never sourced;
-unsafe files are refused. Needs bash, curl and jq (as on the router host); without them the test is skipped.
+unsafe files are refused. Needs bash, curl and jq (as on the router host); without them the script tests are skipped.
 Synthetic values only.
 """
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import stat
@@ -29,6 +33,7 @@ SECRETS = {"MQTT_PASSWORD": "mqtt-synthetic", "OPENAI_API_KEY": "openai-syntheti
 INJECTED = ("LD_PRELOAD=", "PATH=", "PYTHONPATH=", "injected")
 TOKEN = "token-synthetic"
 PREVIOUS = "OPENAI_API_KEY=previous-synthetic\n"
+NOT_READY_EXIT = 75   # EX_TEMPFAIL: the one state the timer's unit retries (ADR-0180)
 
 
 class FakeStore(BaseHTTPRequestHandler):
@@ -36,6 +41,7 @@ class FakeStore(BaseHTTPRequestHandler):
     override: dict = {}
     login_status = 200
     failing: set = set()
+    failing_status = 500
     bad_auth = 0
 
     def log_message(self, *args):
@@ -65,7 +71,7 @@ class FakeStore(BaseHTTPRequestHandler):
         FakeStore.asked.append(name)
         secrets = {k: v for k, v in {**SECRETS, **FakeStore.override}.items() if v is not None}
         if name in FakeStore.failing:
-            self._send(500, {"message": "synthetic fault"})
+            self._send(FakeStore.failing_status, {"message": "synthetic fault"})
         elif name in secrets:
             self._send(200, {"secret": {"secretValue": secrets[name]}})
         else:
@@ -99,7 +105,7 @@ class RenderEnvTest(unittest.TestCase):
 
     def setUp(self):
         FakeStore.asked, FakeStore.override, FakeStore.failing = [], {}, set()
-        FakeStore.login_status, FakeStore.bad_auth = 200, 0
+        FakeStore.login_status, FakeStore.bad_auth, FakeStore.failing_status = 200, 0, 500
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
         self.conf_dir = self.base / "secrets-conf"
@@ -116,7 +122,8 @@ class RenderEnvTest(unittest.TestCase):
                 "PROJECT_ID=project-synthetic\nENVIRONMENT=prod\n")
 
     def run_script(self, conf_text, previous=None):
-        """(lines of secrets.env or [], whole output, STATE value)."""
+        """(lines of secrets.env or [], whole output, STATE value). The exit code belongs to the state: 75 for not-ready,
+        0 for every other one."""
         conf = self.conf_dir / "render-env.conf"
         conf.write_text(conf_text)
         conf.chmod(0o600)
@@ -127,10 +134,11 @@ class RenderEnvTest(unittest.TestCase):
         for k in ("SECRET_SOURCE", "SECRET_FILE", "EXTRA_SECRET_KEYS", "SECRET_STORE_AUTH_FILE"):
             env.pop(k, None)
         run = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         log = run.stdout + run.stderr
         last = run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ""
         self.assertTrue(last.startswith("STATE: "), f"the last line is the state: {log}")
+        self.assertEqual(run.returncode, NOT_READY_EXIT if last == "STATE: not-ready" else 0,
+                         f"only not-ready has an exit code of its own: {log}")
         lines = self.out.read_text().splitlines() if self.out.exists() else []
         self.assertFalse([p for p in self.base.iterdir() if p.name.startswith(".secrets.env.")], "no temporary file left")
         return lines, log, last.split(": ", 1)[1]
@@ -161,24 +169,72 @@ class RenderEnvTest(unittest.TestCase):
         self.assertIn("MQTT_PASSWORD: missing in the source - not rendered", log)
         self.assertNotIn("not reachable", log, "a missing value says nothing about reachability")
 
-    def test_store_unreachable_keeps_the_file(self):
-        lines, log, state = self.run_script(self.store_conf(port=closed_port()), previous=PREVIOUS)
-        self.assertEqual((lines, state), (["OPENAI_API_KEY=previous-synthetic"], "kept"))
+    def previous_file(self):
+        """The existing secrets.env and what identifies it: a kept file is the same file, not an equal copy."""
+        self.out.write_text(PREVIOUS)
+        before = self.out.stat()
+        return before.st_ino, before.st_mtime_ns
+
+    def assert_untouched(self, identity):
+        after = self.out.stat()
+        self.assertEqual((self.out.read_text(), after.st_ino, after.st_mtime_ns), (PREVIOUS, *identity),
+                         "the existing file is neither rewritten nor replaced")
+
+    def test_store_without_an_answer_is_not_ready(self):
+        """Exit code 75 instead of 0: the fact the timer's unit retries on (ADR-0180)."""
+        identity = self.previous_file()
+        lines, log, state = self.run_script(self.store_conf(port=closed_port()))
+        self.assertEqual((lines, state), (["OPENAI_API_KEY=previous-synthetic"], "not-ready"))
+        self.assert_untouched(identity)
         self.assertIn("secret store not reachable", log)
         self.assertEqual(FakeStore.asked, [], "no name is fetched from a store that is not ready")
 
+    def test_login_answered_with_5xx_is_not_ready(self):
+        for status in (500, 503):
+            with self.subTest(status=status):
+                FakeStore.login_status, FakeStore.asked = status, []
+                identity = self.previous_file()
+                lines, log, state = self.run_script(self.store_conf())
+                self.assertEqual((lines, state), (["OPENAI_API_KEY=previous-synthetic"], "not-ready"))
+                self.assert_untouched(identity)
+                self.assertIn(f"secret store not ready (it answered the login with HTTP {status})", log)
+                self.assertEqual(FakeStore.asked, [])
+
     def test_login_refused_keeps_the_file(self):
+        """Unchanged: a refused login is no case for a retry and ends with 0."""
+        for status in (400, 401, 403, 404):
+            with self.subTest(status=status):
+                FakeStore.login_status = status
+                identity = self.previous_file()
+                lines, log, state = self.run_script(self.store_conf())
+                self.assertEqual((lines, state), (["OPENAI_API_KEY=previous-synthetic"], "kept"))
+                self.assert_untouched(identity)
+                self.assertNotIn("not reachable", log)
+                self.assertNotIn("not ready", log)
         FakeStore.login_status = 401
         lines, log, state = self.run_script(self.store_conf(), previous=PREVIOUS)
-        self.assertEqual((lines, state), (["OPENAI_API_KEY=previous-synthetic"], "kept"))
         self.assertIn("secret store refused the login (HTTP 401", log)
-        self.assertNotIn("not reachable", log)
 
-    def test_one_failed_fetch_keeps_the_whole_file(self):
+    def test_one_name_answered_with_5xx_is_not_ready(self):
         FakeStore.failing = {"ANTHROPIC_API_KEY"}
-        lines, log, state = self.run_script(self.store_conf(), previous=PREVIOUS)
-        self.assertEqual((lines, state), (["OPENAI_API_KEY=previous-synthetic"], "kept"), "a transient fault drops no secret")
+        identity = self.previous_file()
+        lines, log, state = self.run_script(self.store_conf())
+        self.assertEqual((lines, state), (["OPENAI_API_KEY=previous-synthetic"], "not-ready"), "a transient fault drops no secret")
+        self.assert_untouched(identity)
         self.assertIn("ANTHROPIC_API_KEY: fetch failed (HTTP 500)", log)
+        self.assertIn("secret store not ready for: ANTHROPIC_API_KEY", log)
+        self.assertIn("SKIRNIR_HANDOFF_KEY", FakeStore.asked, "every name is still asked on its own")
+
+    def test_one_name_refused_keeps_the_whole_file(self):
+        """A fetch that fails with another status is not retried: kept, exit code 0, as before."""
+        FakeStore.failing, FakeStore.failing_status = {"ANTHROPIC_API_KEY"}, 403
+        identity = self.previous_file()
+        lines, log, state = self.run_script(self.store_conf())
+        self.assertEqual((lines, state), (["OPENAI_API_KEY=previous-synthetic"], "kept"))
+        self.assert_untouched(identity)
+        self.assertIn("ANTHROPIC_API_KEY: fetch failed (HTTP 403)", log)
+        self.assertIn("fetch failed for: ANTHROPIC_API_KEY", log)
+        self.assertNotIn("not ready", log)
         self.assertIn("SKIRNIR_HANDOFF_KEY", FakeStore.asked, "every name is still asked on its own")
 
     def test_store_with_none_of_the_names_keeps_the_file(self):
@@ -292,6 +348,55 @@ class RenderEnvTest(unittest.TestCase):
         lines, log, state = self.run_script("SECRET_SOURCE=file\n", previous=PREVIOUS)
         self.assertEqual(state, "refused")
         self.assertIn("needs SECRET_FILE", log)
+
+
+def unit_section(name, section):
+    """key -> values of one section of a unit file in router/ (comment lines left out)."""
+    values, current = {}, None
+    for line in (ROOT / "router" / name).read_text(encoding="utf-8").splitlines():
+        header = re.fullmatch(r"\[(\w+)\]", line.strip())
+        if header:
+            current = header.group(1)
+            continue
+        setting = re.fullmatch(r"(\w+)=(.*)", line.strip())
+        if setting and current == section:
+            values.setdefault(setting.group(1), []).append(setting.group(2).strip())
+    return values
+
+
+class SecretsUnitsTest(unittest.TestCase):
+    """The units give exit code 75 its meaning (ADR-0180): success before the router start, a retry under the timer."""
+
+    HARDENING = {"NoNewPrivileges": ["true"], "PrivateTmp": ["true"], "ProtectHome": ["true"],
+                 "ProtectKernelTunables": ["true"], "ProtectKernelModules": ["true"], "ProtectControlGroups": ["true"],
+                 "RestrictSUIDSGID": ["true"], "LockPersonality": ["true"], "UMask": ["0077"]}
+
+    def test_the_script_ends_not_ready_with_75(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn(f"NOT_READY_EXIT={NOT_READY_EXIT}\n", script)
+        self.assertIn("STATE: written | unchanged | kept | not-ready | not-configured | refused", script)
+
+    def test_before_the_router_start_not_ready_counts_as_success(self):
+        service = unit_section("skirnir-router-secrets.service", "Service")
+        self.assertEqual(service.get("SuccessExitStatus"), [str(NOT_READY_EXIT)])
+        self.assertEqual(service.get("ExecStart"), ["/opt/skirnir-router/render-env.sh"])
+        for key in ("Restart", "RestartSec"):
+            self.assertNotIn(key, service, "nothing retries in front of the router start")
+        self.assertEqual({k: service.get(k) for k in self.HARDENING}, self.HARDENING)
+
+    def test_the_timer_unit_retries_only_not_ready(self):
+        service = unit_section("skirnir-router-secrets-refresh.service", "Service")
+        self.assertEqual(service.get("Type"), ["oneshot"])
+        self.assertEqual(service.get("ExecStart"), ["/opt/skirnir-router/render-env.sh --restart"])
+        self.assertEqual((service.get("Restart"), service.get("RestartPreventExitStatus"), service.get("RestartSec")),
+                         (["on-failure"], ["1"], ["30"]))
+        self.assertNotIn("SuccessExitStatus", service, "75 must stay a failure here, or nothing is retried")
+        self.assertNotIn("RestartForceExitStatus", service, "systemd refuses it for Type=oneshot")
+        unit = unit_section("skirnir-router-secrets-refresh.service", "Unit")
+        self.assertEqual((unit.get("StartLimitIntervalSec"), unit.get("StartLimitBurst")), (["3600"], ["40"]))
+        self.assertEqual({k: service.get(k) for k in self.HARDENING}, self.HARDENING)
+        timer = unit_section("skirnir-router-secrets.timer", "Timer")
+        self.assertEqual(timer.get("Unit"), ["skirnir-router-secrets-refresh.service"])
 
 
 if __name__ == "__main__":

@@ -128,8 +128,8 @@ The start log lists the posture findings (lines `posture …`). Then open `https
 |---|---|
 | `skirnir-router.service` | The router. Runs `/opt/skirnir-router/venv/bin/python router.py /etc/skirnir-router/config.yaml` as its own account `skirnir-router` without capabilities, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs`, `PrivateTmp`, `UMask=0077` (ADR-0086); since router 0.42.15 also without devices, kernel logs, clock, hostname, namespaces or real-time scheduling, `/proc` limited to itself, only IP, Unix and netlink sockets and the system calls of an ordinary service (ADR-0138; `systemd-analyze security` 1.5 instead of 4.9). Writes only its state directory `/var/lib/skirnir-router` (`router.state_dir`) and its log directory `/var/log/skirnir-router`; `/etc/skirnir-router` stays root's and is read through the group. Reads `secrets.env` as environment. `install.sh` and `deploy.py` create the account and set owners and modes with `router-layout.sh`. |
 | `skirnir-router-cert.path` + `.service` | Optional: restart on a renewed certificate (see above). |
-| `skirnir-router-secrets.service` | Renders `secrets.env` before the router starts (`render-env.sh`, from a secret store or a root-only file); does nothing without `render-env.conf`. |
-| `skirnir-router-secrets.timer` + `-secrets-refresh.service` | Optional: renders daily and restarts the router when a secret changed. |
+| `skirnir-router-secrets.service` | Renders `secrets.env` before the router starts (`render-env.sh`, from a secret store or a root-only file); does nothing without `render-env.conf`. A secret store that is not ready does not hold up the start: the router starts with the `secrets.env` it has (ADR-0180). |
+| `skirnir-router-secrets.timer` + `-secrets-refresh.service` | Optional: renders 40 s after boot and daily and restarts the router when a secret changed. While the secret store is not ready (no answer or a 5xx status), it tries again every 30 s, at most 40 times an hour (ADR-0180). |
 
 ## Firewall
 
@@ -167,11 +167,13 @@ layers, the variables their configuration names. Every one of them is optional: 
 
 `render-env.conf` lives in `/etc/skirnir-router-secrets/` (folder 0700 root, file 0600; template
 [router/render-env.conf.example](../router/render-env.conf.example)). The renderer works in three steps (ADR-0104): it
-checks that its source is ready and says so (store: not reachable, login refused, or ready; file: missing, refused, or
+checks that its source is ready and says so (store: not ready, login refused, or ready; file: missing, refused, or
 ready), then fetches every name on its own (present, missing, or fetch failed), then writes every present name. The
 existing file stays when the source is not ready, when any fetch failed (a transient fault drops no secret) and when the
-source holds none of the names. Its last line is `STATE: written`, `unchanged`, `kept`, `not-configured` or `refused`
-([operations.md](operations.md#secrets-renderer)). The daily timer restarts the router when the file changed.
+source holds none of the names. Its last line is `STATE: written`, `unchanged`, `kept`, `not-ready`, `not-configured` or
+`refused` ([operations.md](operations.md#secrets-renderer)). The daily timer restarts the router when the file changed.
+`not-ready` means the secret store gave no answer or answered with a 5xx status, for example because it starts after the
+router host; only this state ends with exit code 75, and only the timer's unit tries again on it (ADR-0180).
 
 systemd `LoadCredential=` is an alternative for the values the router reads from a file: point `mqtt.password_file` or a
 cloud provider's `secrets_file` at the credential (`/run/credentials/skirnir-router.service/<name>`, a `KEY=value` file).
