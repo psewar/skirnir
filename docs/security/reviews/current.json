@@ -2,86 +2,14 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "342ce85b7815f3064973a9127e8f3a635ffef035",
- "change_digest": "52842004f10a418d25e4d933008ce88e2b0538f0badc93cafcedaf43a933351f",
+ "base_sha": "ac72bfeb716da4254d5d5b4af016d978047597c3",
+ "change_digest": "4c53a67c85d858c4c670c46cc7a5e381e2f19cec577858e2a036e441253f210c",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
   "AGENTS.md",
   "CHANGELOG.md",
-  "agent/README.md",
-  "agent/build.sh",
-  "agent/game.go",
-  "agent/gpuz_test.go",
-  "agent/guard.go",
-  "agent/ollamareg_test.go",
-  "agent/platform_windows.go",
-  "agent/sensors.go",
-  "agent/truncation_test.go",
-  "design/hindsight-memory.md",
-  "design/memory-reliability.md",
-  "design/roadmap.md",
-  "docs/adr/0001-record-architecture-decisions.md",
-  "docs/adr/0004-busy-detection-is-a-first-class-scheduler-input.md",
-  "docs/adr/0005-one-python-process-without-database.md",
-  "docs/adr/0007-tls-on-every-link.md",
-  "docs/adr/0008-outbound-tunnel-from-the-agent.md",
-  "docs/adr/0013-observability-without-opentelemetry.md",
-  "docs/adr/0014-cloud-as-a-role-tier-with-declared-data-classes.md",
-  "docs/adr/0016-trust-base-changes-only-in-the-configuration-file.md",
-  "docs/adr/0019-gpu-guard-power-limit-on-by-default.md",
-  "docs/adr/0021-ollama-as-agent-child-updated-through-the-router.md",
-  "docs/adr/0023-explicit-control-flow-and-error-codes.md",
-  "docs/adr/0030-shared-memory-scopes-and-agent-interoperability.md",
-  "docs/adr/0061-quiet-a-single-node-for-a-measurement.md",
-  "docs/adr/0072-windows-node-ollama-loopback-script.md",
-  "docs/adr/0073-close-router-paths-to-host-privileges.md",
-  "docs/adr/0074-hash-locked-python-installs.md",
-  "docs/adr/0076-deletion-lifecycle-across-stores-and-restores.md",
-  "docs/adr/0082-older-certificate-folder-read-only-for-the-router.md",
-  "docs/adr/0083-router-reports-tls-files-it-could-change.md",
-  "docs/adr/0086-router-runs-as-its-own-account.md",
-  "docs/adr/0092-upstream-ram-need-is-resident-memory-not-commit.md",
-  "docs/adr/0093-sampling-defaults-per-role.md",
-  "docs/adr/0094-system-text-per-model-of-a-role.md",
-  "docs/adr/0095-a-loading-local-tier-comes-before-the-cloud.md",
-  "docs/adr/0096-a-loading-tier-comes-before-a-cold-lower-tier.md",
-  "docs/adr/0097-the-interactive-fallback-does-not-evict-the-answering-model.md",
-  "docs/adr/0099-institutional-providers-take-their-own-data-class-limit.md",
-  "docs/adr/0121-the-router-image-installs-its-own-complete-hash-lock-on-the-official-python-image.md",
-  "docs/adr/0127-ci-builds-the-decision-service-images-when-they-change-and-weekly.md",
-  "docs/adr/0139-the-router-source-is-released-as-an-attested-archive.md",
-  "docs/adr/0140-a-client-may-be-granted-a-list-of-concrete-models.md",
-  "docs/adr/0142-agent-reports-are-checked-against-each-other-and-the-routers-observation.md",
-  "docs/adr/0144-the-python-locks-are-checked-weekly-against-a-fresh-resolution.md",
-  "docs/adr/0145-writes-into-a-shared-memory-scope-can-wait-for-a-reviewer.md",
-  "docs/adr/0172-the-agent-reports-a-declared-profile-of-its-openai-compatible-upstream.md",
-  "docs/adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md",
-  "docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md",
-  "docs/adr/0179-the-windows-agent-binary-is-authenticode-signed-as-a-release-step.md",
   "docs/adr/0182-no-personal-or-site-information-in-the-repository-enforced-by-a-check.md",
-  "docs/adr/README.md",
   "docs/security/reviews/current.json",
-  "router/router.py",
-  "router/skirnir_router/__init__.py",
-  "router/skirnir_router/admin.py",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/ha.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/poll.py",
-  "router/skirnir_router/scheduler.py",
-  "router/skirnir_router/settings.py",
-  "router/skirnir_router/toolcall_rescue.py",
-  "test/fake_agent.py",
-  "test/fake_ollama.py",
-  "test/run_tests.py",
-  "test/selftest_admin_networks.py",
   "test/selftest_check_neutral.py",
-  "test/selftest_cloud_wait_for_load.py",
-  "test/selftest_enrollment_networks.py",
-  "test/selftest_hold_waits_for_server_start.py",
-  "test/selftest_server_while_standby.py",
-  "test/selftest_vram_real.py",
-  "test/smoke_container.sh",
   "tools/check_neutral.py"
  ],
  "risk_ids": [
@@ -90,50 +18,23 @@
  "boundaries": [
   "B9"
  ],
- "summary": "Adds tools/check_neutral.py (ADR-0182), a repository-wide check for personal and site information, runs it in CI with the generic rules only, and removes such information from the current tree. Runtime code changes are limited to comments, docstrings, the router VERSION and the example time zone in two web UI help texts (settings.py); no logic, route, configuration key, protocol, dependency or permission changes. Agent changes are comments and test data. Test changes replace a GPU name in fake data, dates in comments, and the global IPv6 sample next to the documentation prefix with 3fff::1, which stays outside the configured 2001:db8::/32 and so keeps the rejected-case meaning of selftest_admin_networks and selftest_enrollment_networks. The ADR edits remove names and run dates only; no decision text changes. The new CI step reads the checkout (git ls-files, git log) without credentials and adds a gate; check_public_changes.py, its CI step, the review tooling, the threat model and the register are unchanged. The tool runs git through subprocess with argument lists, never a shell. The site term list is read from the local machine only and never written or committed; a hit prints the matched term and the list's own hint. Exceptions (project name, Hermes Agent product name, three German room words, synthetic data files skipping only the wording and date rules) are fixed in code with their reason and cannot be widened from outside.",
- "findings": [
-  {
-   "id": "TM-16",
-   "evidence": "tools/check_neutral.py passed the --commits revision to git log; a value such as --output=<file> would have been read as a git option and written a file. Only the local caller controls the value; CI passes no argument.",
-   "resolution": "commit_messages refuses an empty or option-looking revision and main exits 2; git log also gets a trailing -- so a revision cannot be read as a path. Rejected-case test in test/selftest_check_neutral.py ('an option-looking revision is refused, never passed to git', no file is created).",
-   "disposition": "fixed"
-  }
- ],
+ "summary": "tools/check_neutral.py (ADR-0182, proposed) also checks the author and committer of every commit it checks: the address must be a GitHub no-reply address (users.noreply.github.com, or GitHub's own), and the name is checked against the site terms. git log now prints %an <%ae> and %cn <%ce> next to the message, split on NUL; the revision is still refused when empty or option-looking, and -- still ends the argument list. No router, agent, configuration, dependency or workflow change: the CI step is unchanged and already has the full history (fetch-depth 0), so the generic address rule now also applies to a pull request's commits there. GitHub's test merge commit carries the pull request author's no-reply address and GitHub's, so it passes. A hit prints the offending address to the local or CI log; such a commit is public in the pull request already. ADR-0182, AGENTS.md and the unreleased changelog row describe the rule.",
+ "findings": [],
  "tests": [
   {
    "command": "python test/selftest_check_neutral.py",
    "result": "passed",
-   "evidence": "all checks PASS, including the rejected option-looking revision and the refusal without a list."
+   "evidence": "all checks PASS, including accepted no-reply identities (account, bot, GitHub), rejected own and non-no-reply GitHub addresses, a site term in the author's name, and a throwaway git repository where only the commit with an own address is a hit, for author and committer."
   },
   {
    "command": "python tools/check_neutral.py (full private list) and with NEUTRAL_SITE_TERMS='none: CI'",
    "result": "passed",
-   "evidence": "736 files clean in both modes."
+   "evidence": "all files and the commits of this branch clean in both modes."
   },
   {
-   "command": "ruff check . && python router/router.py --check router/config.example.yaml --pure && python test/check_adr_index.py && python test/check_pinned_references.py && python test/selftest_control_flow.py && python test/check_control_flow.py",
+   "command": "ruff check . && python test/check_adr_index.py && python test/selftest_control_flow.py && python test/check_control_flow.py",
    "result": "passed",
-   "evidence": "lint clean, configuration ok, 182 ADRs indexed, 0 pinning findings, 0 control-flow findings."
-  },
-  {
-   "command": "python test/selftest_{admin_networks,enrollment_networks,english_names,cloud_wait_for_load,hold_waits_for_server_start,server_while_standby,vram_real,toolcall_rescue,sbom,pinned_references,privacy_redactors,privacy_check}.py",
-   "result": "passed",
-   "evidence": "every self-test whose file or fixture changed passes."
-  },
-  {
-   "command": "every run step of the CI jobs python and sessions-postgres, read from ci.yml (Linux, Python 3.11, pip-seeded venv from requirements-ci-lock.txt; the two pwsh self-tests on Windows)",
-   "result": "passed",
-   "evidence": "all steps pass, including selftest_container_image.py, which the first CI run of this branch failed: the refusal message's fallback placeholder must stay a WSL path under /mnt/, now /mnt/<drive>/<checkout>. check_neutral now reports a folder git cannot read (exit 2) instead of a traceback, with a self-test."
-  },
-  {
-   "command": "python test/run_tests.py",
-   "result": "passed",
-   "evidence": "346 PASS, 0 failures; covers the changed fake_agent GPU name."
-  },
-  {
-   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=linux go vet ./... && go test ./...",
-   "result": "passed",
-   "evidence": "gofmt empty, vet clean for windows and linux, tests ok on Windows (go1.27.4)."
+   "evidence": "lint clean, ADR index current, 0 control-flow findings."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -147,9 +48,7 @@
   }
  ],
  "limitations": [
-  "go test ran on Windows only; the agent change is comments and test strings, so Linux was covered by go vet with GOOS=linux.",
-  "test/smoke_container.sh itself (container build) was not run; its only change is the placeholder of a refusal message, which selftest_container_image.py covers.",
-  "CI has no site term list, so only the generic rules run there; the full check ran with the maintainer's list.",
-  "The published git history still holds the removed information; rewriting it was decided against."
+  "Only the commits of a branch are checked; the published history is left as it is (maintainer's decision).",
+  "The identity of GitHub's test merge commit was read from open pull requests of a public repository, not from this repository's CI; the first CI run of this pull request confirms it."
  ]
 }
