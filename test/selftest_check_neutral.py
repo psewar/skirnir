@@ -17,6 +17,9 @@ cn = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cn)
 
 FAILS = []
+# GIT_DIR or GIT_WORK_TREE would point the git calls below at the real repository (and send the test commits into
+# it); they are restored at the end.
+git_env = {v: os.environ.pop(v) for v in [v for v in os.environ if v.startswith("GIT_")]}
 
 
 def check(name, cond, info=""):
@@ -185,6 +188,7 @@ if saved is None:
     os.environ.pop("NEUTRAL_SITE_TERMS", None)
 else:
     os.environ["NEUTRAL_SITE_TERMS"] = saved
+os.environ.update(git_env)
 
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'all passed'}")
 sys.exit(1 if FAILS else 0)
