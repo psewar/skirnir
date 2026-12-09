@@ -3,7 +3,7 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "ac72bfeb716da4254d5d5b4af016d978047597c3",
- "change_digest": "4c53a67c85d858c4c670c46cc7a5e381e2f19cec577858e2a036e441253f210c",
+ "change_digest": "4918f883a8ca813033e98386fd1abb324e7468df1e12d7096e2974c56dd6494e",
  "reviewed_paths": [
   "AGENTS.md",
   "CHANGELOG.md",
@@ -18,7 +18,7 @@
  "boundaries": [
   "B9"
  ],
- "summary": "tools/check_neutral.py (ADR-0182, proposed) also checks the author and committer of every commit it checks: the address must be a GitHub no-reply address (users.noreply.github.com, or GitHub's own), and the name is checked against the site terms. git log now prints %an <%ae> and %cn <%ce> next to the message, split on NUL; the revision is still refused when empty or option-looking, and -- still ends the argument list. No router, agent, configuration, dependency or workflow change: the CI step is unchanged and already has the full history (fetch-depth 0), so the generic address rule now also applies to a pull request's commits there. GitHub's test merge commit carries the pull request author's no-reply address and GitHub's, so it passes. A hit prints the offending address to the local or CI log; such a commit is public in the pull request already. ADR-0182, AGENTS.md and the unreleased changelog row describe the rule.",
+ "summary": "tools/check_neutral.py (ADR-0182, proposed) also checks the author and committer of every commit it checks: the address must be a GitHub no-reply address (users.noreply.github.com, or GitHub's own), and the name is checked against the site terms, except the publishing account as the whole name (the account that publishes, also when a site list names it). git log now prints %an <%ae> and %cn <%ce> next to the message, split on NUL; the revision is still refused when empty or option-looking, and -- still ends the argument list. No router, agent, configuration, dependency or workflow change: the CI step is unchanged and already has the full history (fetch-depth 0), so the generic address rule now also applies to a pull request's commits there. GitHub's test merge commit carries the pull request author's no-reply address and GitHub's, so it passes. A hit prints the offending address to the local or CI log; such a commit is public in the pull request already. ADR-0182, AGENTS.md and the unreleased changelog row describe the rule.",
  "findings": [],
  "tests": [
   {

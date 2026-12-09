@@ -26,7 +26,8 @@ Two kinds of rules:
   rules only with NEUTRAL_SITE_TERMS="none: <reason>"; the reason is printed with every run.
 
 Not matched, each with its reason in the code: the publishing account (from the Go module path in agent/go.mod) as
-"@account", as "account/" (URLs, merge commits) and in the copyright line of LICENSE; this project's own name;
+"@account", as "account/" (URLs, merge commits), as the whole name of a commit's author or committer and in the
+copyright line of LICENSE; this project's own name;
 the words in ALLOWED_TERMS. SYNTHETIC files hold made-up user text, so the operations-log and date rules skip them.
 This file and its self-test are checked against site terms only. Exit 0 clean, 1 hits (file:line and what matched),
 2 no site list, or git cannot read the checkout or the commits.
@@ -293,7 +294,9 @@ GITHUB_NOREPLY = "noreply" + "@github.com"  # in pieces: test/check_public_chang
 
 
 def check_identities(people: tuple[str, str], name: str, terms, location) -> list[str]:
-    """Author and committer of one commit: the address must be a GitHub no-reply one, the name holds no site term."""
+    """Author and committer of one commit: the address must be a GitHub no-reply one, the name holds no site term.
+    The publishing account as the whole name is no hit: it is the one that publishes."""
+    account = (location[0] or "").lower()
     hits = []
     for role, person in zip(("author", "committer"), people, strict=True):
         m = IDENTITY.match(person)
@@ -303,7 +306,9 @@ def check_identities(people: tuple[str, str], name: str, terms, location) -> lis
                 f"{name}: {role} address {address!r} is no GitHub no-reply address (set user.email to the account's"
                 " <id>+<account>@users.noreply.github.com and rewrite the commit before it is pushed)"
             )
-        hits += check_text(m.group("name") if m else person, f"{name} {role}", terms, location)
+        shown = m.group("name") if m else person
+        if not (account and shown.strip().lower() == account):
+            hits += check_text(shown, f"{name} {role}", terms, location)
     return hits
 
 

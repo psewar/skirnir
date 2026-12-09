@@ -158,6 +158,10 @@ for person, why in ((f"Some One <{OWN}>", "own address"), ("acct <acct@" + "gith
     check(f"identity with {why} is a hit", len(hits) == 1 and "author address" in hits[0], str(hits))
 hits = cn.check_identities((f"Alice Doe <1+acct@{NOREPLY}>", GOOD), "commit x", terms("alice"), (None, None))
 check("a site term in the author's name is a hit", len(hits) == 1 and "commit x author" in hits[0], str(hits))
+hits = cn.check_identities((GOOD, GOOD), "commit x", terms("acct"), ("acct", "proj"))
+check("the publishing account as author name is no hit, even when it is a site term", not hits, str(hits))
+hits = cn.check_identities((f"acct Doe <1+acct@{NOREPLY}>", GOOD), "commit x", terms("acct"), ("acct", "proj"))
+check("the account inside a longer name is still a hit", len(hits) == 1, str(hits))
 
 with tempfile.TemporaryDirectory() as tmp:
     git = ["git", "-C", tmp, "-c", "commit.gpgsign=false"]
