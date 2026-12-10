@@ -2,8 +2,8 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "7db7de23323fd1a955c669c6f3fbfd21d5dbeed7",
- "change_digest": "20d9d1d73441659ef469fa05085c141b54d74a1c727efb0e8e3f8248b8bd5178",
+ "base_sha": "caf2aab9d01467d38d2770e722685d2d909d4d94",
+ "change_digest": "2936d2eee7c1499a449a0c4939f9f917a8677970c8ca1306265dc3d5bbcfdf70",
  "reviewed_paths": [
   "CHANGELOG.md",
   "docs/security/reviews/current.json",

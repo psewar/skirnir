@@ -11,6 +11,16 @@
   command still exits 2 with its message) instead of handing `None` to `subprocess`; the self-test covers that and
   itself exits 2 with a message when git is missing. The checks themselves are unchanged.
 
+## Proposed: services on nodes and speech through the router (unreleased; router and agent unchanged)
+
+- ADR-0184 (proposed): a node's tunnel route can declare a service (`kind`, `compat`); the router keeps an ordered node
+  list per service, chooses a usable node per request and publishes the service's availability, so no node needs an
+  inbound rule and a second node adds failover.
+- ADR-0185 (proposed): the router speaks Wyoming to Home Assistant for `stt` and `tts` and sends plain requests to the
+  nodes. STT replays the buffered utterance on the next node after a failure; TTS fails over per sentence (optionally
+  holding a sentence until complete, or hedging a slow node). Listeners accept only listed addresses and bound every
+  size. Documentation only; nothing is implemented yet.
+
 ## Weekly lock freshness check (unreleased; router and agent unchanged)
 
 - The weekly *Security checks* run has a new job `python-lock-freshness` (also on manual dispatch, never on pushes or
