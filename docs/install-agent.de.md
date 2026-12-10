@@ -251,6 +251,13 @@ Die Spielerkennung (Windows) lässt sich auf einem Rechner, auf dem nie gespielt
 (ADR-0103); unter Linux ist sie ohnehin aus. Die Namen der Home-Assistant-Entitäten des Knotens sind standardmäßig deutsch;
 `mqtt.entity_language: en` macht sie englisch, ohne die Entitäts-IDs zu ändern.
 
+Ein Kind kann eine eigene Home-Assistant-Entität haben (Agent 0.43.0, ADR-0183): `ha_entity: {name: 'TTS-Dienst'}` in
+seinem `children:`-Eintrag legt den binary_sensor `<gerät>_child_<name>` an. Er ist ON, solange das Kind läuft und seine
+Gesundheitsprüfung (`health_tcp_port`) besteht. Eine Automation kann auf einen Ersatzdienst umschalten, solange er OFF
+ist. `icon` ist optional (Standard `mdi:application-cog`). Der Name des Kindes wird Teil der Entitäts-ID: klein
+geschrieben, andere Zeichen als a-z, 0-9 und `_` werden zu `_`. Wird der Schlüssel später entfernt, bleibt die Entität
+in Home Assistant; dort löschen oder vor der Änderung `mqtt-clear` ausführen.
+
 ## Updates und der Update-Schlüssel
 
 Agenten aktualisieren sich über den Router: Der Betreiber legt Binaries mit einem Manifest auf den Router, signiert mit einem

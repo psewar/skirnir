@@ -166,6 +166,12 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #     cwd: 'C:\Pfad'
 #     health_tcp_port: 10300
 #     startup_grace_s: 120
+#   - name: tts                                 # weiteres Kind, z. B. ein TTS-Server
+#     cmd: 'C:\Pfad\zu\tts-server.exe'
+#     health_tcp_port: 8096
+#     ha_entity:                                # 0.43.0 (ADR-0183): binary_sensor <geraet>_child_tts in Home Assistant,
+#       name: 'TTS-Dienst'                      #   ON solange das Kind laeuft und gesund ist (Ausweich-Automation)
+#       # icon: mdi:account-voice               #   Standard mdi:application-cog
 #   - name: ollama                              # Ollama selbst als Dienst-Kind statt Tray-App (laeuft dann schon vor der Anmeldung)
 #     cmd: 'C:\Program Files\Ollama\ollama.exe'   # ADR-0085: nur in einem Ordner, den nur Administratoren aendern
 #                                             #   koennen - das Kind laeuft als LocalSystem. Einen Benutzer-Install zieht

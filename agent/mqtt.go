@@ -32,6 +32,8 @@ type MQTTModule struct {
 	// report instead of /api/ps and /api/show, which such a server does not have. nil = Ollama upstream.
 	upstream      *OllamaWatcher
 	upstreamChild string // tunnel.upstream_child: whose GPU memory the vram entity shows
+	// childEntities (0.43.0, ADR-0183): one binary_sensor per child with children[].ha_entity, ON while it runs healthy.
+	childEntities []childEntity
 
 	mu        sync.Mutex
 	client    paho.Client
@@ -182,11 +184,75 @@ var sensorGroup = map[string]string{
 	"cpu_temp_c":            "gpuz",
 }
 
-func newMQTT(cfg MQTTCfg, secretStore SecretStoreCfg, node string, log *Logger, gpu *GPU, hb *Heartbeat, sup *Supervisor, guard *Guard) *MQTTModule {
+func newMQTT(cfg MQTTCfg, secretStore SecretStoreCfg, node string, log *Logger, gpu *GPU, hb *Heartbeat, sup *Supervisor, guard *Guard,
+	children []ChildSpec) *MQTTModule {
 	return &MQTTModule{cfg: cfg, secretStore: secretStore, node: node, log: log, gpu: gpu, hb: hb, sup: sup, guard: guard,
-		http:      &http.Client{Timeout: 8 * time.Second},
-		applies:   map[string]bool{},
-		announced: map[string]bool{}}
+		http:          &http.Client{Timeout: 8 * time.Second},
+		childEntities: childEntitiesOf(children),
+		applies:       map[string]bool{},
+		announced:     map[string]bool{}}
+}
+
+// childEntity: a service entity of one child process (ADR-0183). The STT child keeps its own fixed entity (stt).
+type childEntity struct {
+	child string
+	def   sensorDef
+}
+
+const (
+	childEntityPrefix      = "child_"
+	childEntityDefaultIcon = "mdi:application-cog"
+)
+
+// childEntityObjID: the object ID (and state field) for a child's service entity: "child_" plus the child's name in
+// lower case, every character other than a-z, 0-9 and _ replaced by _. Fixed once created: it is the unique_id in HA.
+func childEntityObjID(name string) string {
+	b := []byte(strings.ToLower(name))
+	for i, c := range b {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			b[i] = '_'
+		}
+	}
+	return childEntityPrefix + string(b)
+}
+
+func childEntitiesOf(children []ChildSpec) []childEntity {
+	var out []childEntity
+	for _, ch := range children {
+		if ch.HAEntity == nil {
+			continue
+		}
+		icon := ch.HAEntity.Icon
+		if icon == "" {
+			icon = childEntityDefaultIcon
+		}
+		id := childEntityObjID(ch.Name)
+		out = append(out, childEntity{child: ch.Name, def: sensorDef{"binary_sensor", id, ch.HAEntity.Name, id, icon, nil}})
+	}
+	return out
+}
+
+// defs: the fixed entities and this node's child service entities.
+func (m *MQTTModule) defs() []sensorDef {
+	out := append([]sensorDef{}, sensorDefs...)
+	for _, ce := range m.childEntities {
+		out = append(out, ce.def)
+	}
+	return out
+}
+
+// childEntityState: ON while the child runs and its health check passes. A child the supervisor does not know (no
+// supervisor in verbs and tests) stays OFF.
+func (m *MQTTModule) childEntityState(st map[string]any) {
+	for _, ce := range m.childEntities {
+		st[ce.def.field] = "OFF"
+		if m.sup == nil {
+			continue
+		}
+		if cs, ok := m.sup.Child(ce.child); ok && cs.Running && cs.Healthy {
+			st[ce.def.field] = "ON"
+		}
+	}
 }
 
 // setApplies notes if an optional group applies on this node. Only call with reliable info:
@@ -336,7 +402,7 @@ var legacyObjIDs = []struct{ comp, objID string }{{"sensor", "local_assist_model
 func (m *MQTTModule) syncDiscovery(c paho.Client) {
 	dev := m.device()
 	var added, removed int
-	for _, s := range sensorDefs {
+	for _, s := range m.defs() {
 		want, known := m.wanted(s.objID)
 		if !known {
 			continue
@@ -451,7 +517,7 @@ func (m *MQTTModule) clearDiscovery(ctx context.Context) error {
 	if t := c.Connect(); !t.WaitTimeout(15*time.Second) || t.Error() != nil {
 		return fmt.Errorf("connect: %v", t.Error())
 	}
-	for _, s := range sensorDefs {
+	for _, s := range m.defs() {
 		c.Publish(fmt.Sprintf("%s/%s/%s/%s/config", m.cfg.DiscoveryPrefix, s.comp, m.cfg.DeviceID, s.objID), 1, true, "").WaitTimeout(3 * time.Second)
 	}
 	c.Publish(m.availTopic(), 1, true, "").WaitTimeout(3 * time.Second)
@@ -491,6 +557,7 @@ func (m *MQTTModule) collect(ctx context.Context) map[string]any {
 	if hasChild && ((cs.Running && cs.Healthy) || portOpen(m.cfg.SttFallbackPort)) {
 		st["stt"] = "ON"
 	}
+	m.childEntityState(st)
 	return st
 }
 

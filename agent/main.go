@@ -221,7 +221,7 @@ func main() {
 			verr = fmt.Errorf("mqtt-clear needs a local mqtt configuration (host, password)")
 			break
 		}
-		m := newMQTT(cfg.MQTT, cfg.SecretStore, cfg.Node, log, nil, nil, nil, nil)
+		m := newMQTT(cfg.MQTT, cfg.SecretStore, cfg.Node, log, nil, nil, nil, nil, cfg.Children)
 		verr = m.clearDiscovery(context.Background())
 		if verr == nil {
 			fmt.Printf("discovery for %s deleted\n", cfg.MQTT.DeviceID)

@@ -170,7 +170,7 @@ func TestDiscoveryEnglishKeepsIDs(t *testing.T) {
 	log := testLogger(t)
 	for _, lang := range []string{"", entityLanguageEN} {
 		m := newMQTT(MQTTCfg{DeviceID: "testnode", DeviceName: "Testnode", DiscoveryPrefix: "homeassistant", EntityLanguage: lang},
-			SecretStoreCfg{}, "testnode", log, nil, nil, nil, nil)
+			SecretStoreCfg{}, "testnode", log, nil, nil, nil, nil, nil)
 		c := &fakeClient{}
 		m.syncDiscovery(c)
 		cfg, _ := c.last("router_heartbeat")
@@ -186,7 +186,7 @@ func TestDiscoveryEnglishKeepsIDs(t *testing.T) {
 func TestMQTTGPUGroupsOffWithoutGPU(t *testing.T) {
 	log := testLogger(t)
 	g, _ := newGPU(gpuProbeNone)
-	m := newMQTT(MQTTCfg{DeviceID: "testnode", DiscoveryPrefix: "homeassistant"}, SecretStoreCfg{}, "testnode", log, g, nil, nil, nil)
+	m := newMQTT(MQTTCfg{DeviceID: "testnode", DiscoveryPrefix: "homeassistant"}, SecretStoreCfg{}, "testnode", log, g, nil, nil, nil, nil)
 	m.sensorState(map[string]any{})
 	for _, grp := range []string{"gpu", "gpuz"} {
 		yes, known := m.applies[grp]
