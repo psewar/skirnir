@@ -757,7 +757,26 @@ def route_health(raw):
         up = r.get("up") is True
         reason = r.get("reason") if r.get("reason") in ROUTE_REASONS else "unhealthy"
         out[name] = {"up": up, "reason": "" if up else (reason or "unhealthy")}
+        service = route_service(r.get("service"))
+        if service is not None:
+            out[name]["service"] = service
     return out
+
+
+SERVICE_KIND_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+SERVICE_COMPAT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$")
+
+
+def route_service(raw):
+    """A route's declared service (agent 0.43.0, ADR-0184) -> {"kind", "compat"}, or None when absent or outside the schema
+    (then the route is no service; services.node_block names it service_undeclared)."""
+    if not isinstance(raw, dict):
+        return None
+    kind, compat = raw.get("kind"), raw.get("compat")
+    if not isinstance(kind, str) or not isinstance(compat, str) or not SERVICE_KIND_RE.match(kind) \
+            or not SERVICE_COMPAT_RE.match(compat):
+        return None
+    return {"kind": kind, "compat": compat}
 
 
 def hb_ack(node):

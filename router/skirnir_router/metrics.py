@@ -23,6 +23,7 @@ DURATION_BUCKETS = (0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300)
 TTFT_BUCKETS = (0.1, 0.25, 0.5, 1, 2, 5, 15)
 QUEUE_BUCKETS = (0.1, 0.5, 1, 2, 5, 10, 30, 60, 120)
 RERANK_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1, 2, 5)
+SPEECH_BUCKETS = (0.05, 0.1, 0.2, 0.35, 0.5, 1, 2, 5, 10, 30)
 USAGE_DAYS = 90
 METRICS_SAVE_S = 60
 
@@ -88,6 +89,24 @@ def observe_rerank(outcome, duration_s):
     the rejection (disabled, forbidden, invalid, too_large)."""
     _counter("skirnir_rerank_requests_total", {"outcome": outcome})
     _hist("skirnir_rerank_duration_seconds", {"outcome": outcome}, RERANK_BUCKETS, duration_s)
+
+
+def observe_speech(service, outcome, duration_s, failovers, stage=None, first_audio_s=None):
+    """At the end of every STT utterance and TTS synthesis of a speech service (speech.py, ADR-0185). outcome ok or failed;
+    stage transcribe (STT round trip) or synthesis (whole TTS exchange); first_audio_s the TTS time to first audio."""
+    _counter("skirnir_speech_requests_total", {"service": service, "outcome": outcome})
+    if failovers:
+        _counter("skirnir_speech_failovers_total", {"service": service}, failovers)
+    if stage:
+        _hist("skirnir_speech_duration_seconds", {"service": service, "stage": stage}, SPEECH_BUCKETS, duration_s)
+    if first_audio_s is not None:
+        _hist("skirnir_speech_first_audio_seconds", {"service": service}, SPEECH_BUCKETS, first_audio_s)
+
+
+def count_speech_refused(service, reason):
+    """A speech connection the router closed before or instead of serving it: not allowed, too many sessions, a bound
+    exceeded, or no node could serve (refused_<reason>)."""
+    _counter("skirnir_speech_refused_total", {"service": service, "reason": reason})
 
 
 def observe_request(info, outcome, duration_s, ttft_s, prompt_tokens, completion_tokens, queued_s, cost=0.0):
@@ -284,6 +303,12 @@ def render():
     gauge("skirnir_memory_recall_skipped_for_tools_clients",
           "clients whose recent recalls were all skipped because the request carried tools (ADR-0059, ADR-0090)",
           [({}, len(services.get("recall_skipped_for_tools") or {}))])
+    from . import services as services_mod, speech
+    service_view = services_mod.view(now, speech.ACTIVE)
+    gauge("skirnir_service_available", "1 = at least one node can serve the service now (ADR-0184)",
+          [({"service": k}, 1 if v["available"] else 0) for k, v in service_view.items()])
+    gauge("skirnir_service_sessions", "open client connections per service (ADR-0185)",
+          [({"service": k}, v["sessions"]) for k, v in service_view.items()])
     gauge("skirnir_sessions", "active session affinities", [({}, len(state.SESSIONS))])
     gauge("skirnir_prefix_affinities", "remembered prefix affinities (ADR-0175)", [({}, request_mod.prefix_count())])
     rows = []

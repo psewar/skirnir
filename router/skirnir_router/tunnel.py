@@ -126,15 +126,17 @@ class TunnelResponse:
 class TunnelRequest:
     """Return value of Tunnel.request(): usable via `async with` or `await` like SESSION.request()."""
 
-    def __init__(self, tunnel, method, path, json_body=None, timeout=None):
+    def __init__(self, tunnel, method, path, json_body=None, timeout=None, data=None, headers=None):
         self.tunnel, self.method, self.path = tunnel, method.upper(), path
-        self.body = json.dumps(json_body).encode() if json_body is not None else b""
+        # A JSON body as before, or raw bytes with the caller's headers (speech audio, ADR-0185)
+        self.body = json.dumps(json_body).encode() if json_body is not None else bytes(data or b"")
+        self.headers = dict(headers) if headers else ({"Content-Type": "application/json"} if self.body else {})
         total = getattr(timeout, "total", None) if timeout is not None else None
         self.deadline = time.time() + total if total else None
         self.resp = None
 
     async def __aenter__(self):
-        self.resp = await self.tunnel.open(self.method, self.path, self.body, self.deadline)
+        self.resp = await self.tunnel.open(self.method, self.path, self.body, self.deadline, self.headers)
         return self.resp
 
     async def __aexit__(self, *exc):
@@ -157,7 +159,8 @@ class Tunnel:
         self.requests = 0
 
     def request(self, method, path, **kw):
-        return TunnelRequest(self, method, path, json_body=kw.get("json"), timeout=kw.get("timeout"))
+        return TunnelRequest(self, method, path, json_body=kw.get("json"), timeout=kw.get("timeout"), data=kw.get("data"),
+                             headers=kw.get("headers"))
 
     async def send(self, frame):
         async with self.lock:
@@ -171,7 +174,7 @@ class Tunnel:
         except (ConnectionError, RuntimeError, ClientError) as e:  # exception-ok: network boundary, the websocket is closing
             log.debug("tunnel %s: answer dropped, connection closing (%s)", self.name(), e)
 
-    async def open(self, method, path, body, deadline):
+    async def open(self, method, path, body, deadline, headers=None):
         """Open the stream and wait for the response header. If the caller is aborted earlier (client disconnects during
         Prefills, outer timeout), open cleans up the stream and sends CANCEL: otherwise the entry stayed in `streams`
         until the tunnel ended, and the agent finished the Ollama request for no one."""
@@ -181,14 +184,16 @@ class Tunnel:
         self.streams[sid] = resp
         self.requests += 1
         try:
-            return await self._open(sid, resp, method, path, body, deadline)
+            return await self._open(sid, resp, method, path, body, deadline, headers)
         except asyncio.CancelledError:  # exception-ok: cancellation of the waiting caller; clean up the stream, then pass it on
             if self.streams.pop(sid, None) is not None:
                 state.spawn(self.cancel(sid))   # do not wait here: the abort should continue immediately
             raise  # exception-ok: cancellation must propagate to the caller
 
-    async def _open(self, sid, resp, method, path, body, deadline):
-        head = {"method": method, "path": path, "headers": ({"Content-Type": "application/json"} if body else {})}
+    async def _open(self, sid, resp, method, path, body, deadline, headers=None):
+        if headers is None:
+            headers = {"Content-Type": "application/json"} if body else {}
+        head = {"method": method, "path": path, "headers": headers}
         try:
             await self.send(tun_frame(TUN_REQ, sid, json.dumps(head).encode() + b"\n" + body))
         except Exception as e:  # noqa: BLE001  # exception-ok: network boundary of the websocket send

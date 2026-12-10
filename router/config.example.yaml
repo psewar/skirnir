@@ -53,6 +53,33 @@ router:
   #   busy_ok: true             # a busy node may still rerank (integrated GPU); false -> reason gpu_busy
   #   max_texts: 512            # more -> 413
   #   max_body_bytes: 4194304   # larger body -> 413
+  # Speech services (ADR-0184/0185, design/speech-services.md): the router speaks Wyoming to Home Assistant and sends each
+  # utterance or sentence to a node's engine through the agent tunnel (the node's tunnel.routes[].service declares it).
+  # No listener without this section. A listener changed by reload applies after a restart.
+  # services:
+  #   tts:                      # name: log prefix, metrics label, Home Assistant entity "tts verfügbar"
+  #     kind: tts               # tts | stt
+  #     engine: zonos3          # tts: zonos3; stt: skirnir-stt
+  #     route: tts              # the nodes' tunnel route (default: the service's name)
+  #     nodes: [gpu-node-a, gpu-node-b]   # order of preference; a sleeping node is never woken
+  #     busy: keep              # keep: a node in a game still serves (a free one first); yield (default): it does not
+  #     listen: 0.0.0.0:10200   # Wyoming listener; an IP address, no name
+  #     allow: [192.0.2.10/32]  # required: client networks; Wyoming has no authentication. [] refuses everyone
+  #     # timeout_s: 30         # one request to a node (TTS: one sentence); first_audio_s: 3 (later = failed node)
+  #     # max_sessions: 4       # idle_s: 30; max_line_bytes: 8192; max_data_bytes: 65536; max_payload_bytes: 262144
+  #     tts:
+  #       voice: Voice-A        # required: the voice a request without one gets
+  #       language: de
+  #       sentence: stream      # stream: audio as it comes (a failed node's sentence repeats); hold: whole sentences
+  #       hedge_after_ms: 0     # >0: also ask the next node when the first audio is this late (costs GPU time)
+  #       max_chars: 2000
+  #   stt:
+  #     kind: stt
+  #     engine: skirnir-stt
+  #     nodes: [gpu-node-a, gpu-node-b]
+  #     listen: 0.0.0.0:10300
+  #     allow: [192.0.2.10/32]
+  #     stt: {language: de, max_audio_s: 30}
   # Optionaler expliziter Session-Speicher; normale Inferenz und routing.session_id bleiben unveraendert.
   # pip install -r router/requirements-session.txt; DSN nur per Service-Environment/Secret setzen.
   # Backend-/Pool-Aenderungen erfordern Neustart. Siehe design/session-store.md.

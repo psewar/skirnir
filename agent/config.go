@@ -92,6 +92,17 @@ type RouteCfg struct {
 	Methods  []string `yaml:"methods"`  // erlaubte Methoden; andere bekommen 405
 	Upstream string   `yaml:"upstream"` // loopback only: http://127.0.0.1:<port> or http://[::1]:<port>
 	Health   string   `yaml:"health"`   // Path of the health check on the upstream, every 5 s
+	// Service: what this route offers the router as a service (ADR-0184); nil = a plain route (the reranker's until now).
+	// The agent reports it next to the route's health in the heartbeat; forwarding does not depend on it.
+	Service *RouteService `yaml:"service"`
+}
+
+// RouteService: the service a tunnel route offers (ADR-0184). Kind says what it is (tts, stt, rerank, ...); the router knows
+// how to use a kind and ignores one it does not know. Compat is the operator's statement "these nodes give the same result"
+// (engine, model, voices): the router fails over within a session only between nodes with an equal value (ADR-0185).
+type RouteService struct {
+	Kind   string `yaml:"kind" json:"kind"`
+	Compat string `yaml:"compat" json:"compat"`
 }
 
 // GPUZCfg: GPU-Z-Shared-Memory als Zusatzquelle (Speichertemperatur, Hot Spot, Spannung, 16-Pin-Leistung). Standard an;
@@ -604,7 +615,10 @@ func (c *Config) validateFallback() error {
 
 var (
 	routeNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	httpMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
+	// Service kind and compat (ADR-0184): short, printable, no spaces; they travel in the heartbeat and show in the router's UI.
+	serviceKindRe   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	serviceCompatRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$`)
+	httpMethods     = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
 )
 
 // validateRoutes: tunnel.routes may only point to this machine. An upstream on the network would make the tunnel a path from the
@@ -639,6 +653,14 @@ func validateRoutes(routes []RouteCfg) error {
 		}
 		if !strings.HasPrefix(r.Health, "/") || strings.ContainsAny(r.Health, "#") {
 			return fmt.Errorf("tunnel.routes[%s]: health %q must be a path (e.g. /health)", r.Name, r.Health)
+		}
+		if sv := r.Service; sv != nil {
+			if !serviceKindRe.MatchString(sv.Kind) {
+				return fmt.Errorf("tunnel.routes[%s]: service.kind %q missing or invalid (a-z first, then a-z, 0-9, _ and -, at most 32)", r.Name, sv.Kind)
+			}
+			if !serviceCompatRe.MatchString(sv.Compat) {
+				return fmt.Errorf("tunnel.routes[%s]: service.compat %q missing or invalid (letters, digits and . _ : + -, at most 64)", r.Name, sv.Compat)
+			}
 		}
 	}
 	return nil

@@ -94,8 +94,15 @@ func TestRoutesExampleConfig(t *testing.T) {
 		t.Fatalf("Beispiel laedt nicht: %v", err)
 	}
 	want := RouteCfg{Name: "rerank", Path: "/rerank", Methods: []string{"POST"}, Upstream: "http://127.0.0.1:8090", Health: "/health"}
-	if len(c.Tunnel.Routes) != 1 || fmt.Sprint(c.Tunnel.Routes[0]) != fmt.Sprint(want) {
+	wantTTS := RouteCfg{Name: "tts", Path: "/v2/generate", Methods: []string{"POST"}, Upstream: "http://127.0.0.1:8096", Health: "/v2/capabilities"}
+	if len(c.Tunnel.Routes) != 2 || fmt.Sprint(c.Tunnel.Routes[0]) != fmt.Sprint(want) {
 		t.Fatalf("Beispiel-Routen: %+v", c.Tunnel.Routes)
+	}
+	tts := c.Tunnel.Routes[1]
+	svc := tts.Service
+	tts.Service = nil
+	if fmt.Sprint(tts) != fmt.Sprint(wantTTS) || svc == nil || *svc != (RouteService{Kind: "tts", Compat: "zonos3-voice-a"}) {
+		t.Fatalf("Beispiel-Route tts: %+v service %+v", c.Tunnel.Routes[1], svc)
 	}
 }
 
