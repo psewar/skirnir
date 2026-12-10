@@ -7,9 +7,16 @@ network; the site terms are made up here."""
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+
+# The commit cases below make commits in a scratch repository. Without git that is a missing precondition, said as
+# such; test/smoke_container.sh lists this test as repository tooling and leaves it out of the router image.
+if shutil.which("git") is None:
+    print("selftest_check_neutral: git is not on PATH; this self-test of repository tooling needs it")
+    sys.exit(2)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("check_neutral", os.path.join(HERE, "..", "tools", "check_neutral.py"))
@@ -149,6 +156,13 @@ with tempfile.TemporaryDirectory() as tmp:
     root, cn.ROOT = cn.ROOT, os.path.join(tmp, "a")  # a folder that is no git checkout
     check("a folder git cannot read is reported, not a traceback", cn.repo_files() is None and cn.main([]) == 2)
     cn.ROOT = root
+    # No git on PATH (the router image has none): every git call reports it instead of handing None to subprocess.
+    which, cn.shutil.which = cn.shutil.which, lambda name: None
+    check(
+        "no git on PATH is reported, not a traceback",
+        cn.repo_files() is None and cn.commit_messages("HEAD") is None and not cn.has_ref("HEAD") and cn.main([]) == 2,
+    )
+    cn.shutil.which = which
 
 # --- commit identities: only GitHub no-reply addresses, no site term in the name
 NOREPLY = "users.noreply." + "github.com"

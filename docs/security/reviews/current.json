@@ -2,58 +2,58 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "224c5c3185295671a40e2384a7c1e22f3f3596a3",
- "change_digest": "6bc63eade475d44cfbf4b6144cb5905f65bf9735cb357a7f9eb20e5f74a4efb9",
+ "base_sha": "7db7de23323fd1a955c669c6f3fbfd21d5dbeed7",
+ "change_digest": "20d9d1d73441659ef469fa05085c141b54d74a1c727efb0e8e3f8248b8bd5178",
  "reviewed_paths": [
   "CHANGELOG.md",
-  "agent/app.go",
-  "agent/childentity_test.go",
-  "agent/config.example.yaml",
-  "agent/config.go",
-  "agent/main.go",
-  "agent/mqtt.go",
-  "agent/mqtt_test.go",
-  "agent/nogpu_test.go",
-  "agent/supervisor.go",
-  "docs/adr/0183-a-child-can-have-its-own-home-assistant-service-entity.md",
-  "docs/adr/README.md",
-  "docs/install-agent.de.md",
-  "docs/install-agent.md",
-  "docs/security/reviews/current.json"
+  "docs/security/reviews/current.json",
+  "test/selftest_check_neutral.py",
+  "test/smoke_container.sh",
+  "tools/check_neutral.py"
  ],
  "risk_ids": [
-  "TM-15"
+  "TM-16"
  ],
  "boundaries": [
   "B9"
  ],
- "summary": "Agent 0.43.0 (ADR-0183, proposed): a children[] entry can carry ha_entity {name, icon}; the agent's existing MQTT device then also publishes a binary_sensor child_<name>, ON while the supervisor reports the child running and healthy. Traced: the children come only from the agent's own local config file (admin-only on Windows, root on Linux); the router-provisioned MQTT block carries no children, and app.go passes the local cfg.Children. The child's name reaches the MQTT discovery topic and the state JSON key only through childEntityObjID, which maps everything except a-z, 0-9 and _ to _, so no topic level separator, wildcard (+, #) or control character reaches a topic (rejected-case test). Display name and icon are placed in the discovery payload with json.Marshal, never concatenated. The state comes from Supervisor.Child under its mutex (read-only copy); no new process, file, network listener, permission or route. What leaves the node is one more ON/OFF fact about a local service on the broker the device already publishes to, with the same credentials and TLS settings (TM-15 metadata, same class as the existing stt entity). The mqtt-clear verb now also clears the child entities named in the configuration. No router, dependency, workflow or CI change.",
+ "summary": "CI fix for the job Router container image: test/selftest_check_neutral.py (repository tooling, makes commits with git) ran inside the router image, which has no git, and failed with a TypeError because tools/check_neutral.py passed shutil.which(\"git\") = None to subprocess. Changes: (1) test/smoke_container.sh adds selftest_check_neutral to TOOLING, the explicit list of self-tests left out of the in-image run; it still runs unchanged in the python job of ci.yml on a runner with git, so no check is dropped from CI, only its second run on the image's Python, where it cannot work. The failure message names TOOLING only when a self-test failed. (2) tools/check_neutral.py routes every git call through run_git, which returns None when git is not on PATH; repo_files, commit_messages and has_ref treat that as 'cannot list' and main still refuses with exit 2 before any check, so a missing git can never yield a clean result. The argument vector is a list without a shell, built only from fixed strings, ROOT and the revision; the revision is still refused when empty or option-looking before git runs, and -- still ends the argument list. (3) The self-test exits 2 with a message when git is missing (a failure, not a silent pass) and covers the no-git state with a rejected-case check that raises the old TypeError without the fix. No router, agent, configuration, dependency or workflow change; the rules of the neutral check are unchanged.",
  "findings": [],
  "tests": [
   {
-   "command": "go test ./... (agent, Windows) and go test -count=1 ./... (agent, Linux under WSL)",
+   "command": "NEUTRAL_SITE_TERMS=\"none: x\" python test/selftest_check_neutral.py (Windows, and Python 3.14 under WSL)",
    "result": "passed",
-   "evidence": "ok on both; childentity_test.go covers object IDs incl. a name with /, +, # and NUL, the discovery payload, no entity without the key, ON only for running and healthy, OFF without supervisor, and check-config refusing a missing name and colliding names."
+   "evidence": "all passed on both; with tools/check_neutral.py from origin/main the new no-git case raises TypeError (test fails without the fix)."
   },
   {
-   "command": "gofmt -l . && GOOS=windows go vet ./... && GOOS=linux go vet ./...",
+   "command": "env -i PATH=/nonexistent python3 test/selftest_check_neutral.py (no git on PATH)",
    "result": "passed",
-   "evidence": "no unformatted files, vet clean on both targets."
+   "evidence": "prints that git is missing and exits 2, no traceback."
   },
   {
-   "command": "ruff check . && python test/check_adr_index.py && python test/selftest_control_flow.py && python test/check_control_flow.py",
+   "command": "router image built by test/smoke_container.sh (podman), then the --selftests container command by hand with --no-healthcheck",
    "result": "passed",
-   "evidence": "lint clean, ADR index current (183 ADRs), 0 control-flow findings."
+   "evidence": "100 self-tests derived from ci.yml minus TOOLING, 100 ok, 0 failed; selftest_check_neutral in the image exits 2 with its message."
   },
   {
-   "command": "python tools/check_neutral.py (full private list)",
+   "command": "python3 test/selftest_container_image.py (WSL) and bash -n test/smoke_container.sh",
    "result": "passed",
-   "evidence": "all files clean; run again on the commit before pushing."
+   "evidence": "20 tests OK; script parses."
+  },
+  {
+   "command": "ruff check . && python test/selftest_control_flow.py && python test/check_control_flow.py",
+   "result": "passed",
+   "evidence": "lint clean, 0 control-flow findings."
+  },
+  {
+   "command": "python tools/check_neutral.py (full private site term lists)",
+   "result": "passed",
+   "evidence": "clean."
   },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "0 findings; run after staging this record."
+   "evidence": "run after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -62,7 +62,7 @@
   }
  ],
  "limitations": [
-  "Not yet run on a node with a broker: the entity's appearance in Home Assistant and its OFF state when the child stops are listed in the ADR's confirmation and checked at rollout.",
-  "Removing ha_entity leaves a retained discovery config in the broker (documented; the operator deletes it or runs mqtt-clear first)."
+  "The full test/smoke_container.sh --selftests run could not finish locally: podman in the local machine could not reach systemd to create the healthcheck timer, so no container started. The same container command was run by hand with --no-healthcheck; the CI job with docker is the authoritative run.",
+  "TOOLING stays a hand-kept list; a new self-test that needs git, pip or Go still has to be added there. The failure message now names the list."
  ]
 }

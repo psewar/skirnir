@@ -1,5 +1,16 @@
 # Changelog
 
+## The neutral check outside the router image (unreleased; router and agent unchanged)
+
+- CI's job *Router container image* failed on `main` since the neutral check came in (psewar/skirnir#258): its step
+  *Router self-tests on the image's Python and packages* ran `test/selftest_check_neutral.py`, which tests repository
+  tooling and makes commits with git, and the image has no git; `shutil.which("git")` gave `None` and `subprocess`
+  raised a `TypeError`. `test/smoke_container.sh --selftests` now lists it with the other tooling self-tests that need
+  git, pip or Go (`TOOLING`), and names that list when a self-test fails in the image. `tools/check_neutral.py` runs
+  every git call through one helper that reports a missing git as a state (no file list, no commits, no ref; the
+  command still exits 2 with its message) instead of handing `None` to `subprocess`; the self-test covers that and
+  itself exits 2 with a message when git is missing. The checks themselves are unchanged.
+
 ## Weekly lock freshness check (unreleased; router and agent unchanged)
 
 - The weekly *Security checks* run has a new job `python-lock-freshness` (also on manual dispatch, never on pushes or
