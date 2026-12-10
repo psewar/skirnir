@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-10
 decision-makers: maintainer (proposed by Claude)
 ---
@@ -110,7 +110,7 @@ service, a bridge process per node, and gives the client no failover at all.
 * Good: one log line per request (node, retries, time to first audio) makes speech latency visible.
 * Bad: the router parses Wyoming from the LAN. It does so with its own small framing code that bounds the header line,
   the data and the payload; the `wyoming` Python package was considered and not taken, because its reader bounds neither
-  the data nor the payload length (amended while proposed).
+  the data nor the payload length (amended before acceptance).
 * Bad: the router splits sentences itself; a text whose sentence ends it misreads costs a slightly later first audio,
   not lost text.
 * Bad: STT keeps the whole utterance in memory until it is answered (bounded by `stt.max_audio_s` and the number of
