@@ -3,7 +3,7 @@
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
  "base_sha": "f0ffa035b336267457fde32116aeb02a891c9021",
- "change_digest": "ae35d64e1ccc079ec50f209500a4a2cefe0b01ec5e6caa78e3dc444cd4cfc3f7",
+ "change_digest": "420495af9443af2a228c1cb38e2c6d0e28a74a9565218c6193161fd61fd0ad72",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
@@ -12,6 +12,7 @@
   "agent/config.example.yaml",
   "agent/config.go",
   "agent/routes.go",
+  "agent/routes_test.go",
   "agent/routeservice_test.go",
   "design/speech-services.md",
   "docs/adr/0184-nodes-offer-services-the-router-chooses-a-node-per-service.md",
