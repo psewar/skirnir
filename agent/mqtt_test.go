@@ -56,7 +56,7 @@ func testModule(t *testing.T) *MQTTModule {
 	// Windows does not delete open files: without closing, TempDir cleanup fails.
 	t.Cleanup(func() { log.file.Close() })
 	return newMQTT(MQTTCfg{DeviceID: "testknoten", DeviceName: "Testknoten", DiscoveryPrefix: "homeassistant"},
-		SecretStoreCfg{}, "testknoten", log, nil, nil, nil, nil)
+		SecretStoreCfg{}, "testknoten", log, nil, nil, nil, nil, nil)
 }
 
 func TestSyncDiscoveryWithoutGroups(t *testing.T) {

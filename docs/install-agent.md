@@ -241,6 +241,13 @@ Game detection (Windows) can be switched off with `game.enabled: false` on a mac
 on Linux anyway. The names of the node's Home Assistant entities are German by default; `mqtt.entity_language: en` makes
 them English without changing their entity IDs.
 
+A child can have its own Home Assistant entity (agent 0.43.0, ADR-0183): `ha_entity: {name: 'TTS service'}` in its
+`children:` entry adds the binary_sensor `<device>_child_<name>`, ON while the child runs and its health check
+(`health_tcp_port`) passes. An automation can switch to a fallback service while it is OFF. `icon` is optional (default
+`mdi:application-cog`). The child's name becomes part of the entity ID: lower case, other characters than a-z, 0-9 and
+`_` become `_`. Removing the key later leaves the entity in Home Assistant; delete it there, or run `mqtt-clear` before
+the change.
+
 ## Updates and the update key
 
 Agents update themselves through the router: the operator places binaries with a manifest signed by an **operator key** (never

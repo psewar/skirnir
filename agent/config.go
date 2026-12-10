@@ -212,6 +212,15 @@ type ChildSpec struct {
 	// not name (for example models listed in a file the child reads). The agent grants them to LOCAL SERVICE before the start.
 	ReadPaths  []string `yaml:"read_paths"`
 	WritePaths []string `yaml:"write_paths"`
+	// HAEntity (agent 0.43.0, ADR-0183): a binary_sensor in Home Assistant, ON while the child runs and its health check
+	// passes, so an automation can switch to a fallback when the service is gone. nil = no entity.
+	HAEntity *ChildEntityCfg `yaml:"ha_entity"`
+}
+
+// ChildEntityCfg: the Home Assistant service entity of one child (ADR-0183).
+type ChildEntityCfg struct {
+	Name string `yaml:"name"` // display name in Home Assistant (required)
+	Icon string `yaml:"icon"` // Material Design icon, default mdi:application-cog
 }
 
 // InstallCfg is only read by the install/uninstall/apply-rules verbs (Windows).
@@ -506,6 +515,7 @@ func (c *Config) validate() error {
 		return err
 	}
 	seen := map[string]bool{}
+	entityOf := map[string]string{} // object ID of a child service entity -> child
 	for _, ch := range c.Children {
 		if ch.Name == "" || ch.Cmd == "" {
 			return fmt.Errorf("children: name and cmd are required")
@@ -515,6 +525,9 @@ func (c *Config) validate() error {
 		}
 		seen[ch.Name] = true
 		if err := validateRunAs(ch, runtime.GOOS); err != nil {
+			return err
+		}
+		if err := validateChildEntity(ch, entityOf); err != nil {
 			return err
 		}
 	}
@@ -533,6 +546,23 @@ func (c *Config) validate() error {
 		return err
 	}
 	return validateRoutes(c.Tunnel.Routes)
+}
+
+// validateChildEntity (ADR-0183): a child's Home Assistant entity needs a display name, and two children must not map to
+// the same object ID (it becomes the unique_id in Home Assistant; "tts-a" and "tts_a" would share one entity).
+func validateChildEntity(ch ChildSpec, entityOf map[string]string) error {
+	if ch.HAEntity == nil {
+		return nil
+	}
+	if strings.TrimSpace(ch.HAEntity.Name) == "" {
+		return fmt.Errorf("children[%s].ha_entity: name is required", ch.Name)
+	}
+	id := childEntityObjID(ch.Name)
+	if other, ok := entityOf[id]; ok {
+		return fmt.Errorf("children[%s].ha_entity: the entity %s is already child %q's; rename one of the children", ch.Name, id, other)
+	}
+	entityOf[id] = ch.Name
+	return nil
 }
 
 // validateFallback: tunnel.upstream_fallback needs a held upstream to stand in for, an enabled Ollama child of its own
