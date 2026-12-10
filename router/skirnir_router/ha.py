@@ -14,7 +14,7 @@ if importlib.util.find_spec("paho") is not None:   # Debian: python3-paho-mqtt (
 else:  # pragma: no cover
     mqtt = None
 
-from . import problems as problems_mod, scheduler, state
+from . import problems as problems_mod, scheduler, services as services_mod, speech, state
 from .common import VERSION, log, read_env_value
 
 NODE_ID = "skirnir_router"          # Discovery-Node-Id (homeassistant/<component>/<node_id>/<object_id>/config)
@@ -122,6 +122,9 @@ def ha_snapshot(now=None):
         "truncations": state.TRUNCATIONS["count"], "last_truncation": state.TRUNCATIONS["last"],
         "ollama_latest": ollamaupdate.LATEST.get("version"), "ollama_updates_pending": len(ollama_pending), "ollama_updates": ollama_pending,
         "nodes": nodes, "version": VERSION, "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        # ADR-0184: per service whether a node can serve it now; the entity "<name> verfügbar" reads `available`
+        "services": {k: {f: v[f] for f in ("available", "serving", "reason", "sessions", "nodes")}
+                     for k, v in services_mod.view(now, speech.ACTIVE).items()},
     }
 
 
@@ -374,6 +377,15 @@ class HAPublisher:
         ent("sensor", "ollama_updates", "Ollama-Updates ausstehend", value_template="{{ value_json.ollama_updates_pending }}", icon="mdi:update",
             state_class="measurement", json_attributes_topic=st,
             json_attributes_template="{{ {'latest': value_json.ollama_latest, 'nodes': value_json.ollama_updates} | tojson }}")
+        # ADR-0184: one entity per speech service, ON while at least one node can serve it; a client's fallback keys on it.
+        # A service removed from the configuration keeps its entity until HA removes it; the template then reads OFF.
+        for name in sorted(state.CFG.services or {}):
+            oid = "service_" + "".join(ch if ch.isalnum() else "_" for ch in name.lower()) + "_available"
+            path = f"(value_json.services | default({{}})).get('{name}', {{}})"
+            ent("binary_sensor", oid, f"{name} verfügbar", value_template=f"{{{{ 'ON' if {path}.get('available') else 'OFF' }}}}",
+                device_class="connectivity", json_attributes_topic=st,
+                json_attributes_template=f"{{{{ {{'serving': {path}.get('serving'), 'reason': {path}.get('reason'), "
+                                         f"'sessions': {path}.get('sessions'), 'nodes': {path}.get('nodes')}} | tojson }}}}")
         self.sync_node_discovery()
 
     def publish_state(self):

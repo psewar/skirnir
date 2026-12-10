@@ -2,58 +2,84 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "caf2aab9d01467d38d2770e722685d2d909d4d94",
- "change_digest": "2936d2eee7c1499a449a0c4939f9f917a8677970c8ca1306265dc3d5bbcfdf70",
+ "base_sha": "f0ffa035b336267457fde32116aeb02a891c9021",
+ "change_digest": "3f4d30ae296281c9e87bdbfe2ddc1a995e505fe3db1b5a7b047be6e986d00946",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
+  "README.de.md",
+  "README.md",
+  "agent/config.example.yaml",
+  "agent/config.go",
+  "agent/routes.go",
+  "agent/routeservice_test.go",
+  "design/speech-services.md",
+  "docs/adr/0185-the-router-speaks-wyoming-and-fails-over-between-nodes.md",
+  "docs/protocol.de.md",
+  "docs/protocol.md",
+  "docs/protocol/heartbeat.schema.json",
+  "docs/reference.de.md",
+  "docs/reference.md",
   "docs/security/reviews/current.json",
-  "test/selftest_check_neutral.py",
-  "test/smoke_container.sh",
-  "tools/check_neutral.py"
+  "router/config.example.yaml",
+  "router/skirnir_router/admin.py",
+  "router/skirnir_router/app.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/ha.py",
+  "router/skirnir_router/metrics.py",
+  "router/skirnir_router/poll.py",
+  "router/skirnir_router/services.py",
+  "router/skirnir_router/services_config.py",
+  "router/skirnir_router/speech.py",
+  "router/skirnir_router/speech_engines.py",
+  "router/skirnir_router/tunnel.py",
+  "router/skirnir_router/wyoming.py",
+  "test/selftest_speech.py"
  ],
  "risk_ids": [
-  "TM-16"
+  "TM-01",
+  "TM-08",
+  "TM-14",
+  "TM-15"
  ],
  "boundaries": [
+  "B1",
+  "B3",
   "B9"
  ],
- "summary": "CI fix for the job Router container image: test/selftest_check_neutral.py (repository tooling, makes commits with git) ran inside the router image, which has no git, and failed with a TypeError because tools/check_neutral.py passed shutil.which(\"git\") = None to subprocess. Changes: (1) test/smoke_container.sh adds selftest_check_neutral to TOOLING, the explicit list of self-tests left out of the in-image run; it still runs unchanged in the python job of ci.yml on a runner with git, so no check is dropped from CI, only its second run on the image's Python, where it cannot work. The failure message names TOOLING only when a self-test failed. (2) tools/check_neutral.py routes every git call through run_git, which returns None when git is not on PATH; repo_files, commit_messages and has_ref treat that as 'cannot list' and main still refuses with exit 2 before any check, so a missing git can never yield a clean result. The argument vector is a list without a shell, built only from fixed strings, ROOT and the revision; the revision is still refused when empty or option-looking before git runs, and -- still ends the argument list. (3) The self-test exits 2 with a message when git is missing (a failure, not a silent pass) and covers the no-git state with a rejected-case check that raises the old TypeError without the fix. No router, agent, configuration, dependency or workflow change; the rules of the neutral check are unchanged.",
+ "summary": "Implements ADR-0184/0185 (both still proposed): the router offers speech services (STT, TTS) to Home Assistant over Wyoming and reaches node engines through the agent tunnel. New attack surface and how it is bounded: (B1) a new TCP listener per configured service on the router, Wyoming has no authentication. No listener exists without router.services; `allow` is required (a missing key refuses the configuration, an empty list refuses everyone) and is checked on the peer address before any byte is read (IPv4-mapped IPv6 normalised, zone stripped); listen must be an IP literal. Every input size is bounded: header line by the StreamReader limit (max_line_bytes), data_length and payload_length by max_data_bytes/max_payload_bytes before reading (ints only, bools and negatives refused), the utterance by stt.max_audio_s at the client's declared format (16-bit, 1-2 channels, 8-48 kHz only), the text by tts.max_chars also across synthesize-chunk events, idle time between events and inside an event by idle_s, concurrent connections by max_sessions. The Wyoming framing is the router's own code for exactly this reason (the package reader does not bound data or payload length). Exceeding a bound closes the connection with a logged, counted reason. Client-chosen values that reach a node are validated: language against a code pattern and URL-encoded into the STT query, voice name against a pattern and used only as a dictionary key; the speaker id sent to the engine comes from the node's own list. (B3) Router to node: requests go only through the existing tunnel to paths the adapter fixes (/stt, /v2/generate, /v2/speakers); the agent still forwards only configured routes with listed methods to loopback, so a compromised router reaches nothing new. The tunnel now carries a raw body with a router-chosen content type (STT PCM); the head format is unchanged. Node answers are treated as untrusted: STT text must be a string of at most 20000 characters, the voice list is capped at 512 entries with short keys, TTS audio per sentence is capped at 120 s of float32 (found in this review: without it a faulty or compromised node could make the router buffer unbounded audio with tts.sentence: hold; fixed and tested), non-200 and non-JSON answers are failures, and timeouts bound every request. The agent validates the new tunnel.routes[].service (kind and compat patterns) and the router drops a heartbeat service outside the schema. (B9) Logs name service, node, client address, timings and fixed reason codes, never transcript or text content; metrics labels are the configured service name and fixed reasons; the HA entity template embeds only a pattern-checked service name.",
  "findings": [],
  "tests": [
   {
-   "command": "NEUTRAL_SITE_TERMS=\"none: x\" python test/selftest_check_neutral.py (Windows, and Python 3.14 under WSL)",
+   "command": "python test/selftest_speech.py (Windows) and python3 test/selftest_speech.py (Linux, WSL)",
    "result": "passed",
-   "evidence": "all passed on both; with tools/check_neutral.py from origin/main the new no-git case raises TypeError (test fails without the fix)."
+   "evidence": "all checks pass: configuration refusals (allow missing, names, IP-only listen, bounds), heartbeat service parsing, node choice, framing refusals (overlong line, data/payload over bound, negative and bool lengths, invalid JSON, cut payload, idle), STT replay after every failure point, TTS failover before/during a sentence with stream and hold, hedging with cancel, first_audio_s, no failover to another compat, per-sentence audio bound, refusal of clients outside allow, too many sessions, text over max_chars."
   },
   {
-   "command": "env -i PATH=/nonexistent python3 test/selftest_check_neutral.py (no git on PATH)",
+   "command": "go test ./... && go vet ./... && gofmt -l . (agent)",
    "result": "passed",
-   "evidence": "prints that git is missing and exits 2, no traceback."
+   "evidence": "new routeservice_test.go covers validation and the heartbeat wire form; protocol conformance test failed until heartbeat.schema.json documented service, then passed."
   },
   {
-   "command": "router image built by test/smoke_container.sh (podman), then the --selftests container command by hand with --no-healthcheck",
+   "command": "selftest_rerank, selftest_protocol, selftest_config_load, selftest_problems (Linux)",
    "result": "passed",
-   "evidence": "100 self-tests derived from ci.yml minus TOOLING, 100 ok, 0 failed; selftest_check_neutral in the image exits 2 with its message."
+   "evidence": "tunnel and route_health changes keep the existing callers working."
   },
   {
-   "command": "python3 test/selftest_container_image.py (WSL) and bash -n test/smoke_container.sh",
+   "command": "ruff check . && python test/check_control_flow.py && python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "20 tests OK; script parses."
+   "evidence": "lint clean, 0 control-flow findings, index ok."
   },
   {
-   "command": "ruff check . && python test/selftest_control_flow.py && python test/check_control_flow.py",
+   "command": "python router/router.py --check router/config.example.yaml --pure",
    "result": "passed",
-   "evidence": "lint clean, 0 control-flow findings."
+   "evidence": "configuration ok."
   },
   {
-   "command": "python tools/check_neutral.py (full private site term lists)",
+   "command": "python tools/check_neutral.py (full private site term lists) and python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "clean."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "clean; run after staging this record."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -62,7 +88,8 @@
   }
  ],
  "limitations": [
-  "The full test/smoke_container.sh --selftests run could not finish locally: podman in the local machine could not reach systemd to create the healthcheck timer, so no container started. The same container command was run by hand with --no-healthcheck; the CI job with docker is the authoritative run.",
-  "TOOLING stays a hand-kept list; a new self-test that needs git, pip or Go still has to be added there. The failure message now names the list."
+  "Wyoming has no authentication: a host inside an allow-listed network can use the service and hold up to max_sessions connections (slow clients are cut by idle_s only between and within events). The allow list is the boundary; operators should list single client addresses.",
+  "Not yet measured on nodes (time to first audio and STT round trip through the router compared with a direct connection, a node stopped mid-sentence); ADR-0185 names these as confirmation and they follow the rollout.",
+  "The STT engine contract (skirnir-stt) still has to be implemented by the node's STT service; until then only TTS can be served."
  ]
 }

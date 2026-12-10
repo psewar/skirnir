@@ -139,6 +139,11 @@ entladenen Modells ist also frei; nach `keep_alive: 0` kommt das Sekunden nach d
 der Agent es nicht sagen kann (Ollama nicht sein Kind oder nicht gestartet, Linux). Der Router (0.44.0) verwirft einen
 Block außerhalb des Schemas als unplausibel und nutzt ihn nur, solange der Heartbeat frisch ist.
 
+Seit Agent 0.43.0 (ADR-0184) trägt der Eintrag einer Route in `routes` `service: {kind, compat}`, wenn die Route den
+Dienst meldet, den sie anbietet (Agent-Einstellung `tunnel.routes[].service`). Der Router nutzt eine Route nur dann als
+Dienst (Sprache über den Router, ADR-0185), wenn der Eintrag ihn trägt; ein Eintrag ohne ihn oder mit Werten außerhalb des
+Schemas ist wie bisher eine einfache Route.
+
 Seit Agent 0.39.0 (ADR-0162) trägt der Heartbeat `ollama_env`, wenn Ollama ein Kind des Agenten ist: die Werte von
 `OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_FLASH_ATTENTION` und `OLLAMA_CONTEXT_LENGTH` aus der Umgebung, mit
 der das Kind gestartet ist, das den Knoten bedient (die Umgebung des Kontos mit dem `env` des Kindes darüber), je

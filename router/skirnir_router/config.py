@@ -15,6 +15,7 @@ from .shared_config import SCOPE_FIELDS, parse_scopes
 from .context_config import ContextConfig, parse_context_config
 from .memory_config import CLIENT_MEMORY_FIELDS, PROJECT_FIELDS, HindsightConfig, parse_hindsight, parse_client_memory
 from .rerank_config import RerankConfig, parse_rerank_config
+from .services_config import SERVICE_SCHEMA, parse_services
 from .waker_config import FIELDS as WAKER_FIELDS, check_choice as check_waker_choice, parse_wakers
 from .values import LOOPBACK_HOSTS, egress_url, in_networks, ip_network, model_grant, number
 from .hosting import FIELDS as HOSTING_FIELDS, check_proxy_config, parse_hosting
@@ -118,6 +119,7 @@ SCHEMA = {
         "context_manager": {k: None for k in ContextConfig.__dataclass_fields__},
         "session_store": {k: None for k in SessionConfig.__dataclass_fields__},
         "rerank": {k: None for k in RerankConfig.__dataclass_fields__},
+        "services": SERVICE_SCHEMA,   # since 0.70.0 (ADR-0184/0185): speech services through the router
         "limits": {"max_images": None, "max_tools": None, "max_messages": None}, "session_affinity_ttl_s": None,
         "idempotency_ttl_s": None, "control_auth": {"users": None, "allow_unauthenticated_loopback": None}, "heartbeat_token": None, "api_tls": None,
         "client_auth": {"mode": None, "audit_log": None, "audit_log_max_mib": None, "audit_log_keep": None, "locked": None,
@@ -372,6 +374,7 @@ class Config:
             return problem
         for attr, value in (("hindsight", parse_hindsight(r.get("hindsight"))),
                             ("rerank", parse_rerank_config(r.get("rerank"))),   # POST /rerank (rerank.py), default off
+                            ("services", parse_services(r.get("services"))),   # Wyoming speech services (speech.py), default none
                             ("memory_scopes", parse_scopes(r.get("memory_scopes"), self.cloud["data_classes"]))):
             if failed(value):
                 return value

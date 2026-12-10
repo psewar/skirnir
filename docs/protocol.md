@@ -132,6 +132,11 @@ after `keep_alive: 0` that comes seconds later than the empty `/api/ps`. The blo
 (Ollama not its child or not running, Linux). The router (0.44.0) drops a block outside the schema as implausible and
 uses the block only while the heartbeat is fresh.
 
+Since agent 0.43.0 (ADR-0184) a route's entry in `routes` carries `service: {kind, compat}` when the route declares the
+service it offers (agent setting `tunnel.routes[].service`). The router uses a route as a service (speech through the
+router, ADR-0185) only when the entry carries it; an entry without it, or with values outside the schema, is a plain route
+as before.
+
 Since agent 0.39.0 (ADR-0162) the heartbeat carries `ollama_env` when Ollama is the agent's child: the values of
 `OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_FLASH_ATTENTION` and `OLLAMA_CONTEXT_LENGTH` from the environment
 the child that serves the node started with (the account's environment with the child's `env` over it), each at most 64

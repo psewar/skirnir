@@ -13,7 +13,7 @@ import sys
 from aiohttp import ClientSession, web
 
 from . import admin, agentupdate, anthropic_api, auth, cloud, config, ha, metrics, nodes, ollamaupdate, openai_api, perf, poll, proxy, registry, state
-from . import decision, fallback_observation, grants, memory, quiet, rerank, session_api, context_ops
+from . import decision, fallback_observation, grants, memory, quiet, rerank, session_api, context_ops, speech
 from .unexpected import unexpected_error_middleware
 from . import hosting, posture, process_view
 from . import browser_headers
@@ -245,6 +245,10 @@ async def main(cfg_path):
     # call the event loop turns once (asyncio's create_server yields after it starts serving): too short for a request
     # to be accepted, authenticated (a thread) and read, so no new grant is recorded before the old record is ended.
     grants.end_after_restart()
+    started = await speech.start(state.CFG)   # ADR-0185: a Wyoming listener per speech service
+    if failed(started):
+        log.error("router does not start: %s", started.message)
+        sys.exit(2)
     tasks = [asyncio.create_task(poll.poll_loop()), asyncio.create_task(poll.tick_loop()), asyncio.create_task(agentupdate.rollout_loop()),
              asyncio.create_task(ollamaupdate.rollout_loop())]
     ha_pub = None
@@ -258,10 +262,12 @@ async def main(cfg_path):
     stop = asyncio.Event()
 
     def on_hup():
+        services_before = dict(state.CFG.services or {})
         problem = state.CFG.reload()   # Checks against a probe first: invalid = nothing changed
         if failed(problem):
             log.error("config reload failed, keeping old: %s", problem.message)
             return
+        speech.reload_check(services_before, state.CFG.services)
         cloud.setup()
         decision.ensure()
         log.info("config reloaded")
@@ -273,6 +279,7 @@ async def main(cfg_path):
     else:   # the Windows event loop has no signal handlers; console stop events end the router cleanly (ADR-0153)
         hosting.install_stop_handlers(loop, stop)
     await stop.wait()
+    await speech.stop()
     if ha_pub:
         ha_pub.stop()
     for t in tasks:

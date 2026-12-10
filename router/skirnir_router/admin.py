@@ -10,7 +10,7 @@ import time
 from aiohttp import ClientTimeout, web
 
 from . import auth, config, hosting, perf, state, values
-from . import admission, cloud, cost_keys, decision, metrics, ops, problems
+from . import admission, cloud, cost_keys, decision, metrics, ops, problems, services, speech
 from .outcome import failed, invalid
 from .decision.base import DecisionRequest
 from . import request as request_mod
@@ -660,6 +660,7 @@ async def handle_state(request):
         "scheduler": {"score": state.CFG.score, "breaker": state.CFG.breaker, "admission": state.CFG.admission},
         "decisions": state.DECISIONS[-_decisions_n(request):],   # ?decisions=N (1..DECISIONS_KEEP), Standard 50
         "client_auth": auth.client_auth_view(),
+        "services": services.view(now, speech.ACTIVE),   # ADR-0184/0185: speech services and their nodes
     })
 
 

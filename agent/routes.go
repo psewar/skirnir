@@ -27,9 +27,11 @@ const (
 const routeHealthEvery = 5 * time.Second
 
 // RouteHealth is the entry per route in the Heartbeat field routes.
+// Service is the route's declared service (ADR-0184), absent for a plain route.
 type RouteHealth struct {
-	Up     bool   `json:"up"`
-	Reason string `json:"reason"`
+	Up      bool          `json:"up"`
+	Reason  string        `json:"reason"`
+	Service *RouteService `json:"service,omitempty"`
 }
 
 type Routes struct {
@@ -52,7 +54,7 @@ func newRoutes(cfg []RouteCfg, log *Logger) *Routes {
 		client: &http.Client{Timeout: 2 * time.Second}, health: map[string]RouteHealth{}}
 	for _, rc := range cfg {
 		r.byPath[rc.Path] = rc
-		r.health[rc.Name] = RouteHealth{Up: false, Reason: routeStarting} // not ready until the first check
+		r.health[rc.Name] = RouteHealth{Up: false, Reason: routeStarting, Service: rc.Service} // not ready until the first check
 	}
 	return r
 }
@@ -91,6 +93,7 @@ func (r *Routes) Run(ctx context.Context) {
 func (r *Routes) checkAll(ctx context.Context) {
 	for _, rc := range r.list {
 		h := r.check(ctx, rc)
+		h.Service = rc.Service // the same pointer every round: the comparison below sees only health changes
 		if ctx.Err() != nil {
 			return // Abort on shutdown is not a finding about the service
 		}
@@ -143,6 +146,10 @@ func (r *Routes) Report() map[string]RouteHealth {
 	defer r.mu.Unlock()
 	out := make(map[string]RouteHealth, len(r.health))
 	for k, v := range r.health {
+		if v.Service != nil {
+			sv := *v.Service // a copy: the report leaves the lock, the configuration stays untouched
+			v.Service = &sv
+		}
 		out[k] = v
 	}
 	return out

@@ -171,7 +171,18 @@
       "description": "Health of one routed service. Only up true counts as up; an unknown reason counts as unhealthy.",
       "properties": {
         "up": {"type": "boolean", "description": "The service answered its health check."},
-        "reason": {"type": "string", "enum": ["", "unreachable", "unhealthy", "starting", "selftest_failed"], "description": "Why it is not up; empty when up."}
+        "reason": {"type": "string", "enum": ["", "unreachable", "unhealthy", "starting", "selftest_failed"], "description": "Why it is not up; empty when up."},
+        "service": {
+          "type": "object",
+          "description": "The service this route offers the router (agent setting tunnel.routes[].service, ADR-0184). Absent for a plain route and from older agents: the router then does not use the route as a service.",
+          "properties": {
+            "kind": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$", "description": "What the route offers (tts, stt, rerank, ...). The router ignores a kind it does not know."},
+            "compat": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$", "description": "Set by the operator: nodes with an equal value give the same result (engine, model, voices). The router fails over within a session only between nodes with an equal value (ADR-0185)."}
+          },
+          "required": ["kind", "compat"],
+          "additionalProperties": false,
+          "x-since-agent": "0.43.0"
+        }
       },
       "additionalProperties": true
     }

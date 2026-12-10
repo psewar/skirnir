@@ -91,6 +91,16 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   #     methods: [POST]                         #   andere Methoden beantwortet der Agent mit 405
   #     upstream: http://127.0.0.1:8090         #   nur 127.0.0.1 oder [::1], sonst laedt die Config nicht
   #     health: /health                         #   alle 5 s abgefragt; 200 = up, sonst Grund starting/selftest_failed/unhealthy/unreachable
+  #   - name: tts                               # (0.43.0, ADR-0184) eine Route als Dienst fuer den Router: router.services
+  #     path: /v2/generate                      #   waehlt Knoten, deren Route ihn meldet (Sprachdienste, ADR-0185)
+  #     methods: [POST]
+  #     upstream: http://127.0.0.1:8096
+  #     health: /v2/capabilities
+  #     service:
+  #       kind: tts                             #   was die Route anbietet: tts, stt, rerank, ...
+  #       compat: zonos3-voice-a                #   gleicher Wert = gleiches Ergebnis (Engine, Modell, Stimmen); nur
+  #                                             #   zwischen Knoten mit gleichem Wert weicht der Router mitten in einer
+  #                                             #   Sitzung aus. Buchstaben, Ziffern und . _ : + -, hoechstens 64
 
 # gpu:                                          # welche GPU der Agent misst (0.36.0, ADR-0102)
 #   probe: auto                                 #   auto (Standard): NVIDIA wie bisher (NVML, sonst nvidia-smi); fehlt beides,
