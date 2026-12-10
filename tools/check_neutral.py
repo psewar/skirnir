@@ -223,13 +223,19 @@ def publishing_location() -> tuple[str | None, str | None]:
     return (m.group(1), m.group(2)) if m else (None, None)
 
 
+def run_git(*args: str, **kwargs) -> subprocess.CompletedProcess | None:
+    """git with args in ROOT, or None when git is not on PATH (the router image has none). Every git call goes through
+    here, so a missing git is a state the caller sees, not a TypeError from subprocess."""
+    git = shutil.which("git")
+    if git is None:
+        return None
+    return subprocess.run([git, "-C", ROOT, *args], capture_output=True, **kwargs)
+
+
 def repo_files() -> list[str] | None:
-    """Tracked and untracked, not ignored files of the checkout, or None when git cannot read it."""
-    done = subprocess.run(
-        [shutil.which("git"), "-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        capture_output=True,
-    )
-    if done.returncode != 0:
+    """Tracked and untracked, not ignored files of the checkout, or None when git is missing or cannot read it."""
+    done = run_git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if done is None or done.returncode != 0:
         return None
     names = [p for p in done.stdout.decode("utf-8").split("\0") if p]
     return sorted(p for p in names if os.path.isfile(os.path.join(ROOT, p)))
@@ -268,17 +274,12 @@ def check_file(path: str, rel: str, terms, location) -> list[str]:
 
 
 def commit_messages(rev: str) -> list[tuple[str, tuple[str, ...], str]] | None:
-    """The commits in rev as (name, (author, committer) as "Name <address>", message), or None when git cannot list
-    them."""
+    """The commits in rev as (name, (author, committer) as "Name <address>", message), or None when git is missing or
+    cannot list them."""
     if not rev or rev.startswith("-"):
         return None  # an option-looking revision would reach git log as an option (e.g. --output=<file>)
-    done = subprocess.run(
-        [shutil.which("git"), "-C", ROOT, "log", "--format=%h%x00%an <%ae>%x00%cn <%ce>%x00%B%x01", rev, "--"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    if done.returncode != 0:
+    done = run_git("log", "--format=%h%x00%an <%ae>%x00%cn <%ce>%x00%B%x01", rev, "--", text=True, encoding="utf-8")
+    if done is None or done.returncode != 0:
         return None
     commits = []
     for entry in (e.strip("\n") for e in done.stdout.split("\x01") if e.strip()):
@@ -322,8 +323,8 @@ def check_commits(commits, terms, location) -> list[str]:
 
 
 def has_ref(ref: str) -> bool:
-    git = shutil.which("git")
-    return subprocess.run([git, "-C", ROOT, "rev-parse", "--verify", "--quiet", ref], capture_output=True).returncode == 0
+    done = run_git("rev-parse", "--verify", "--quiet", ref)
+    return done is not None and done.returncode == 0
 
 
 def main(argv: list[str]) -> int:

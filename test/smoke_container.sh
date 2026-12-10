@@ -21,7 +21,7 @@ SELFTESTS=0
 # Self-tests of repository tooling, not of the router: they need git, pip, Go or the lock tool, which the image lacks.
 TOOLING="selftest_pinned_references selftest_pydeps selftest_sbom selftest_threat_review selftest_trusted_gate
          selftest_dependency_audit selftest_container_image selftest_control_flow selftest_english_names
-         selftest_training_data selftest_privacy_threshold selftest_lock_freshness"
+         selftest_training_data selftest_privacy_threshold selftest_lock_freshness selftest_check_neutral"
 refuse() { echo "$1"; echo "STATE: refused"; exit 2; }
 # A command that a refusal suggests is meant to be pasted: it repeats only shell-inert text, the rest as a placeholder.
 inert() { case "$1" in "" | *[!A-Za-z0-9/._+:@=-]*) return 1 ;; esac; }
@@ -109,8 +109,11 @@ if [ "$SELFTESTS" = 1 ]; then
   grep -v '^SELFTEST ok' "$WORK/selftests.log"
   passed=$(grep -c '^SELFTEST ok' "$WORK/selftests.log")
   failed=$(grep -c '^SELFTEST FAILED' "$WORK/selftests.log")
+  hint=""
+  [ "$failed" != 0 ] && hint=" (a self-test of repository tooling that needs git, pip or Go belongs in TOOLING at the
+top of test/smoke_container.sh)"
   [ "$failed" = 0 ] && [ "$passed" = "${#TESTS[@]}" ] && ok "$passed router self-tests pass inside the image" \
-    || bad "router self-tests inside the image: $passed of ${#TESTS[@]} passed, $failed failed"
+    || bad "router self-tests inside the image: $passed of ${#TESTS[@]} passed, $failed failed$hint"
   echo "$FAILS failure(s)"
   [ "$FAILS" = 0 ] && { echo "STATE: passed"; exit 0; }
   echo "STATE: failed"

@@ -2,38 +2,53 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "7db7de23323fd1a955c669c6f3fbfd21d5dbeed7",
- "change_digest": "54e0277aa88d32fa1349002c8978cac916f266b3c801c149d75331a8e38f6f46",
+ "base_sha": "caf2aab9d01467d38d2770e722685d2d909d4d94",
+ "change_digest": "2936d2eee7c1499a449a0c4939f9f917a8677970c8ca1306265dc3d5bbcfdf70",
  "reviewed_paths": [
   "CHANGELOG.md",
-  "docs/adr/0184-nodes-offer-services-the-router-chooses-a-node-per-service.md",
-  "docs/adr/0185-the-router-speaks-wyoming-and-fails-over-between-nodes.md",
-  "docs/adr/README.md",
-  "docs/adr/0031-rerank-through-the-tunnel-failing-fast-with-424.md",
-  "docs/protocol.md",
-  "router/skirnir_router/rerank.py",
-  "docs/security/reviews/current.json"
+  "docs/security/reviews/current.json",
+  "test/selftest_check_neutral.py",
+  "test/smoke_container.sh",
+  "tools/check_neutral.py"
  ],
  "risk_ids": [
-  "TM-01",
-  "TM-14"
+  "TM-16"
  ],
  "boundaries": [
-  "B1",
-  "B3"
+  "B9"
  ],
- "summary": "Documentation only: two proposed ADRs and a changelog section; no code, configuration, dependency or workflow change. Reviewed as a design for the boundaries it will touch when implemented. ADR-0184 keeps the agent's forwarding decision (exact path, listed methods, loopback target, ADR-0031/0073), so a compromised router still reaches only routes the node names; a route only gains a declared service kind and a compat string, reported as heartbeat facts that the router treats as assertions of that host (B3, TM-14). ADR-0185 adds a new client entry point (B1): Wyoming listeners on the router without authentication, because the protocol has none. The ADR requires a per-listener address allow-list (empty refuses everyone) and bounds on event lines, payloads, utterance length, text length, idle time and concurrent sessions, and names the new parser and its dependency as costs. Residual design risks carried into the implementation PR: address-based access only (spoofable on the same L2 segment, no transport encryption between client and router, so speech content crosses the LAN in clear as with today's direct Wyoming ports; TM-01 class); the router holds STT audio in memory until answered (bounded). No finding requires a change to the proposal.",
+ "summary": "CI fix for the job Router container image: test/selftest_check_neutral.py (repository tooling, makes commits with git) ran inside the router image, which has no git, and failed with a TypeError because tools/check_neutral.py passed shutil.which(\"git\") = None to subprocess. Changes: (1) test/smoke_container.sh adds selftest_check_neutral to TOOLING, the explicit list of self-tests left out of the in-image run; it still runs unchanged in the python job of ci.yml on a runner with git, so no check is dropped from CI, only its second run on the image's Python, where it cannot work. The failure message names TOOLING only when a self-test failed. (2) tools/check_neutral.py routes every git call through run_git, which returns None when git is not on PATH; repo_files, commit_messages and has_ref treat that as 'cannot list' and main still refuses with exit 2 before any check, so a missing git can never yield a clean result. The argument vector is a list without a shell, built only from fixed strings, ROOT and the revision; the revision is still refused when empty or option-looking before git runs, and -- still ends the argument list. (3) The self-test exits 2 with a message when git is missing (a failure, not a silent pass) and covers the no-git state with a rejected-case check that raises the old TypeError without the fix. No router, agent, configuration, dependency or workflow change; the rules of the neutral check are unchanged.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/check_adr_index.py",
+   "command": "NEUTRAL_SITE_TERMS=\"none: x\" python test/selftest_check_neutral.py (Windows, and Python 3.14 under WSL)",
    "result": "passed",
-   "evidence": "ADR index ok: 185 ADRs (regenerated with --write)."
+   "evidence": "all passed on both; with tools/check_neutral.py from origin/main the new no-git case raises TypeError (test fails without the fix)."
   },
   {
-   "command": "python tools/check_neutral.py (full private list)",
+   "command": "env -i PATH=/nonexistent python3 test/selftest_check_neutral.py (no git on PATH)",
    "result": "passed",
-   "evidence": "all files clean; run again on the commit before pushing."
+   "evidence": "prints that git is missing and exits 2, no traceback."
+  },
+  {
+   "command": "router image built by test/smoke_container.sh (podman), then the --selftests container command by hand with --no-healthcheck",
+   "result": "passed",
+   "evidence": "100 self-tests derived from ci.yml minus TOOLING, 100 ok, 0 failed; selftest_check_neutral in the image exits 2 with its message."
+  },
+  {
+   "command": "python3 test/selftest_container_image.py (WSL) and bash -n test/smoke_container.sh",
+   "result": "passed",
+   "evidence": "20 tests OK; script parses."
+  },
+  {
+   "command": "ruff check . && python test/selftest_control_flow.py && python test/check_control_flow.py",
+   "result": "passed",
+   "evidence": "lint clean, 0 control-flow findings."
+  },
+  {
+   "command": "python tools/check_neutral.py (full private site term lists)",
+   "result": "passed",
+   "evidence": "clean."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -47,7 +62,7 @@
   }
  ],
  "limitations": [
-  "Design review only: nothing is implemented, so no negative test exists yet; the ADRs list the rejected-case tests the implementation must add (unlisted address, oversized input, limits, no failover across compat).",
-  "Whether the client (Home Assistant's Wyoming integration) can use TLS to the router was not checked; the ADR leaves transport encryption to the implementation."
+  "The full test/smoke_container.sh --selftests run could not finish locally: podman in the local machine could not reach systemd to create the healthcheck timer, so no container started. The same container command was run by hand with --no-healthcheck; the CI job with docker is the authoritative run.",
+  "TOOLING stays a hand-kept list; a new self-test that needs git, pip or Go still has to be added there. The failure message now names the list."
  ]
 }
