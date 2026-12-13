@@ -1,35 +1,63 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
- "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
- "findings": [],
- "tests": [
-  {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  }
- ],
- "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "Claude Code (Opus 5.5) repository security review",
+  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
+  "change_digest": "56973c9ef928ee025cba5b86208e008f39a369eb47ff5a7dca6ec9c5c5fc837c",
+  "reviewed_paths": [
+    ".github/workflows/ci.yml",
+    "CHANGELOG.md",
+    "docs/security/reviews/current.json",
+    "router/skirnir_router/anthropic_api.py",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/openai_api.py",
+    "router/skirnir_router/proxy.py",
+    "router/skirnir_router/request.py",
+    "test/selftest_request_options.py"
+  ],
+  "risk_ids": [
+    "TM-08",
+    "TM-15"
+  ],
+  "boundaries": [
+    "B1"
+  ],
+  "summary": "Router 0.64.1 validates client-supplied sampling parameters on the inference port (B1) before any reader uses them: native `options` must be an object and `options.num_ctx`/`num_predict` whole numbers (num_ctx not negative), normalised to int in request.parse; the OpenAI adapter (oa_options) and the Anthropic adapter (options_of) check their numeric fields and stop lists with values.number and return a Problem/400 instead of calling int()/float() on the value. Traced: request.parse runs in proxy._prepare after authentication and before managed sessions, recall, context fit, answer check, cloud adapters (cloud.py int(num_predict)) and the node; the OpenAI and Anthropic handlers translate before calling the proxy, so every client format passes one of the new checks. The refusal messages are fixed texts naming the field, never the client's value (no reflection, TM-15); before, an unexpected ValueError/AttributeError produced a 500 and an 'unexpected' log entry (ADR-0062). No new route, no authentication, authorization, tunnel, memory, cloud egress or configuration change; numbers that were accepted before are still accepted (numeric text and integral floats become ints).",
+  "findings": [],
+  "tests": [
+    {
+      "command": "python test/selftest_request_options.py",
+      "result": "passed",
+      "evidence": "70 PASS, 0 failures; without the router change it fails (ValueError on temperature 'warm', native checks FAIL)."
+    },
+    {
+      "command": "python test/selftest_reasoning_levels.py; python test/selftest_anthropic_messages.py",
+      "result": "passed",
+      "evidence": "0 failures."
+    },
+    {
+      "command": "every python test/tools command of all workflows (118) plus control-flow, pinned references, training data, locks and the session/memory integrations",
+      "result": "passed",
+      "evidence": "116 passed, 19 skipped; the 2 failures are tools/security/restore_coverage.py and trusted_gate.py, which need the GitHub Actions environment and fail locally on every branch."
+    },
+    {
+      "command": "python test/run_tests.py",
+      "result": "passed",
+      "evidence": "346 PASS, 0 failures."
+    },
+    {
+      "command": "ruff check .; python test/check_control_flow.py",
+      "result": "passed",
+      "evidence": "clean; 0 control-flow findings."
+    },
+    {
+      "command": "python tools/check_neutral.py (full private site term lists)",
+      "result": "passed",
+      "evidence": "749 files clean; run again on the commit before pushing."
+    }
+  ],
+  "limitations": [
+    "Other option keys (top_k, temperature, seed on the native API) still pass unchanged to the node, which judges them, as before.",
+    "The container job's Python 3.15 run of the self-test happens in CI only."
+  ]
 }
