@@ -1,35 +1,50 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
- "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
- "findings": [],
- "tests": [
-  {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  }
- ],
- "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "Claude Code (Opus 5.5) repository security review",
+  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
+  "change_digest": "237a29712e39eb24be9c74505e9d201078c3a80403baf39d8ace17847968dc6f",
+  "reviewed_paths": [
+    "CHANGELOG.md",
+    "docs/security/reviews/current.json",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/memory.py",
+    "test/selftest_interoperability.py",
+    "test/selftest_memory.py"
+  ],
+  "risk_ids": [
+    "TM-15",
+    "TM-10"
+  ],
+  "boundaries": [
+    "B1",
+    "B5"
+  ],
+  "summary": "Router 0.64.3: lone surrogates in memory text (B1 client input, B5 backend answers). JSON allows \\ud800-style escapes, which Python decodes to characters str.encode() refuses with UnicodeEncodeError; /memory/retain and /memory/list answered 500 for them (the unexpected-error middleware withholds the message, TM-15, so no data leaked, but an authenticated client could provoke error-level log lines and 500s). memory.py now refuses retention content and list queries carrying a surrogate with a fixed 400 Problem, replaces it in recall queries (also the automatic recall built from a chat message), and counts all UTF-8 sizes with surrogatepass, so a fact from the backend or a model answer with such a character cannot raise in the recall packer or the response collector. Valid text is encoded exactly as before (surrogatepass only differs for surrogates), so budgets, event ids and hashes of existing content are unchanged. Content filters (rejected_content) still run after the checks; no permission check moved.",
+  "findings": [],
+  "tests": [
+    {
+      "command": "python test/selftest_memory.py -k lone; python test/selftest_interoperability.py",
+      "result": "passed",
+      "evidence": "new checks: retain 400, recall 200, backend fact with a surrogate 200, chat with automatic recall 200, curator list 400; against origin/main's memory.py retain and list answer 500."
+    },
+    {
+      "command": "python test/selftest_memory.py; selftest_memory_review.py; selftest_memory_backend.py; selftest_context.py",
+      "result": "passed",
+      "evidence": "OK (PostgreSQL-only review tests skipped without a DSN)."
+    },
+    {
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
+      "result": "passed",
+      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally."
+    },
+    {
+      "command": "python test/run_tests.py",
+      "result": "passed",
+      "evidence": "346 PASS, 0 failures."
+    }
+  ],
+  "limitations": [
+    "Only the memory module is covered; other routes that parse client JSON were not audited for lone surrogates in this change (the session store already checks them, context_manager.persistable)."
+  ]
 }
