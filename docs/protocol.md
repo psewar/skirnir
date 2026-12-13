@@ -108,6 +108,10 @@ The agent decides itself what it forwards, so a compromised router cannot use th
 - Every other request goes to the upstream only if method and path (exact, without query, no case folding) are on the
   passthrough allowlist in [`index.json`](protocol/index.json): inference, embeddings, model listing and versions.
   Everything else, model management above all, gets `403`.
+- With `tunnel.upstream_api: llama-server` (agent 0.44.0, ADR-0187) the agent also forwards `POST /models/load` and
+  `POST /models/unload` (`passthrough_llama_server` in `index.json`; a query such as `?wait=1` is not compared). In
+  router mode llama-server loads and unloads single models on these calls. `/models` itself (download, delete) stays
+  refused with any method, and for `ollama` and `openai` both paths are refused too.
 
 The agent's own refusals are a RESP with `403` or `405`, one DATA frame with
 [`{"error":{"reason":...}}`](protocol/node-refusal.schema.json) and END.
@@ -170,6 +174,14 @@ the router does not poll the node itself. `up: false` takes the node out of rout
 only up to 256 MiB above `size`, `context_length` only as a whole number up to 16 Mi tokens and `digest` only as a
 string, the same rules as for the heartbeat (ADR-0137); a value outside is unknown, the rest of the report applies, and
 the node view lists it as `ps.<field>` in `implausible_fields`.
+
+`model_load_api` (agent 0.44.0, router 0.66.0, ADR-0187) says that the answering upstream loads and unloads single
+models on request, and with which API. The only value is `llama-server`: `POST /models/load` and `POST /models/unload`
+with `{"model": id}`. The agent sends it for `tunnel.upstream_api: llama-server` while the server answers and lists every
+model with a status, which is llama-server's router mode; the facts still say `upstream_api: "openai"`, the chat API. It is
+absent in single-model mode and while the server is held, starting, down or replaced by the standby Ollama. With it the
+router unloads the models a game must not share the card with one by one instead of holding the server, and preloads
+with `/models/load`.
 
 ### Power
 

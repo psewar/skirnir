@@ -77,9 +77,16 @@ every model `/api/ps` lists, waits for an empty `/api/ps` and then for a heartbe
 | Answer | Meaning |
 |---|---|
 | 200 `released: true` | The memory is released; `unloaded` names the models, `waited_s` the time. |
-| 409 | Refused before anything was unloaded: the node is offline, its upstream is no Ollama, its agent does not report runners (older than 0.37.0, Linux, Ollama not its child), an unload already runs on it, or a measurement or benchmark runs on it. `error` and `next` say which and what to do. |
+| 409 | Refused before anything was unloaded: the node is offline, its upstream is an OpenAI-compatible server that cannot unload single models, its agent does not report runners (older than 0.37.0, Linux, Ollama not its child), an unload already runs on it, or a measurement or benchmark runs on it. `error` and `next` say which and what to do. |
 | 503 `released: false` | `reason` is `timeout` (a model is still listed or a runner still lives at the deadline; see `loaded` and `ollama_runners`), `not_reported` (the agent stopped reporting runners, for example because Ollama restarted) or `offline`. |
 | 502 | Ollama on the node could not be asked. |
+
+A node whose upstream is a llama-server in router mode (router 0.66.0,
+[ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)) is
+unloaded through the server itself: every model it lists as loaded or sleeping gets `POST /models/unload?wait=1`, which
+answers once the model's process has exited, and the answer is 200 once the server lists none running. There are no
+Ollama runners to wait for, so `ollama_runners` stays `null` and the agent need not report them; `timeout` then means a
+model is still listed, and 502 that the server could not be asked or refused an unload.
 
 The answer is a moment: a request that arrives afterwards loads a model again. Quiet stops the router's own prewarming,
 not requests.

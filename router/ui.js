@@ -531,6 +531,9 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "Ollama ist kein Kind des Agenten (Tray-App oder eigener Dienst) und wird dort aktualisiert, wo es installiert wurde": "Ollama is not a child of the agent (tray app or its own service) and is updated where it was installed",
   "kein Ollama": "no Ollama",
   "Auf diesem Knoten bedient kein Ollama: OpenAI-kompatibler Server ohne Standby-Ollama": "no Ollama serves this node: OpenAI-compatible server without a standby Ollama",
+  "Inferenzserver": "Inference server",
+  "OpenAI-kompatibler Server": "OpenAI-compatible server",
+  "llama-server, lädt und entlädt Modelle einzeln": "llama-server, loads and unloads models one by one",
   "Ollama-Update aus": "Ollama update off",
   "Der Agent hat Ollama-Updates abgeschaltet (ollama_update.enabled: false)": "the agent has Ollama updates switched off (ollama_update.enabled: false)",
   "Plattform nicht unterstützt": "platform not supported",
@@ -1090,6 +1093,13 @@ function agentPendingCard(r) {
     h('div', { class: 'row' }, h('button', { class: 'primary', click: ['nodeApprove', r.fp, r.name], fk: 'ap:' + r.fp }, t('freigeben')),
       h('button', { click: ['nodeDel', r.fp, r.name], fk: 'dl:' + r.fp }, t('löschen'))));
 }
+// Router 0.66.0 (ADR-0187): the node's inference server as the router acts on it. No upstream block = Ollama; a server
+// that loads and unloads single models (agent fact model_load_api) is a llama-server in router mode.
+function upstreamKind(n) {
+  const u = n.upstream;
+  if (!u) return 'Ollama';
+  return u.model_load_api === 'llama-server' ? t('llama-server, lädt und entlädt Modelle einzeln') : t('OpenAI-kompatibler Server');
+}
 function viewNode(name) {
   const st = D.state, n = Object.hasOwn(st.nodes, name) ? st.nodes[name] : null, regs = registry().filter(r => r.name === name);
   const head = viewHead(name, { crumbs: link(['nodes'], t('Knoten')), sub: nodeSub(),
@@ -1108,6 +1118,7 @@ function viewNode(name) {
         [t('Schlaf'), n.power === 'asleep' ? t('schläft seit {t} (vom Agenten gemeldet)', { t: when(n.power_since) }) : n.power || '–'],
         [t('Messruhe'), n.quiet ? t('Messruhe bis {u} ({r}): kein Entladen, kein Vorwärmen', { u: when(n.quiet.until), r: n.quiet.reason || '' }) : '–'],
         [t('Verbindung'), [n.tunnel ? t('Tunnel') : 'HTTP', n.tls ? ' · TLS' : '', ' · Ollama ' + (n.ollama_source || '?'), n.heartbeat_age_s != null ? ' · ' + t('Heartbeat {a}', { a: ago(n.heartbeat_age_s) }) : '']],
+        [t('Inferenzserver'), upstreamKind(n)],
         // the declared configuration of the node's OpenAI-compatible server (ADR-0172): label, listed start arguments
         // (null = not given, '' = given without a value) and the keyed digest; null = the agent reports none
         n.upstream_profile ? [t('Server-Profil'), [n.upstream_profile.label || null,

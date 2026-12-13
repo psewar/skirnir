@@ -331,6 +331,51 @@ vorgewärmt.
 - Innerhalb des Fensters wird ein angehaltener Server freigegeben, sobald der Knoten frei ist und der Ersatz ebenso lange
   ungenutzt war, damit eine bewusste Anfrage an den Ersatz in der Nacht nicht hin und her schaltet.
 
+**llama-server im Router-Modus** (Router 0.66.0, Agent 0.44.0,
+[ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)): Der
+`llama-server` von llama.cpp, ohne Modell gestartet (kein `-m`; die Modelle kommen aus seinem Cache, `--models-dir` oder
+`--models-preset`), arbeitet als eigener Router: Er führt in `/v1/models` jedes Modell, das er kennt, mit einem Status (`unloaded`, `loading`, `loaded`,
+`sleeping`, ...) und lädt und entlädt einzelne Modelle auf Anfrage, jedes in einem eigenen Prozess. Mit
+`tunnel.upstream_api: llama-server` behandelt der Agent ihn als OpenAI-kompatiblen Server, es gilt also alles oben
+(Chat, Embeddings, Katalog, Denkstufen, Profil), und zusätzlich:
+
+- Er meldet jedes aufgeführte Modell als installiert und nur die mit dem Status `loaded` als geladen.
+- Solange der Server im Router-Modus antwortet (jedes aufgeführte Modell trägt einen Status), sagt sein OLLAMA-Frame das als
+  Fakt `model_load_api: "llama-server"` ([Protokoll](protocol.de.md)). Ein mit `-m` gestarteter, ein angehaltener oder
+  startender Server und das Ersatz-Ollama melden keinen solchen Fakt.
+- Er leitet genau `POST /models/load` und `POST /models/unload` vom Router an diesen Server weiter, nie `/models` selbst
+  (Herunterladen, Löschen), und an keine andere Art von Upstream.
+
+Einen Knoten mit dem Fakt (die UI zeigt seinen Inferenzserver als „llama-server, lädt und entlädt Modelle einzeln“)
+behandelt der Router wie einen Ollama-Knoten, statt ihn anzuhalten:
+
+- Wird er belegt, entlädt der Router jedes geladene Modell, das kein `busy_ok`-Modell ist und keine laufende Anfrage hat,
+  einzeln mit `POST /models/unload?wait=1`, das antwortet, sobald der Prozess des Modells beendet ist. Die `busy_ok`-Modelle
+  bleiben geladen und bedienen während des Spiels, ohne Ersatz-Ollama. Ein Modell mit laufender Anfrage folgt bei der
+  nächsten Prüfung (`unload_on_busy_interval_s`). Messruhe (ADR-0061) hält das an wie das Entladen bei Ollama.
+- Ist er frei, lädt das Vorwärmen die Rang-1-Modelle der Rollen mit `POST /models/load`, eines nach dem anderen, im selben
+  Budget wie auf einem Ollama-Knoten. Der Server meldet für seine Modelle die Größe 0, deshalb zählen `weights_gib` und
+  `kv_gib_per_1k` aus dem Katalog: Die Modelle des Servers gehören in den Katalog, sonst zählen sie fast nichts. Anders
+  als Ollama verdrängt der Server kein Modell, um ein anderes zu laden, deshalb zählen auch die Modelle gegen das Budget,
+  die er neben den Rang-1-Modellen geladen hält.
+- Eine Anfrage für ein nicht geladenes Modell lädt es mit `POST /models/load` und wartet, bis der Agent es als geladen
+  meldet, höchstens drei Minuten; zwei Anfragen für dasselbe Modell teilen sich ein Laden.
+- Das Admin-Entladen (`POST /admin/nodes/{fp}/unload`, [Betrieb](operations.de.md)) wirkt auf einem solchen Knoten.
+
+Ohne den Fakt (ein Agent vor 0.44.0, `upstream_api: openai`, ein mit einem Modell gestarteter Server) behandelt der Router
+den Knoten wie oben beschrieben, mit dem Anhalten. `tunnel.upstream_child` bleibt freiwillig: Damit wird ein angehaltener
+Server wie bisher freigegeben, und Umschalten auf den Ersatz und Fenster wirken weiter. `--sleep-idle-seconds` von
+llama-server und `busy_ok` arbeiten zusammen: Der Server gibt ungenutzte Modelle selbst frei, der Router entlädt bei
+Spielbeginn die großen und lässt die `busy_ok`-Modelle geladen. Ein Modell, das der Server als schlafend führt, zählt als
+nicht geladen: Das Vorwärmen lässt es schlafen, und eine Anfrage dafür geht an den Server, der es für diese Anfrage neu
+lädt. Vor einem Laden fragt der Router den Server nach dem Status des Modells, weil der Server `/models/load` für ein Modell
+ablehnt, dessen Prozess läuft (geladen, ladend oder schlafend). Läuft der Server als Agent-Kind, sind seine Modellprozesse die eigenen des Kinds: Unter Windows zählt ihr
+Grafikspeicher zu dem der Agent-Kinder (`children_vram_mib`). Unter Linux misst der Agent den Grafikspeicher je Prozess für
+kein Kind: Dort zählen die Modelle als fremder Speicher, wie bei jedem OpenAI-kompatiblen Server, und ein großes geladenes
+Modell kann den Knoten belegt machen, worauf der Router es entlädt. Bis der Agent das unter Linux misst, lässt sich die
+Belegt-Schwelle des Knotens für fremden Speicher (`busy_foreign_gib`) über das größte Modell heben, um den Preis, dass ein
+kleineres Spiel nicht auffällt. Ein Server, der kein Agent-Kind ist, zählt auf jedem System als fremder Speicher.
+
 ## Grenzen und Nicht-Ziele
 
 - Ein Router-Prozess, kein Cluster: Geteilter Zustand (Warteschlange, Breaker, Register) liegt im Speicher und in JSON-Dateien.

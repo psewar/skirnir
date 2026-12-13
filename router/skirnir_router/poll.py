@@ -6,7 +6,7 @@ import time
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import agentupdate, auth, grants, nodes, ollamaupdate, openai_node, perf, posture, quiet, state
+from . import agentupdate, auth, grants, llama_server, nodes, ollamaupdate, openai_node, perf, posture, quiet, state
 from .common import GIB, log, read_json
 
 NODE_FAULTS = (ClientError, asyncio.TimeoutError, OSError, ValueError)   # Netz, Tunnel, Ollamas JSON (ValueError)
@@ -206,7 +206,8 @@ def busy_unload_check(node, now):
 def busy_unloadable(node):
     """The loaded models the busy safety net would unload on this node (also the fact the quiet end reports)."""
     if node.speaks_openai:   # sizes are 0 there (memory counts as agent child): every loaded model counts
-        return openai_node.holdable(node) if node.upstream_releasable else []
+        # 0.66.0 (ADR-0187): a server that loads single models unloads them itself; another one only by the hold
+        return openai_node.holdable(node) if node.loads_single_models or node.upstream_releasable else []
     return [m for m, gib in node.loaded.items() if gib >= 0.5 and not any(node.same_blob(m, ok) for ok in state.CFG.busy_ok_models)]
 
 
@@ -343,6 +344,11 @@ def game_needs_gpu(node):
 
 
 async def unload_big_models(node):
+    if node.loads_single_models:
+        # 0.66.0 (ADR-0187): llama-server in router mode unloads single models (/models/unload?wait=1): every loaded model
+        # except busy_ok ones and those with a request in flight goes; the busy_ok ones keep serving. No hold.
+        await llama_server.unload_busy(node, openai_node.holdable(node))
+        return
     if node.speaks_openai:
         # An OpenAI-compatible server cannot unload a model; the agent stops the whole server instead (openai_node.order).
         # Not while a request runs on it: the next check (unload_on_busy_interval_s) tries again.
@@ -408,7 +414,11 @@ async def prewarm(node, delay, reason, since=None):
         # would further fill memory; only after the game ends and memory pressure subsides (no load-evict ping-pong)
         log.info("prewarm on %s skipped (%s): %s", node.name, reason, "memory pressure" if node.mem_pressure else "game running")
         return
-    if node.openai_upstream and openai_node.server_allowed(node, time.time()):
+    single = node.loads_single_models   # 0.66.0 (ADR-0187): llama-server in router mode, loaded with /models/load
+    if single and not openai_node.server_allowed(node, time.time()):
+        log.info("prewarm on %s skipped (%s): outside the upstream window", node.name, reason)
+        return   # 0.16.0: outside the window the server's models are not brought back
+    if node.openai_upstream and not single and openai_node.server_allowed(node, time.time()):
         # The server loads its own model when it starts; "prewarming" it = starting it again if it was stopped for the GPU.
         # Also while the standby Ollama stands in: the release stops the standby; nothing is to be loaded into it.
         if node.upstream_blocked:   # 0.17.0: the agent would refuse it; it clears the block once there is room
@@ -417,9 +427,10 @@ async def prewarm(node, delay, reason, since=None):
                 node.upstream_order == "hold" and not any(node.serves_openai(m) for m in node.loaded)):
             await openai_node.order(node, "release", f"prewarm {reason}")
         return
-    if node.openai_upstream and node.upstream_serving != openai_node.SERVING_OLLAMA:
+    if node.openai_upstream and not single and node.upstream_serving != openai_node.SERVING_OLLAMA:
         return   # 0.16.0: outside the window the server stays held; prewarm waits until the standby serves
-    # From here an Ollama node - including the standby Ollama outside the window (its server's models are skipped below)
+    # From here an Ollama node - including the standby Ollama outside the window (its server's models are skipped below) -
+    # or a server that loads single models: the same plan, its models loaded with /models/load (sizes 0: needs count)
     now = time.time()
     # Budget = card minus reserve minus what is truly foreign (desktop baseline + foreign VRAM); Ollama's own
     # models are evictable and don't count. Previously this was the full card - on gpu-laptop (16 GiB) gemma4 was loaded next to
@@ -427,14 +438,22 @@ async def prewarm(node, delay, reason, since=None):
     # One helper for both (Node.prewarm_budget_gib, ADR-0108).
     budget = node.prewarm_budget_gib(now)
     planned, used = [], 0.0
+    if single:
+        # Unlike Ollama, the server does not evict on load (only with --models-memory-margin): what it keeps loaded besides
+        # the rank-1 models takes room too, at its catalog need (its reported size is 0)
+        rank1 = [r["tiers"][0]["model"] for r in state.CFG.roles.values()]
+        for m in node.loaded:
+            if not any(node.same_blob(m, r) for r in rank1):
+                used += state.CFG.need_gib(m, 0, node)
     for role in state.CFG.roles.values():
         t = role["tiers"][0]
         m = t["model"]
-        if m not in node.models or node.serves_openai(m) or any(node.same_blob(m, p[0]) for p in planned):
+        if m not in node.models or (node.serves_openai(m) and not single) or any(node.same_blob(m, p[0]) for p in planned):
             continue
         need = state.CFG.need_gib(m, t["num_ctx"], node)
         if node.is_loaded(m):
-            used += node.loaded_size(m)
+            # a server's loaded model reports size 0 (its memory counts as the agent's child): its need counts instead
+            used += need if single else node.loaded_size(m)
             planned.append((m, t["num_ctx"], True))
             continue
         if used + need > budget:
@@ -443,6 +462,9 @@ async def prewarm(node, delay, reason, since=None):
         planned.append((m, t["num_ctx"], False))
     for m, ctx, warm in planned:
         if warm or node.state != "free":
+            continue
+        if single:
+            await prewarm_single_model(node, m, ctx, reason)
             continue
         try:
             node.announce_load(m, ctx)
@@ -460,6 +482,27 @@ async def prewarm(node, delay, reason, since=None):
         # became busy during loading (race with unload_on_busy): evict immediately; not if quiet began meanwhile
         log.info("prewarm on %s: node went busy while loading, unloading again", node.name)
         await unload_big_models(node)
+
+
+PREWARM_LOAD_WAIT_S = 300   # as long as an Ollama prewarm may take (/api/generate timeout above)
+
+
+async def prewarm_single_model(node, model, ctx, reason):
+    """Prewarm one model on a server that loads single models (router 0.66.0, ADR-0187): /models/load, then wait until the
+    agent reports it loaded before the next one, as Ollama's /api/generate does - the plan's models then never load side by
+    side. The load claim (announce_load) keeps a load from looking like foreign memory, as for Ollama. The context is the
+    server's own (ADR-0167), so the journal entry names none. A model the server put to sleep stays asleep (wake=False):
+    the server freed it on purpose and reloads it for the next request."""
+    node.announce_load(model, ctx)
+    try:
+        ok = await llama_server.load_and_wait(node, model, PREWARM_LOAD_WAIT_S, wake=False)
+    finally:   # also when the task is cancelled
+        node.finish_load(model)
+    if not ok:
+        log.info("prewarm %s on %s: not loaded (llama-server: asleep, refused or not in time)", model, node.name)
+        return
+    log.info("prewarm %s on %s (%s, llama-server)", model, node.name, reason)
+    state.remember({"event": "prewarm", "node": node.name, "model": model, "reason": reason, "api": llama_server.API})
 
 
 def _named(models):
@@ -509,6 +552,7 @@ def apply_ollama_push(node, msg, now):
     node.ollama_push_ts = now
     if not msg["up"]:
         node.ollama_push_error = str(msg.get("error") or "?")[:200]
+        node.model_load_api = ""
         if node.state != "offline":
             node.go_offline(f"Ollama not answering according to the agent: {node.ollama_push_error}")
         return
@@ -537,6 +581,15 @@ def apply_ollama_push(node, msg, now):
         state.remember({"event": "upstream_blocked", "node": node.name, "blocked": blocked})
         state.MQTT_DIRTY.append(True)
     node.upstream_blocked = blocked
+    # Agent >= 0.44.0 (ADR-0187): the answering server loads and unloads single models with this API (llama-server in router
+    # mode). Only a value the router knows counts; anything else is no such server.
+    mla = nodes.model_load_llama_server if msg.get("model_load_api") == nodes.model_load_llama_server else ""
+    if mla != node.model_load_api:
+        log.info("node %s: %s", node.name, f"the server loads and unloads single models ({mla})" if mla
+                 else "the server no longer loads single models on request")
+        state.remember({"event": "model_load_api", "node": node.name, "api": mla or None})
+        state.MQTT_DIRTY.append(True)
+    node.model_load_api = mla
     apply_ollama_state(node, _named(tags), _named(ps), now, source=f"agent report (rev {msg.get('rev')})")
 
 

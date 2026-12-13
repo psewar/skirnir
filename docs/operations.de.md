@@ -85,9 +85,17 @@ Heartbeat mit `count` 0 ([ADR-0149](adr/0149-an-admin-unload-answers-once-the-ru
 | Antwort | Bedeutung |
 |---|---|
 | 200 `released: true` | Der Speicher ist frei; `unloaded` nennt die Modelle, `waited_s` die Dauer. |
-| 409 | Abgelehnt, bevor etwas entladen wurde: Der Knoten ist offline, sein Upstream ist kein Ollama, sein Agent meldet keine Runner (älter als 0.37.0, Linux, Ollama nicht sein Kind), ein Entladen läuft schon, oder eine Messung oder ein Benchmark läuft darauf. `error` und `next` sagen, was davon und was zu tun ist. |
+| 409 | Abgelehnt, bevor etwas entladen wurde: Der Knoten ist offline, sein Upstream ist ein OpenAI-kompatibler Server, der keine einzelnen Modelle entladen kann, sein Agent meldet keine Runner (älter als 0.37.0, Linux, Ollama nicht sein Kind), ein Entladen läuft schon, oder eine Messung oder ein Benchmark läuft darauf. `error` und `next` sagen, was davon und was zu tun ist. |
 | 503 `released: false` | `reason` ist `timeout` (zur Frist ist noch ein Modell gelistet oder ein Runner lebt; siehe `loaded` und `ollama_runners`), `not_reported` (der Agent meldet keine Runner mehr, etwa weil Ollama neu startete) oder `offline`. |
 | 502 | Ollama auf dem Knoten war nicht zu fragen. |
+
+Einen Knoten, dessen Upstream ein llama-server im Router-Modus ist (Router 0.66.0,
+[ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)), entlädt
+der Router über den Server selbst: Jedes Modell, das dieser als geladen oder schlafend führt, bekommt
+`POST /models/unload?wait=1`, das antwortet, sobald der Prozess des Modells beendet ist, und die Antwort ist 200, sobald
+der Server keines mehr laufen lässt. Es gibt keine Ollama-Runner, auf die zu warten wäre, deshalb bleibt `ollama_runners`
+`null`, und der Agent muss sie nicht melden; `timeout` heißt dann, dass noch ein Modell geführt wird, und 502, dass der
+Server nicht zu fragen war oder ein Entladen ablehnte.
 
 Die Antwort ist ein Moment: Eine Anfrage, die danach kommt, lädt wieder ein Modell. Die Messruhe hält das Vorwärmen des
 Routers an, nicht Anfragen.
