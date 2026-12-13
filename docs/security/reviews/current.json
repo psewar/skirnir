@@ -1,35 +1,71 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
- "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
- "findings": [],
- "tests": [
-  {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  }
- ],
- "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "Claude Code (Opus 5.5) repository security review",
+  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
+  "change_digest": "27474911570d9896869b094f8c4f604844bbd50735d3a383f34a09993ddaa92b",
+  "reviewed_paths": [
+    "CHANGELOG.md",
+    "agent/README.md",
+    "agent/app.go",
+    "agent/config.example.yaml",
+    "agent/config.go",
+    "agent/config_test.go",
+    "agent/mqtt.go",
+    "agent/mqtt_hardening_test.go",
+    "agent/protocol_conformance_test.go",
+    "agent/provision.go",
+    "agent/provision_test.go",
+    "agent/proxy.go",
+    "agent/proxy_test.go",
+    "agent/tunnel.go",
+    "agent/tunnel_session_test.go",
+    "docs/adr/0190-the-agent-takes-only-what-the-router-sends-and-the-ollama-proxy-honours-the-passthrough-allowlist.md",
+    "docs/adr/README.md",
+    "docs/install-agent.de.md",
+    "docs/install-agent.md",
+    "docs/protocol.de.md",
+    "docs/protocol.md",
+    "docs/protocol/config-bundle.schema.json",
+    "docs/security/reviews/current.json",
+    "docs/security/risk-register.json",
+    "docs/security/threat-model.de.md",
+    "docs/security/threat-model.md"
+  ],
+  "risk_ids": [
+    "TM-14",
+    "TM-07"
+  ],
+  "boundaries": [
+    "B3"
+  ],
+  "summary": "Agent 0.43.2 fixes four findings of a static review of the agent's network surface (B3; ADR-0190, proposed). (1) The router's configuration bundle was decoded into MQTTCfg, so a compromised router (or a man in the middle of an http:// router URL) could set mqtt.interval_s to a value that makes time.NewTicker panic, or an unparsable mqtt.ollama_url whose NewRequest error was ignored (nil dereference); MQTT ran outside the module recover and provisioned.json is reloaded at start, so the agent crash-looped with its children. Now the bundle decodes into ProvisionMQTT with exactly the nine fields registry.provision_bundle sends; heartbeat_interval_s is kept only within 1..60 s on receipt and on load; an mqtt block without host or with a port outside 1..65535 is dropped; MQTT runs through runModule; the poller checks the request error, refuses redirects, reads at most 8 MiB and never builds a ticker outside 1..3600 s. (2) The same bundle let the router point the node's poller at any URL (SSRF, GET with chosen path and query) and probe a loopback port: the node-local keys now come only from the local configuration, which check-config validates. (3) ollama_proxy forwarded every method and path to Ollama (model pull/delete/create/push) behind a router-wide token compared with !=: it now applies the tunnel's passthroughAllows to the escaped path after the token check (403 path_not_allowed_on_node), compares the token with subtle.ConstantTimeCompare and sets IdleTimeout 2 min (no Read/WriteTimeout, which would cut streamed answers). (4) A revocation during a session left streams running and the health state connected: one deferred endSession now runs on every exit. The conformance test pins the bundle types to config-bundle.schema.json both ways; TM-14 (EN/DE) and the risk register are updated.",
+  "findings": [],
+  "tests": [
+    {
+      "command": "cd agent && gofmt -l . && go vet ./... (also GOOS=windows, GOOS=linux) && go test -count=1 ./...",
+      "result": "passed",
+      "evidence": "new provision_test.go, mqtt_hardening_test.go, proxy_test.go, tunnel_session_test.go and checks in config_test.go/protocol_conformance_test.go; each fails with its fix disabled (the MQTT recover case crashes the test binary)."
+    },
+    {
+      "command": "python test/selftest_protocol.py; python test/selftest_threat_review.py",
+      "result": "passed",
+      "evidence": "22 OK; 26 OK."
+    },
+    {
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
+      "result": "passed",
+      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; check_adr_index.py reports the gap before ADR-0190 while ADR-0186..0189 are in open pull requests."
+    },
+    {
+      "command": "python test/run_tests.py",
+      "result": "passed",
+      "evidence": "346 PASS, 0 failures."
+    }
+  ],
+  "limitations": [
+    "go test on Linux runs in CI only (compiled locally with GOOS=linux).",
+    "Not fixed here (low): no cap on concurrent tunnel requests in the agent; a plain http:// router URL is accepted outside Linux setup; the Ollama downgrade check passes when the installed version is unknown; peer strings are logged unthrottled with %v.",
+    "The router token stays router-wide for every node's ollama_proxy (TM-07); per-node tokens are a follow-up."
+  ]
 }
