@@ -1,35 +1,70 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
- "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
- "findings": [],
- "tests": [
-  {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  }
- ],
- "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "Claude Code (Opus 5.5) repository security review",
+  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
+  "change_digest": "9b05ac902ea0911599e9c28c691b38fde00aade71b3f92f54182b654cf6ccfc3",
+  "reviewed_paths": [
+    ".github/workflows/ci.yml",
+    "CHANGELOG.md",
+    "design/speech-services.md",
+    "docs/reference.de.md",
+    "docs/reference.md",
+    "docs/security/reviews/current.json",
+    "docs/security/risk-register.json",
+    "docs/security/threat-model.de.md",
+    "docs/security/threat-model.md",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/posture.py",
+    "router/skirnir_router/speech.py",
+    "router/skirnir_router/speech_engines.py",
+    "router/skirnir_router/wyoming.py",
+    "test/selftest_posture.py",
+    "test/selftest_speech_hardening.py"
+  ],
+  "risk_ids": [
+    "TM-08",
+    "TM-15",
+    "TM-17"
+  ],
+  "boundaries": [
+    "B1",
+    "B3",
+    "B9"
+  ],
+  "summary": "Router 0.64.2 fixes four findings of a security review of the speech services (ADR-0184/0185) and records the listener's residual risk. B1 (Wyoming clients, unauthenticated, address-checked): wyoming.write_event bounds drain() by the service's idle_s and treats TimeoutError and any OSError as a gone client, so a client that stops reading can no longer hold a session slot and the node's stream forever; speech._close waits idle_s for buffered bytes and then aborts the transport (a reading client still gets its last audio-stop, verified by selftest_speech's compat case, which failed with an unconditional abort). JSON nested deeper than the parser follows raises RecursionError, not ValueError; the header and data parses now treat it as 'invalid' (refusal). B9/TM-08/TM-15: refused and closed connections are logged through speech.log_throttled - one line per (service, source, reason) per 300 s, 120 lines a minute overall, withheld lines counted into the next line, at most 1024 tracked keys - mirroring auth._audit_unauth (ADR-0057); the refusal metric still counts every refusal; log lines carry the address and fixed reasons only. B3 (node answers): the STT and voice-list parses catch RecursionError as upstream_invalid (a failed node, failover continues); ZonosSentence.open calls nodes.nreq inside its network boundary, so NodeNotReady (a ClientError) for a node whose tunnel dropped after the choice is upstream_error instead of escaping past the failover; the hedging race moved into _race with the cleanup in a finally, so racing streams are cancelled and closed whatever ends it. TM-17 is new in the risk register and both threat model languages; posture.findings reports speech_listener_on_network (info) and speech_allow_broad (medium, an allow network wider than /24 or /64) for a non-loopback listener. No new route, key, permission or data path; allow is still checked before any read.",
+  "findings": [],
+  "tests": [
+    {
+      "command": "python test/selftest_speech_hardening.py",
+      "result": "passed",
+      "evidence": "17 PASS, 0 failures; against origin/main's router it ends with RecursionError on the first case."
+    },
+    {
+      "command": "python test/selftest_speech.py; python test/selftest_posture.py; python test/selftest_security.py; python test/selftest_threat_review.py; python test/selftest_init.py",
+      "result": "passed",
+      "evidence": "0 failures each (posture: new cases for both findings and the loopback case)."
+    },
+    {
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and the session/memory integrations",
+      "result": "passed",
+      "evidence": "only the 2 commands that need GitHub Actions fail locally (tools/security/restore_coverage.py, trusted_gate.py)."
+    },
+    {
+      "command": "python test/run_tests.py",
+      "result": "passed",
+      "evidence": "346 PASS, 0 failures."
+    },
+    {
+      "command": "ruff check .; python test/check_control_flow.py",
+      "result": "passed",
+      "evidence": "clean; 0 control-flow findings."
+    }
+  ],
+  "limitations": [
+    "Wyoming has no authentication or TLS by design; the allow list trusts the network's addressing (TM-17 stays open).",
+    "No per-source throughput limit on the listener beyond max_sessions and the size bounds.",
+    "The engines on the nodes (skirnir-stt, Zonos) were not reviewed; only what the router does with their answers.",
+    "Python 3.15 runs of the self-tests happen in CI only."
+  ]
 }
