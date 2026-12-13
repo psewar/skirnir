@@ -294,7 +294,8 @@
         "agent/probe_identity_test.go",
         "agent/probe_identity_windows_test.go",
         "agent/childidentity_test.go",
-        "agent/childidentity_windows_test.go"
+        "agent/childidentity_windows_test.go",
+        "agent/llamaserver_test.go"
       ],
       "validation_gap": "V13: unprivileged deployment and recovery still need staging."
     },
