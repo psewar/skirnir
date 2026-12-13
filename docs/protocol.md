@@ -50,7 +50,10 @@ control messages and all inference requests as multiplexed streams.
    a new node that the operator has to approve ([ADR-0009](adr/0009-agent-identity-by-key-and-operator-approval.md)).
 3. The router answers with `{"t":"status","state":"pending"|"approved"|"revoked",...}`
    ([status](protocol/status.schema.json)). With `approved` comes the [configuration bundle](protocol/config-bundle.schema.json)
-   (heartbeat interval, node name, MQTT access if configured).
+   (heartbeat interval, node name, MQTT access if configured). Since agent 0.43.2 (ADR-0190) the agent reads exactly the
+   fields of that schema: a heartbeat interval only within 1 to 60 s, an MQTT block only with a host and a port from 1 to
+   65535, and the MQTT settings that belong to the node (interval, Ollama URL, discovery prefix, alias model, STT child and
+   port, entity language) never from the router.
 
 Refusals: a malformed hello or a wrong signature closes the connection with code 4001 and no status. A new identity
 beyond the enrollment limits (32 pending identities, 6 new ones per address in 5 minutes, ADR-0041) gets
@@ -211,7 +214,8 @@ A protocol version number and a capability list are not part of version 1; ADR-0
 - The router treats every agent message as untrusted input: size limits, type checks, and a malformed heartbeat or report
   is answered or dropped without ending the tunnel.
 - The agent treats the router as untrusted for what it executes: the passthrough allowlist, signed agent updates, Ollama
-  archives from the agent's own source, refused downgrades.
+  archives from the agent's own source, refused downgrades, and only the documented fields of the configuration bundle
+  within their ranges (ADR-0190).
 - The configuration bundle and the update token are secrets: agents must not log them.
 
 ## Checking an agent

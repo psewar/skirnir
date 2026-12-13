@@ -154,29 +154,31 @@ type RouterCfg struct {
 	CAFile string `yaml:"ca_file"` // PEM with a private CA the router's certificate is issued by (ADR-0070); empty = system trust store
 }
 
-// MQTTCfg is read both locally (YAML) and provisioned by the Router (JSON).
+// MQTTCfg is the local mqtt block (YAML) and the configuration the MQTT module runs with. The router's bundle is not
+// decoded into it: it has its own type with only the fields the router sends (ProvisionMQTT, ADR-0190), and
+// ProvisionMQTT.mqttCfg adds the node-local settings from here.
 type MQTTCfg struct {
-	Enabled         *bool   `yaml:"enabled" json:"enabled,omitempty"`
-	Host            string  `yaml:"host" json:"host"`
-	Port            int     `yaml:"port" json:"port"`
-	TLS             bool    `yaml:"tls" json:"tls"`
-	Username        string  `yaml:"username" json:"username"`
-	Password        string  `yaml:"password" json:"password"`
-	PasswordSecret  string  `yaml:"password_secret" json:"-"` // Key in Secret-Store (local only)
-	DeviceID        string  `yaml:"device_id" json:"device_id"`
-	DeviceName      string  `yaml:"device_name" json:"device_name"`
-	Manufacturer    string  `yaml:"manufacturer" json:"manufacturer"`
-	Model           string  `yaml:"model" json:"model"`
-	DiscoveryPrefix string  `yaml:"discovery_prefix" json:"discovery_prefix"`
-	IntervalS       float64 `yaml:"interval_s" json:"interval_s"`
-	OllamaURL       string  `yaml:"ollama_url" json:"ollama_url"`
-	AliasModel      string  `yaml:"alias_model" json:"alias_model"`
-	SttChild        string  `yaml:"stt_child" json:"stt_child"`
-	SttFallbackPort int     `yaml:"stt_fallback_port" json:"stt_fallback_port"`
+	Enabled         *bool   `yaml:"enabled"`
+	Host            string  `yaml:"host"`
+	Port            int     `yaml:"port"`
+	TLS             bool    `yaml:"tls"`
+	Username        string  `yaml:"username"`
+	Password        string  `yaml:"password"`
+	PasswordSecret  string  `yaml:"password_secret"` // Key in Secret-Store (local only)
+	DeviceID        string  `yaml:"device_id"`
+	DeviceName      string  `yaml:"device_name"`
+	Manufacturer    string  `yaml:"manufacturer"`
+	Model           string  `yaml:"model"`
+	DiscoveryPrefix string  `yaml:"discovery_prefix"`  // node-local
+	IntervalS       float64 `yaml:"interval_s"`        // node-local: 1 to 3600 s, 0 = 30 s
+	OllamaURL       string  `yaml:"ollama_url"`        // node-local: http(s) URL with a host
+	AliasModel      string  `yaml:"alias_model"`       // node-local
+	SttChild        string  `yaml:"stt_child"`         // node-local
+	SttFallbackPort int     `yaml:"stt_fallback_port"` // node-local
 	// EntityLanguage: language of the Home Assistant entity names, "de" (default, the names before agent 0.36.0) or "en".
 	// Only the display names change; unique_id and entity ID stay, so history and automations keep working. Node-local:
 	// the router does not provision it.
-	EntityLanguage string `yaml:"entity_language" json:"entity_language,omitempty"`
+	EntityLanguage string `yaml:"entity_language"`
 }
 
 const (
@@ -458,8 +460,8 @@ func mqttDefaults(m *MQTTCfg, node string) {
 	if m.DiscoveryPrefix == "" {
 		m.DiscoveryPrefix = "homeassistant"
 	}
-	if m.IntervalS <= 0 {
-		m.IntervalS = 30
+	if m.IntervalS == 0 { // a negative value stays, so validate() refuses it instead of it turning silently into 30
+		m.IntervalS = mqttIntervalDefaultS
 	}
 	if m.OllamaURL == "" {
 		m.OllamaURL = "http://127.0.0.1:11434"
@@ -522,6 +524,9 @@ func (c *Config) validate() error {
 	if l := c.MQTT.EntityLanguage; l != "" && l != entityLanguageDE && l != entityLanguageEN {
 		return fmt.Errorf("mqtt.entity_language: %q is not de or en", l)
 	}
+	if err := validateMQTTNodeLocal(c.MQTT); err != nil {
+		return err
+	}
 	if err := validateChildrenDataDir(c.ChildrenDataDir, c.childDirs().data, runtime.GOOS); err != nil {
 		return err
 	}
@@ -557,6 +562,24 @@ func (c *Config) validate() error {
 		return err
 	}
 	return validateRoutes(c.Tunnel.Routes)
+}
+
+// validateMQTTNodeLocal (ADR-0190): the node-local MQTT settings apply with a local broker and with the one the router
+// provisions, and the router can no longer set them, so this check is their only gate - also without mqtt.host.
+func validateMQTTNodeLocal(m MQTTCfg) error {
+	if s := m.IntervalS; s != 0 && !(s >= mqttIntervalMinS && s <= mqttIntervalMaxS) {
+		return fmt.Errorf("mqtt.interval_s: %v - %d to %d seconds, or leave it out for the default %d", s, mqttIntervalMinS, mqttIntervalMaxS, mqttIntervalDefaultS)
+	}
+	if m.OllamaURL != "" && !httpURLWithHost(m.OllamaURL) {
+		return fmt.Errorf("mqtt.ollama_url: %q is not an http:// or https:// URL with a host (e.g. http://127.0.0.1:11434)", m.OllamaURL)
+	}
+	return nil
+}
+
+// httpURLWithHost: an absolute http(s) URL that names a host.
+func httpURLWithHost(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Opaque == "" && u.Hostname() != ""
 }
 
 // validateChildEntity (ADR-0183): a child's Home Assistant entity needs a display name, and two children must not map to

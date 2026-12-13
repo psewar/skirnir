@@ -95,6 +95,37 @@ func TestConfigExampleTopLevelKeysKnown(t *testing.T) {
 	}
 }
 
+// ADR-0190: the node-local MQTT settings are checked locally, with and without a local broker - the router can no longer
+// set them, so this is their only gate.
+func TestConfigMQTTNodeLocalSettingsChecked(t *testing.T) {
+	base := "router:\n  url: https://r.example.org\n"
+	withHost := "  host: broker.example.org\n  password: example-only\n"
+	for _, body := range []string{"", withHost} {
+		for _, bad := range []string{"interval_s: 0.5", "interval_s: -1", "interval_s: 3601", "interval_s: 1e300", "interval_s: .nan"} {
+			_, err := loadConfig(writeCfg(t, base+"mqtt:\n"+body+"  "+bad+"\n"))
+			if err == nil || !strings.Contains(err.Error(), "mqtt.interval_s") || !strings.Contains(err.Error(), "1 to 3600") {
+				t.Fatalf("%q (host %v) accepted or unclear: %v", bad, body != "", err)
+			}
+		}
+		for _, bad := range []string{"http://x%zz", "ftp://127.0.0.1:11434", "127.0.0.1:11434", "http://", "http:///api", "file:///etc/passwd", "mailto:x@example.org"} {
+			_, err := loadConfig(writeCfg(t, base+"mqtt:\n"+body+"  ollama_url: '"+bad+"'\n"))
+			if err == nil || !strings.Contains(err.Error(), "mqtt.ollama_url") {
+				t.Fatalf("ollama_url %q (host %v) accepted: %v", bad, body != "", err)
+			}
+		}
+		for _, good := range []string{"interval_s: 1", "interval_s: 30", "interval_s: 3600", "interval_s: 0",
+			"ollama_url: http://127.0.0.1:11434", "ollama_url: https://ollama.example.org", "ollama_url: 'http://[::1]:11434'"} {
+			if _, err := loadConfig(writeCfg(t, base+"mqtt:\n"+body+"  "+good+"\n")); err != nil {
+				t.Fatalf("%q (host %v) refused: %v", good, body != "", err)
+			}
+		}
+	}
+	c, err := loadConfig(writeCfg(t, base+"mqtt:\n"+withHost))
+	if err != nil || c.MQTT.IntervalS != 30 || c.MQTT.OllamaURL != "http://127.0.0.1:11434" {
+		t.Fatalf("defaults: %+v %v", c.MQTT, err)
+	}
+}
+
 func TestConfigProxyNeedsToken(t *testing.T) {
 	if _, err := loadConfig(writeCfg(t, "router:\n  url: https://r.example.net\nollama_proxy:\n  enabled: true\n")); err == nil || !strings.Contains(err.Error(), "router.token") {
 		t.Fatalf("Proxy ohne Token akzeptiert (waere offen fuer das LAN): %v", err)

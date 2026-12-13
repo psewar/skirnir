@@ -506,6 +506,29 @@ func TestProtocolRouterMessagesAreReadable(t *testing.T) {
 	}
 }
 
+// TestProtocolConfigBundleListsExactlyWhatTheAgentAccepts (ADR-0190): the agent decodes the bundle into types that have
+// the schema's fields and no others, so a field the router cannot document cannot be set by it either.
+func TestProtocolConfigBundleListsExactlyWhatTheAgentAccepts(t *testing.T) {
+	s := loadProtocolSchemas(t)
+	root := s.root("config-bundle.schema.json")
+	same := func(label string, n *schemaNode, typ reflect.Type) {
+		var inGo, inSchema []string
+		for name := range jsonFields(typ) {
+			inGo = append(inGo, name)
+		}
+		for name := range n.Properties {
+			inSchema = append(inSchema, name)
+		}
+		sort.Strings(inGo)
+		sort.Strings(inSchema)
+		if !reflect.DeepEqual(inGo, inSchema) {
+			t.Errorf("%s: the agent accepts %v, the schema lists %v", label, inGo, inSchema)
+		}
+	}
+	same("bundle", root, reflect.TypeOf(Provision{}))
+	same("bundle.mqtt", root.Properties["mqtt"], reflect.TypeOf(ProvisionMQTT{}))
+}
+
 func TestProtocolFrameCodesAndPassthroughMatchIndex(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(protocolDir, "index.json"))
 	if err != nil {

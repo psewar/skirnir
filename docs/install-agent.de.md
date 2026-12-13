@@ -218,7 +218,12 @@ braucht keine eigenen Secrets. Kein Token, keine Firewall-Regel, keine IP von Ha
   Speichertemperatur, Hot Spot, GPU-Spannung sowie Leistung und Spannung am 16-Pin-Stecker (alles im Knotenzustand des Routers
   und als Home-Assistant-Sensoren). Außerdem meldet er den Zustand von Ollama, laufende Spiele und freien Hauptspeicher
   ([configuration.de.md](configuration.de.md#rollen-und-stufen)).
-- Bekommt nach der Freigabe sein Konfigurationspaket durch den Tunnel.
+- Bekommt nach der Freigabe sein Konfigurationspaket durch den Tunnel: das Heartbeat-Intervall (nur von 1 bis 60 s
+  übernommen), den Knotennamen und den MQTT-Zugang samt Home-Assistant-Gerät. Die MQTT-Einstellungen, die zum Knoten gehören,
+  bleiben lokal (Agent 0.43.2, ADR-0190): `mqtt.interval_s` (1 bis 3600 s, Standard 30), `ollama_url` (eine http(s)-URL mit
+  Host, Standard `http://127.0.0.1:11434`), `discovery_prefix`, `alias_model`, `stt_child`, `stt_fallback_port` und
+  `entity_language` kommen nur aus der eigenen Konfiguration des Agenten oder den Standardwerten, nie vom Router;
+  `check-config` lehnt Werte außerhalb dieser Bereiche ab, mit oder ohne lokales `mqtt.host`.
 - Kann Ollama und weitere Dienste als Kinder führen (oben).
 - Reicht an Ollama nur durch, was der Router braucht: `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings`,
   `/api/show`, `GET /api/tags`, `/api/ps`, `/api/version` und für OpenAI-kompatible Server `POST /v1/chat/completions`,
@@ -226,7 +231,11 @@ braucht keine eigenen Secrets. Kein Token, keine Firewall-Regel, keine IP von Ha
   beantwortet er mit 403 `path_not_allowed_on_node`, ohne Ollama zu erreichen, das mit den Dienstrechten des Agenten läuft
   (Agent 0.31.0, ADR-0073). Modelle werden auf dem Knoten selbst geladen.
 - Stellt optional einen TLS-Proxy vor Ollama (`ollama_proxy`, Port 11443, Zertifikat per Fingerprint gepinnt) für Router, die
-  ohne Tunnel direkt zugreifen sollen.
+  ohne Tunnel direkt zugreifen sollen. Er verlangt das Router-Token (`X-Router-Token`, in konstanter Zeit verglichen; sonst
+  401) und reicht seit Agent 0.43.2 (ADR-0190) dieselben Pfade durch wie der Tunnel und sonst nichts: Modellverwaltung,
+  Blob-Uploads und andere Methoden bekommen 403 `path_not_allowed_on_node`. Die `routes:` des Tunnels gelten für den Proxy
+  nicht, er steht nur vor Ollama. Leerlaufende Verbindungen schließt er nach 2 Minuten; eine gestreamte Antwort hat keine
+  Zeitgrenze.
 - **Schützt die GPU** mit einem Power-Limit, standardmäßig an ([reference.de.md](reference.de.md#gpu-schutz)).
 
 ## Knoten ohne NVIDIA-GPU

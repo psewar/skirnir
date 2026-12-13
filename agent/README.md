@@ -39,7 +39,9 @@ UAC) wartet am Ende auf Enter (`setup_windows.go`).
 Beim ersten Start erzeugt der Agent ein Ed25519-Schlüsselpaar (`identity.dir`, Windows: DPAPI-geschützt) und meldet sich
 am Router mit signierter Challenge und seinen Fakten (`facts.go`: Hostname, OS, Hersteller/Modell, GPU, VRAM, MAC der
 Route zum Router, Ollama-Version). Der Router legt den Knoten als "wartet auf Freigabe" an; nach der Freigabe kommt das
-Konfigurationspaket (`provision.go`: MQTT-Zugang, Heartbeat-Intervall) durch den Tunnel und wird lokal gespeichert. Die
+Konfigurationspaket (`provision.go`: MQTT-Zugang, Heartbeat-Intervall) durch den Tunnel und wird lokal gespeichert. Seit
+0.43.2 (ADR-0190) nimmt der Agent daraus nur die Felder, die der Router schickt (Heartbeat 1 bis 60 s, MQTT nur mit Host
+und Port); Intervall, `ollama_url` und die übrigen knotenlokalen `mqtt:`-Schlüssel kommen nur aus der lokalen Config. Die
 lokale Config braucht nur `router.url`; `node` (Standard Hostname) und `children` sind optional, `mqtt:` nur zum
 Überschreiben oder Abschalten. `identity` zeigt den Fingerprint zum Abgleich mit der UI. Kein Token mehr.
 
@@ -153,7 +155,9 @@ Der Router (0.14.0) nimmt den Knoten beim Einschlafen sofort aus dem Routing und
 
 `ollama_proxy` startet einen HTTPS-Reverse-Proxy vor dem lokalen Ollama (Standard 0.0.0.0:11443 → 127.0.0.1:11434).
 Selbstsigniertes ECDSA-Zertifikat in `cert_dir` (beim ersten Start erzeugt), Fingerprint im `/health` und im Heartbeat
-(`ollama_tls_sha256`), Token-Pflicht (`X-Router-Token` = Router-Token, sonst 401), Streaming ohne Pufferung. Firewall-Regel
+(`ollama_tls_sha256`), Token-Pflicht (`X-Router-Token` = Router-Token, in konstanter Zeit verglichen, sonst 401), Streaming
+ohne Pufferung. Seit 0.43.2 (ADR-0190) reicht er wie der Tunnel nur die Durchreich-Liste durch (`passthrough.go`), alles
+andere bekommt 403; die `routes:` des Tunnels gelten hier nicht. Firewall-Regel
 in `install.firewall` mit `remote: [192.0.2.10]`. MQTT über TLS: `mqtt.tls: true`, Host per Name (Zertifikat), Port 8883.
 `apply-rules` setzt ACLs/Firewall/Steuerrecht nach Config-Änderungen neu (Admin); `Install-Service.ps1 -RemoveOpenOllamaRules`
 entfernt die offenen `ollama.exe`-Regeln des Ollama-Installers.

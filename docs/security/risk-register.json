@@ -294,7 +294,11 @@
         "agent/probe_identity_test.go",
         "agent/probe_identity_windows_test.go",
         "agent/childidentity_test.go",
-        "agent/childidentity_windows_test.go"
+        "agent/childidentity_windows_test.go",
+        "agent/provision_test.go",
+        "agent/mqtt_hardening_test.go",
+        "agent/proxy_test.go",
+        "agent/tunnel_session_test.go"
       ],
       "validation_gap": "V13: unprivileged deployment and recovery still need staging."
     },

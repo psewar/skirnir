@@ -52,7 +52,8 @@ router:
   # ca_file: /etc/skirnir-agent/router-ca.pem   # private CA of the router's certificate, trusted in addition to the
   #                                            # system store for tunnel and updates (ADR-0070); empty = system store only
 
-# ollama_proxy:                                 # TLS-Vorschaltstelle vor Ollama (Alternative ohne Tunnel; braucht router.token)
+# ollama_proxy:                                 # TLS-Vorschaltstelle vor Ollama (Alternative ohne Tunnel; braucht router.token);
+#                                               #   reicht nur die Pfade des Tunnels durch, sonst 403 (0.43.2, ADR-0190)
 #   enabled: true
 #   listen: 0.0.0.0:11443
 #   upstream: http://127.0.0.1:11434
@@ -150,9 +151,9 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #   password: ...
 #   password_secret: MQTT_PASSWORD              #   statt password: Schluesselname im Secret-Store (Block secret_store unten)
 #   device_id: mein_rechner                     #   HA-Geraet (Standard: Knotenname mit _), device_name, manufacturer, model
-#   discovery_prefix: homeassistant
-#   interval_s: 30                              #   Meldeintervall des HA-Geraets
-#   ollama_url: http://127.0.0.1:11434          #   fuer die Modell-Entitaeten
+#   discovery_prefix: homeassistant             #   ab hier knotenlokal: nur aus dieser Datei, nie vom Router (0.43.2, ADR-0190)
+#   interval_s: 30                              #   Meldeintervall des HA-Geraets, 1 bis 3600 s
+#   ollama_url: http://127.0.0.1:11434          #   fuer die Modell-Entitaeten (http(s)-URL mit Host)
 #   alias_model: assist:latest                  #   optional: Alias-Modell, das der Knoten fuehrt -> zwei HA-Entitaeten (Basismodell, strukturfaehig)
 #   stt_child: stt                              #   welches Kind der STT-Server ist (Entitaet), stt_fallback_port: 10300
 #   entity_language: en                         #   Sprache der HA-Anzeigenamen: de (Standard, wie bisher) oder en; unique_id
