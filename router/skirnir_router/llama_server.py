@@ -42,7 +42,7 @@ WAIT_STEP_S = 0.5
 # next request reloads it); /models/load refuses such a model ("already running"), so a load checks the status first.
 LOADED, LOADING_ST, SLEEPING, UNLOADED = "loaded", "loading", "sleeping", "unloaded"
 RUNNING = (LOADED, LOADING_ST, SLEEPING)
-NODE_FAULTS = (ClientError, asyncio.TimeoutError, OSError, ValueError)   # tunnel, network, the server's JSON (ValueError)
+NODE_FAULTS = (ClientError, asyncio.TimeoutError, OSError, ValueError, RecursionError)   # tunnel, network, the server's JSON (ValueError, RecursionError when nested too deep)
 
 # (node name, model) with a load or unload the router has under way. In memory only. A request and a prewarm that want the
 # same model share one /models/load; the busy safety net, which runs every unload_on_busy_interval_s, does not stack

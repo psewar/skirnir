@@ -1,35 +1,87 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
- "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
- "findings": [],
- "tests": [
-  {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  }
- ],
- "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "Claude Code (Opus 5.5) repository security review",
+  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
+  "change_digest": "b5ceec32ad8cade0ae78e1456bcb3f52dc0c1ef406c242dbff1f2e155d11feb9",
+  "reviewed_paths": [
+    ".github/workflows/ci.yml",
+    "CHANGELOG.md",
+    "agent/app.go",
+    "agent/config.example.yaml",
+    "agent/config.go",
+    "agent/facts.go",
+    "agent/llamaserver_test.go",
+    "agent/mqtt.go",
+    "agent/ollamaupdate.go",
+    "agent/ollamawatch.go",
+    "agent/passthrough.go",
+    "agent/protocol_conformance_test.go",
+    "agent/tunnel.go",
+    "agent/upstream_hold.go",
+    "design/portability.md",
+    "design/routing-algorithm.md",
+    "docs/adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md",
+    "docs/adr/README.md",
+    "docs/install-agent.de.md",
+    "docs/install-agent.md",
+    "docs/operations.de.md",
+    "docs/operations.md",
+    "docs/protocol.de.md",
+    "docs/protocol.md",
+    "docs/protocol/facts.schema.json",
+    "docs/protocol/index.json",
+    "docs/protocol/ollama-state.schema.json",
+    "docs/reference.de.md",
+    "docs/reference.md",
+    "docs/security/reviews/current.json",
+    "docs/security/risk-register.json",
+    "docs/security/threat-model.de.md",
+    "docs/security/threat-model.md",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/llama_server.py",
+    "router/skirnir_router/nodes.py",
+    "router/skirnir_router/openai_node.py",
+    "router/skirnir_router/poll.py",
+    "router/skirnir_router/unload.py",
+    "router/ui.js",
+    "test/selftest_llama_server.py"
+  ],
+  "risk_ids": [
+    "TM-14",
+    "TM-04"
+  ],
+  "boundaries": [
+    "B3",
+    "B2"
+  ],
+  "summary": "Agent 0.44.0 and router 0.66.0 add tunnel.upstream_api: llama-server (ADR-0187, proposed). Traced the one widened trust boundary, the agent's tunnel passthrough (B3, TM-14, ADR-0073): passthroughAllows(api, method, path) strips the query and fragment, then matches the exact path against the unchanged Ollama allowlist and, only when the configured kind is llama-server, against passthroughLlamaServer = POST /models/load and POST /models/unload. /models itself (POST = download, DELETE = delete) and every other method stay refused with any kind; exact map lookup, so prefixes, case variants and dot segments do not match; the kind comes from the agent's own configuration, set once after newTunnel, and the agent has no runtime reload of tunnel.upstream_api. agent/llamaserver_test.go and the protocol conformance test (index.json passthrough_llama_server) pin the list. The new OLLAMA-frame field model_load_api is an assertion of the node (B3): the router accepts only the value llama-server, treats anything else as none, clears it when the upstream is down or the node offline, and uses it only to choose between the existing hold and per-model unload/load calls; Node.loads_single_models also requires an OpenAI-speaking node, a tunnel and no hold or start in progress, so the standby switch is unchanged. Router calls (llama_server.py) go through nodes.nreq with fixed paths and a JSON body {model: id} whose id comes from the node's own model list or the catalog; failures are Problem values (502) at the network boundary, never exception text. The admin unload (B2) keeps its existing admin authentication and CSRF rules; it now answers 200/503/502 for such a node instead of 409. Threat model TM-14 (EN/DE) and the risk register name the two paths.",
+  "findings": [],
+  "tests": [
+    {
+      "command": "python test/selftest_llama_server.py",
+      "result": "passed",
+      "evidence": "48 checks; with loads_single_models forced False 17 fail, without counting extra loaded models the budget check fails."
+    },
+    {
+      "command": "cd agent && gofmt -l . && go vet ./... (also GOOS=windows, GOOS=linux) && go test ./...",
+      "result": "passed",
+      "evidence": "llamaserver, passthrough, protocol conformance and config tests pass on Windows; Linux runs in CI."
+    },
+    {
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
+      "result": "passed",
+      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; check_adr_index.py reports the gap before ADR-0187 while ADR-0186 is in an open pull request."
+    },
+    {
+      "command": "python test/run_tests.py",
+      "result": "passed",
+      "evidence": "346 PASS, 0 failures (before the one-line RecursionError addition; selftest_llama_server, ruff and control flow re-run after it)."
+    }
+  ],
+  "limitations": [
+    "No real llama-server was run; behaviour follows the llama.cpp server README and source (statuses, /models/load refusing a running model, unload?wait=1).",
+    "On Linux the agent cannot attribute GPU memory to the server's model processes, so they count as foreign memory (same as every openai node; busy_foreign_gib is the workaround).",
+    "No end-to-end check: fake_ollama has no router-mode llama-server."
+  ]
 }
