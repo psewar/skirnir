@@ -12,6 +12,7 @@ fragen nach einer **Rolle** wie `standard:latest`, nicht nach einem Modell.
 | Ollama-API (Home Assistant, Node-RED, Skripte) | `https://<name>:11434` | Rolle, z. B. `standard:latest` | `Authorization: Bearer <token>` |
 | OpenAI-kompatible Werkzeuge und SDKs | `https://<name>:11434/v1` | Rolle | API-Key = Token |
 | Anthropic-SDKs, Claude Code | `https://<name>:11434` | Rolle, z. B. `code:latest` | `ANTHROPIC_AUTH_TOKEN` oder `ANTHROPIC_API_KEY` = Token |
+| Clients der Responses-API (Codex CLI, `responses.create` in den OpenAI-SDKs), wenn eingeschaltet | `https://<name>:11434/v1` | Rolle | API-Key = Token |
 | Clients, die keinen Header senden können | `https://<name>:11434` | Rolle | Quell-IP (`ip:` im Client-Eintrag) |
 
 Alle Endpunkte: [reference.de.md](reference.de.md#schnittstellen).
@@ -99,6 +100,81 @@ Clients, `on` und `off` setzen es fest. Claude Code verlangt bei jedem Zug adapt
 kennt (wie qwen3.8), denkt dann bei jedem Zug, auch beim bloßen Lesen einer Datei. Das Entscheidungslog führt `think` je
 Anfrage.
 
+## Clients der Responses-API (Codex CLI)
+
+Codex CLI, `client.responses.create` in den OpenAI-SDKs und Agenten-Frameworks darauf sprechen nur die Responses-API von
+OpenAI (`POST /v1/responses`). Mit `router.responses.enabled: true` (vorgegeben aus, gelesen beim Start; Router 0.68.0,
+[ADR-0189](adr/0189-the-router-speaks-a-stateless-subset-of-the-openai-responses-api.md)) übersetzt der Router sie wie die
+Anthropic-API auf `/api/chat`; Rollen und Stufen, Client-Identität und Rechte, Admission, Memory, die Cloud- und
+Datenschutzregeln, Metriken und das Entscheidungslog (`via=responses`) gelten unverändert. Der Router speichert keine
+Antworten: Jede Anfrage trägt das ganze Gespräch, wie Codex es mit `store = false` tut.
+
+Codex CLI, `~/.codex/config.toml`:
+
+```toml
+model = "code:latest"                   # eine Rolle
+model_provider = "skirnir"
+model_context_window = 65536            # der Kontext der Rolle, damit Codex rechtzeitig verdichtet
+web_search = "disabled"                 # der Router führt keine serverseitigen Werkzeuge aus
+
+[model_providers.skirnir]
+name = "Skirnir"
+base_url = "https://router.example.org:11434/v1"
+env_key = "SKIRNIR_TOKEN"               # das Client-Token, gesendet als Authorization: Bearer
+wire_api = "responses"
+```
+
+```bash
+export SKIRNIR_TOKEN='<client token>'
+curl https://router.example.org:11434/v1/responses -H "Authorization: Bearer ${SKIRNIR_TOKEN}" \
+  -H "Content-Type: application/json" -d '{"model":"code:latest","input":"Hello"}'
+```
+
+| Responses | Ollama `/api/chat` |
+|---|---|
+| `instructions` und die `system`- / `developer`-Einträge, mit denen `input` beginnt | eine `system`-Nachricht am Anfang; spätere bleiben an ihrer Stelle |
+| `input` als String, `message`-Einträge mit `input_text`-, `output_text`- oder `refusal`-Teilen | `user`-, `assistant`-, `system`-Nachrichten |
+| `input_image` als Base64-Data-URL (Nutzereingabe, Werkzeugausgabe) | `images`; eine Bild-URL oder `file_id` → 400 |
+| `function_call` / `function_call_output` | `tool_calls` der Assistenten-Nachricht davor / je Ergebnis eine `role: tool`-Nachricht, `tool_name` aus dem Aufruf mit derselben `call_id` |
+| `reasoning`-Einträge früherer Züge | fallen weg |
+| `tools` vom `type: function` | `tools` als Funktionen; jeder andere Typ → 400 |
+| `tool_choice` | `none` lässt die Werkzeuge weg; `required` und eine benannte Funktion werden zum Systemhinweis (erzwingen kann Ollama keinen Aufruf); `auto` ändert nichts |
+| `parallel_tool_calls: false` | ein Systemhinweis, ein Aufruf je Antwort (durchsetzen kann Ollama es nicht) |
+| `max_output_tokens`, `temperature`, `top_p` | `num_predict`, `temperature`, `top_p` |
+| `reasoning.effort` | `think` auf der einen Skala ([Denkstufen](#denkstufen)); fehlend → `router.openai.default_think` |
+| `text.format` `json_schema` / `json_object` | `format` (das Schema / `json`) |
+| `metadata` | in der Antwort wiederholt, nicht ans Modell |
+| `store` | angenommen; gespeichert wird nichts, die Antwort sagt `store: false` |
+| `include`, `truncation`, `service_tier`, `prompt_cache_key`, `user`, `max_tool_calls`, `top_logprobs`, `text.verbosity`, `reasoning.summary` | angenommen und übergangen |
+
+Abgelehnt mit **400**, fester Meldung, `error.code` und `error.param` (vor dem Routing, nichts erreicht einen Knoten):
+`previous_response_id`, `conversation`, `prompt`, `context_management` und `background: true` (`unsupported_parameter`),
+jedes Werkzeug außer einer Funktion, etwa `web_search`, `file_search`, `mcp`, `custom` (`unsupported_tool_type`),
+`item_reference` und andere Eintragstypen (`unsupported_input_item`), andere Inhaltsteile wie `input_file`
+(`unsupported_content`), andere `tool_choice`-Typen (`unsupported_tool_choice`), fehlerhafte Felder (`invalid_value`) und ein
+Body, der kein JSON-Objekt ist (`invalid_json`). Pfade unter `/v1/responses/` (abrufen, löschen, abbrechen, Eingabeeinträge,
+verdichten, Eingabe-Token) antworten **404** `unsupported_endpoint`. Codex schickt ein `web_search`-Werkzeug, solange nicht
+`web_search = "disabled"` gesetzt ist.
+
+Antworten tragen `id: resp_<Request-ID>` (wie `X-Skirnir-Request-Id`), die angefragte Rolle als `model`, `status`
+`completed` oder `incomplete` mit `incomplete_details.reason: max_output_tokens`, wenn die Token-Grenze die Antwort
+abgeschnitten hat, und in `output` einen `reasoning`-Eintrag mit dem Denken des Modells (`reasoning_text`), eine `message`
+mit `output_text` und je Aufruf einen `function_call` (`call_id`, `name`, `arguments` als JSON-Text). `usage` hat Eingabe-,
+Ausgabe- und Gesamt-Token; Ollama zählt das Denken in den Ausgabe-Token und meldet keinen Cache, darum sind beide Details 0.
+Stream: `response.created`, `response.in_progress`, dann je Eintrag `response.output_item.added`, bei Text und Denken
+`response.content_part.added`, die Deltas (`response.output_text.delta`, `response.reasoning_text.delta`), ihr `.done` und
+`response.content_part.done`, bei einem Aufruf ein `response.function_call_arguments.delta` mit den ganzen Argumenten und
+`.done`, dann `response.output_item.done`; am Ende `response.completed` (oder `response.incomplete`) mit den Zählern. Jedes
+Ereignis trägt `sequence_number`, gezählt ab 0. Ein Fehler im Stream und ein Stream, den der Knoten ohne seinen letzten
+Chunk beendet, enden mit einem `error`-Ereignis und `response.failed`. Keep-alive-Ereignisse gibt es nicht: Der Stream
+öffnet mit dem ersten Token des Knotens, wie bei `/v1/chat/completions`; ein Knoten, der vorher scheitert, weicht also
+noch auf den nächsten Kandidaten aus, und das eigene Warten des Clients auf das erste Byte muss einen langen Prompt
+abdecken.
+
+Fehler vor dem Stream in OpenAI-Form `{"error": {"message", "type", "param", "code"}}`; kein Platz ist 503 mit dem
+Grund-Code in `error.code` und `Retry-After`, wo Warten hilft, wie bei `/v1`. Die Modellliste ist `GET /v1/models`
+(`router.openai.enabled`).
+
 ## Denkstufen
 
 Seit Router 0.53.0 ([ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md)) kann ein Client festlegen,
@@ -113,7 +189,8 @@ wie viel ein Modell nachdenkt, nicht nur ob. Der Router kennt eine Skala und tr�
 
 Bei `/v1` nimmt das nicht standardisierte `think` die nativen Werte und hat Vorrang vor `reasoning_effort`. Alles andere
 (`max`, `High`, `"false"` als Text, eine Zahl, ein boolesches `reasoning_effort`) ist **400** mit Begründung, noch vor
-dem Routing. Die Anthropic-API bleibt bei an oder aus (`thinking`, oben); ihr `budget_tokens` ist keine Stufe.
+dem Routing. Bei `/v1/responses` nimmt `reasoning.effort` die Werte von `reasoning_effort` (Router 0.68.0). Die
+Anthropic-API bleibt bei an oder aus (`thinking`, oben); ihr `budget_tokens` ist keine Stufe.
 
 Was das Modell bekommt, hängt davon ab, wer es bedient:
 

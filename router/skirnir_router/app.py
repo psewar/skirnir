@@ -13,7 +13,7 @@ import sys
 from aiohttp import ClientSession, web
 
 from . import admin, agentupdate, anthropic_api, auth, cloud, config, ha, metrics, nodes, ollamaupdate, openai_api, perf, poll, proxy, registry, state
-from . import decision, fallback_observation, grants, memory, quiet, rerank, session_api, context_ops, speech
+from . import decision, fallback_observation, grants, memory, quiet, rerank, responses_api, session_api, context_ops, speech
 from .unexpected import unexpected_error_middleware
 from . import hosting, posture, process_view
 from . import browser_headers
@@ -61,6 +61,9 @@ def build_apps():
     if state.CFG.anthropic_enabled:   # Anthropic Messages API (Claude Code): custom translation to /api/chat
         api.router.add_post("/v1/messages", anthropic_api.handle_messages)
         api.router.add_post("/v1/messages/count_tokens", anthropic_api.handle_count_tokens)
+    if state.CFG.responses_enabled:   # OpenAI Responses API (Codex CLI, agent SDKs), stateless (ADR-0189); off by default
+        api.router.add_post("/v1/responses", responses_api.handle_responses)
+        api.router.add_route("*", "/v1/responses/{rest:.*}", responses_api.handle_unsupported)
     for p in INFER_PATHS:
         api.router.add_post(p, proxy.handle_infer)
     for p in FORBIDDEN_PATHS:
