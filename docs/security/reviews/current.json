@@ -1,35 +1,67 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
- "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
- "findings": [],
- "tests": [
-  {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  }
- ],
- "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "Claude Code (Opus 5.5) repository security review",
+  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
+  "change_digest": "ac3b2a8075372b667fe12de95497a623fad1704a9f2e3324846a083a0afc1f90",
+  "reviewed_paths": [
+    ".github/workflows/ci.yml",
+    "CHANGELOG.md",
+    "README.de.md",
+    "README.md",
+    "design/responses-api.md",
+    "design/routing-algorithm.md",
+    "docs/adr/0189-the-router-speaks-a-stateless-subset-of-the-openai-responses-api.md",
+    "docs/adr/README.md",
+    "docs/clients.de.md",
+    "docs/clients.md",
+    "docs/reference.de.md",
+    "docs/reference.md",
+    "docs/security/reviews/current.json",
+    "docs/security/threat-model.de.md",
+    "docs/security/threat-model.md",
+    "router/config.example.yaml",
+    "router/skirnir_router/app.py",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/config.py",
+    "router/skirnir_router/responses_api.py",
+    "test/selftest_responses_api.py"
+  ],
+  "risk_ids": [
+    "TM-01",
+    "TM-15",
+    "TM-10"
+  ],
+  "boundaries": [
+    "B1"
+  ],
+  "summary": "Router 0.68.0 adds POST /v1/responses on the API port (B1; ADR-0189, proposed), off by default (router.responses.enabled, read at start, not UI-editable; when off the route is not registered and the /v1 catch-all answers 404 as before). Traced handle_responses: read_json (the router's body bound), then translate, which builds the native /api/chat body field by field from validated values only (model, messages, stream, options, tools, format, think, routing), so no unknown client field reaches a node; stateful features (previous_response_id, conversation, prompt, background, context_management), non-function tools and unknown input items or content parts are refused with fixed 400 messages and an error.code before routing, never with exception text (TM-15). The body then goes through proxy.route_request exactly like /v1/messages: the auth middleware (401), client grants, roles and concrete-model rights (403), admission, quotas, memory recall/retain rules (recalled facts stay behind the untrusted-data notice, TM-10), cloud and privacy classification, metrics and the journal (via=responses); the routing block is removed by request.parse as on the other paths. store is treated as false and nothing is persisted; /v1/responses/{rest} answers 404 after authentication. Stream errors expose only the reason code and node blockers openai_error already exposes. Images pass as base64 within the body limit, as on the Anthropic path.",
+  "findings": [],
+  "tests": [
+    {
+      "command": "python test/selftest_responses_api.py",
+      "result": "passed",
+      "evidence": "24 tests: text and tool-call round trips, streaming event order and sequence numbers, usage, refusals (stateful fields, tool types, malformed input), 401, 403 inference_disabled, ungranted role, concrete model without the models right, disabled = 404."
+    },
+    {
+      "command": "python test/selftest_anthropic_messages.py; selftest_openai_node.py; selftest_memory.py; selftest_config_load.py; selftest_browser.py and the other CI self-tests",
+      "result": "passed",
+      "evidence": "0 failures."
+    },
+    {
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
+      "result": "passed",
+      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; check_adr_index.py reports the gap before ADR-0189 while ADR-0186..0188 are in open pull requests."
+    },
+    {
+      "command": "python test/run_tests.py",
+      "result": "passed",
+      "evidence": "346 PASS, 0 failures."
+    }
+  ],
+  "limitations": [
+    "Wire format checked against the openai-python types and the Codex CLI source (commits in ADR-0189); no run of Codex or the SDK against a real router.",
+    "Codex sends a web_search tool unless web_search = \"disabled\"; it is refused (documented).",
+    "A managed-session commit failure after the terminal event leaves a gap in sequence numbers; a stream that ends without its final chunk sends response.failed while the relay records the outcome as ok."
+  ]
 }
