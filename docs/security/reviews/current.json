@@ -1,35 +1,78 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
- "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
- "findings": [],
- "tests": [
-  {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  }
- ],
- "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "Claude Code (Opus 5.5) repository security review",
+  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
+  "change_digest": "84d968d2ddae5c1b44f88881a0947dcd6f5cc9ebc1be911e3b3c6f7f49e35ea0",
+  "reviewed_paths": [
+    ".github/workflows/ci.yml",
+    "CHANGELOG.md",
+    "design/hindsight-memory.md",
+    "design/shared-memory-interoperability.de.md",
+    "design/shared-memory-interoperability.md",
+    "docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md",
+    "docs/adr/README.md",
+    "docs/clients.de.md",
+    "docs/clients.md",
+    "docs/reference.de.md",
+    "docs/reference.md",
+    "docs/security/reviews/current.json",
+    "docs/security/threat-model.de.md",
+    "docs/security/threat-model.md",
+    "router/config.example.yaml",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/memory.py",
+    "router/skirnir_router/memory_config.py",
+    "router/skirnir_router/memory_mcp.py",
+    "router/skirnir_router/posture.py",
+    "router/skirnir_router/session_api.py",
+    "test/selftest_isolation_rotation.py",
+    "test/selftest_memory.py",
+    "test/selftest_memory_mcp.py"
+  ],
+  "risk_ids": [
+    "TM-09",
+    "TM-10",
+    "TM-03",
+    "TM-15"
+  ],
+  "boundaries": [
+    "B1",
+    "B5"
+  ],
+  "summary": "Router 0.67.0 adds an MCP endpoint (POST /v1/skirnir/mcp on the API port, B1) that exposes the existing memory operations as tools (ADR-0188, proposed). Off by default (hindsight.mcp_enabled, refused without hindsight.enabled, restart only, not UI-editable). Traced in memory_mcp.handle: memory and endpoint state first (404), then the client's credentials through memory.principal_of (401 via auth._deny before any method, origin or body is looked at), POST only (405), Origin (a browser request whose Origin is not in hindsight.mcp_origins gets 403: DNS rebinding and cross-site use, TM-03; native clients send none), grants (403 when the client has no tool), application/json only (415), the 1 MiB body bound of session_api (413), JSON parse (-32700), one message per POST (batch -32600), the 2026-07-28 header/body consistency (-32020) and version (-32022). Tools are derived per request from the client's memory grants (grants_of uses memory.scope_for_principal with explicit=True); tools/list shows only granted tools and projects; every call re-resolves the scope with memory.scope_for, so a reload between list and call is honoured, and a project that moved between private and shared is refused (POLICY_CHANGED). memory_retain writes private projects only and memory_share only shared scopes that list the client as a writer; both go through memory.admit, the REST write path (deny terms, sensitive-data checks, outbox, review queue, ADR-0145), stored as unconfirmed assistant_derivation with source mcp:<tool>. Recall goes through recall_merged with the REST budgets, and facts are returned behind the untrusted-data notice (memory.packed) because MCP clients feed tool output into models (TM-10: persisted prompt injection through a shared scope; mitigations writers, review, and the new posture finding memory_mcp_unreviewed_scope). Tool refusals are fixed texts, never exception text or stored content (TM-15). The memory.py and session_api.py refactors (principal_of, recall_state, admit, body_bytes) keep the REST behaviour; the existing memory, review, gateway, isolation and route-inventory tests pass, and the route inventory and token-rotation tests now cover the MCP route (TM-09).",
+  "findings": [],
+  "tests": [
+    {
+      "command": "python test/selftest_memory_mcp.py",
+      "result": "passed",
+      "evidence": "21 tests OK; 7 safeguards removed one at a time (Origin, no-grant, share/retain separation, batch, recall project, Mcp-Name, unconfirmed flag) were each caught."
+    },
+    {
+      "command": "python test/selftest_memory.py; selftest_memory_review.py; selftest_isolation_rotation.py; selftest_posture.py and the other memory/auth/config self-tests",
+      "result": "passed",
+      "evidence": "0 failures (PostgreSQL halves skipped without a DSN)."
+    },
+    {
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and the session/memory integrations",
+      "result": "passed",
+      "evidence": "only tools/security/restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; test/check_adr_index.py reports the gap before ADR-0188 while ADR-0186/0187 are in open pull requests."
+    },
+    {
+      "command": "python test/run_tests.py",
+      "result": "passed",
+      "evidence": "346 PASS, 0 failures."
+    },
+    {
+      "command": "ruff check .; python test/check_control_flow.py",
+      "result": "passed",
+      "evidence": "clean; 0 control-flow findings."
+    }
+  ],
+  "limitations": [
+    "No end-to-end MCP round trip: the e2e suite has no fake Hindsight; the endpoint is tested against the memory test doubles.",
+    "No MCP-specific rate limit beyond the per-client middleware.",
+    "In a shared scope without review a model's write reaches every reader at once; only the posture finding warns.",
+    "Pre-existing, not changed here: REST /memory/recall and /memory/retain answer 500 on a lone surrogate escape in the JSON."
+  ]
 }
