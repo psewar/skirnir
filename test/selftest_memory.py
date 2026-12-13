@@ -351,15 +351,17 @@ class MemoryHarness(unittest.IsolatedAsyncioTestCase):
 
 class MemoryHttpTests(MemoryHarness):
     async def test_every_memory_route_requires_identity(self):
-        # TM-09: every registered memory and Hindsight-gateway route, found from the router, so later routes are covered.
+        # TM-09: every registered memory, Hindsight-gateway and MCP route, found from the router, so later routes are covered.
         api, _ = app.build_apps()
         routes = set()
         for route in api.router.routes():
             info = route.resource.get_info() if route.resource is not None else {}
             template = info.get("formatter") or info.get("path") or ""
-            if template.startswith(("/v1/skirnir/memory", "/v1/skirnir/hindsight")) and route.method not in ("HEAD", "OPTIONS"):
-                routes.add((route.method, template))
+            if template.startswith(("/v1/skirnir/memory", "/v1/skirnir/hindsight", "/v1/skirnir/mcp")) and route.method not in ("HEAD", "OPTIONS"):
+                # a route for every method ("*", the MCP endpoint) is tried with the methods a client would use
+                routes.update((m, template) for m in (("POST", "GET", "DELETE") if route.method == "*" else (route.method,)))
         self.assertGreaterEqual(len(routes), 10, sorted(routes))
+        self.assertIn(("POST", "/v1/skirnir/mcp"), routes, "instrument: the MCP route is enumerated")
         for mode in ("enforce", "observe"):
             state.CFG.client_auth["mode"], state.CLIENT_AUTH_MODE = mode, None
             for method, template in sorted(routes):

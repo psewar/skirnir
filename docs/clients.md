@@ -12,6 +12,7 @@ the token is shown once. Clients ask for a **role** such as `standard:latest`, n
 | OpenAI-compatible tools and SDKs | `https://<name>:11434/v1` | role | API key = token |
 | Anthropic SDKs, Claude Code | `https://<name>:11434` | role, e.g. `code:latest` | `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` = token |
 | Clients that cannot send a header | `https://<name>:11434` | role | source IP (`ip:` in the client entry) |
+| MCP clients, memory tools only ([below](#mcp-clients-memory-tools)) | `https://<name>:11434/v1/skirnir/mcp` | – | `Authorization: Bearer <token>` |
 
 All endpoints: [reference.md](reference.md#interfaces).
 
@@ -200,3 +201,76 @@ For successful multi-project recall through REST or the Hindsight gateway, `memo
 
 Persistent sessions, long-term memory (`routing.memory`), managed context and shared memory are optional and off by default.
 Overview and links to the setup guides: [reference.md](reference.md#optional-persistent-session-api).
+
+## MCP clients (memory tools)
+
+Agent tools that speak the Model Context Protocol (coding agents, chat agents, home automation assistants) reach the
+long-term memory through one endpoint, `POST /v1/skirnir/mcp` on the API port, with their normal client token. It adds no
+permission: each client sees and uses only what its memory grants allow, exactly as on the REST API
+([ADR-0188](adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md)).
+
+**Enable** it in the memory section (off by default; requires `hindsight.enabled`; like every memory backend setting it
+applies after a restart):
+
+```yaml
+router:
+  hindsight:
+    enabled: true
+    retention_enabled: true      # without it only memory_recall is offered
+    mcp_enabled: true
+    mcp_origins: []              # browser origins allowed to call it; empty refuses every request with an Origin header
+```
+
+The client needs a memory grant with `owner: skirnir`, or `owner: client` with `strategy: manual`, as for the REST API
+([shared memory](../design/shared-memory-interoperability.md#activation-and-boundaries)). An identity by source address
+alone never reaches memory.
+
+**Tools.** `tools/list` names only those the client can use; each lists the client's allowed projects.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `memory_recall` | `query`, `project` (optional with one readable project or a `default_project`) | Recall as `POST /v1/skirnir/memory/recall`, including `recall_with` and the same byte budget. A first text line gives the state (`memory_state`, facts, `trimmed`, `limited_by`), a second the facts behind the untrusted-data notice. |
+| `memory_retain` | `content`, `project` (optional with one) | Stores a fact in a **private** project the client may write. |
+| `memory_share` | `content`, `project` (optional with one) | Proposes a generalised lesson for a **shared scope** that lists the client as a writer. Its description tells the model to name no person, host, address or private detail, and says per project whether a reviewer approves. |
+
+Writes go through the REST API's path: content filter, outbox and review queue. They are stored as unconfirmed assistant
+output (`confirmed: false`, source `mcp:<tool>`); the same text is one operation. The result says `Accepted` (operation
+and state), `Pending review` (held until a reviewer of the scope approves it, `POST /v1/skirnir/memory/review`) or
+`Refused` with a fixed reason, never the content. There are no review tools: approving stays with a person
+(`tools/memory_review.py`). **Set `review: true` on every shared scope that agents write through MCP**; the posture report
+names a shared scope with writers but without review (`memory_mcp_unreviewed_scope`).
+
+**Client configuration.** Most MCP clients take a JSON entry like this (field names vary by client; the token is the
+client's own, from the *Clients* tab):
+
+```json
+{
+  "mcpServers": {
+    "skirnir-memory": {
+      "type": "http",
+      "url": "https://router.example.org:11434/v1/skirnir/mcp",
+      "headers": { "Authorization": "Bearer ${SKIRNIR_TOKEN}" }
+    }
+  }
+}
+```
+
+**Protocol.** Streamable HTTP with JSON answers, revision 2026-07-28 without a handshake, and the initialize-based
+revisions 2025-11-25 and 2025-06-18: `initialize` is answered but not required, `ping` and `server/discover` are answered.
+No session (`Mcp-Session-Id` is neither issued nor needed), no SSE stream: `GET` and `DELETE` answer 405. One JSON-RPC
+message per POST (a batch is refused), at most 1 MiB, `Content-Type: application/json`. A notification gets 202. A
+request in revision 2026-07-28 sends `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name`; a header
+that disagrees with the body is refused (400, -32020).
+
+| Answer | When |
+|---|---|
+| 404 | `mcp_enabled` is off, or memory is off (`memory is disabled`) |
+| 401 / 403 | no client credentials, or no memory grant: as on `POST /v1/skirnir/memory/recall` |
+| 405 | any method but POST |
+| 403, -32600 | the request carries an `Origin` header not listed in `mcp_origins` |
+| 415 / 413, -32600 | `Content-Type` is not `application/json` / the body exceeds 1 MiB |
+| 400, -32700 / -32600 | not JSON, or not one JSON-RPC 2.0 request or notification |
+| 400, -32022 | unsupported `MCP-Protocol-Version` (the answer lists the supported ones) |
+| 404, -32601 | unknown method |
+| 200, -32602 | unknown tool (also one this client may not use), or arguments not an object |
+| 200, `isError: true` | the tool refused: invalid arguments, a project it may not use, the content filter, memory unavailable |

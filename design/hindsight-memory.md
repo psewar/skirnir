@@ -2,7 +2,8 @@
 
 > Decisions (why): [ADR-0028](../docs/adr/0028-optional-hindsight-long-term-memory.md),
 > [ADR-0115](../docs/adr/0115-long-term-memory-goes-through-a-memory-backend-interface.md) (backend interface),
-> [ADR-0123](../docs/adr/0123-the-memory-backend-is-chosen-in-the-existing-hindsight-section.md) (where it is chosen)
+> [ADR-0123](../docs/adr/0123-the-memory-backend-is-chosen-in-the-existing-hindsight-section.md) (where it is chosen),
+> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (the same operations as MCP tools)
 
 This adapter keeps long-term knowledge separate from raw session history and task
 checkpoints. It does not copy sessions, configure Hindsight models, install a Hermes
@@ -365,6 +366,11 @@ admin-authenticated `/admin/context` names the clients whose recalls are skipped
 Hindsight/proxy/database logging and backup policies remain the operator's responsibility.
 
 ## Direct recall API and validation
+
+The same recall, retain and a shared-scope variant of retain are also offered as MCP tools at
+`POST /v1/skirnir/mcp` when `router.hindsight.mcp_enabled` is on ([ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md),
+[shared memory](shared-memory-interoperability.md#mcp-endpoint)). They call this adapter's functions
+(`memory.scope_for`, `MemoryService.recall_merged`, `memory.admit`), so every rule below applies to them unchanged.
 
 `POST /v1/skirnir/memory/recall` accepts only `project` and `query`; returns
 `{items:[{source,text}], trusted:false, memory_state, trimmed}`, or 503 with
