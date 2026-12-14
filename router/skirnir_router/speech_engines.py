@@ -71,7 +71,7 @@ async def transcribe(node, pcm, rate, width, channels, language, timeout_s):
         return failure("upstream_error")
     try:
         body = json.loads(raw)
-    except ValueError:  # exception-ok: parsing the node's answer; whether it is JSON shows only the parse
+    except (ValueError, RecursionError):  # exception-ok: parsing the node's answer; validity (and a nesting deeper than the parser follows) shows only the parse
         return failure("upstream_invalid")
     text = body.get("text") if isinstance(body, dict) else None
     if not isinstance(text, str) or len(text) > STT_MAX_TEXT:
@@ -114,7 +114,7 @@ class Voices:
             return failure("upstream_error")    # also a node without the /v2/speakers route (the agent answers 403)
         try:
             body = json.loads(raw)
-        except ValueError:  # exception-ok: parsing the node's answer
+        except (ValueError, RecursionError):  # exception-ok: parsing the node's answer; validity (and a nesting deeper than the parser follows) shows only the parse
             return failure("upstream_invalid")
         speakers = body.get("speakers") if isinstance(body, dict) else None
         if not isinstance(speakers, list):
@@ -147,8 +147,9 @@ class ZonosSentence:
 
     async def open(self):
         body = {"text": self.text, "language": self.language, "stream": True, "speaker_embedding_id": self.speaker_id}
-        self.req = nodes.nreq(self.node, "POST", ZONOS_GENERATE, json=body, timeout=ClientTimeout(total=self.timeout_s))
         try:
+            # inside the boundary: nreq itself raises NodeNotReady (a ClientError) when the tunnel dropped meanwhile
+            self.req = nodes.nreq(self.node, "POST", ZONOS_GENERATE, json=body, timeout=ClientTimeout(total=self.timeout_s))
             async with asyncio.timeout(self._left()):
                 self.resp = await self.req.__aenter__()
         except TimeoutError:  # exception-ok: network boundary

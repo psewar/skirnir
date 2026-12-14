@@ -76,7 +76,7 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	}
 	a.ollamaUp = newOllamaUpdater(cfg.OllamaUpdate, cfg.Children, cfg.Tunnel, sup, log)
 	a.hb.ollamaUp, a.hb.upstream = a.ollamaUp, cfg.Tunnel.Upstream
-	if cfg.Tunnel.UpstreamAPI == upstreamOpenAI {
+	if openAICompatible(cfg.Tunnel.UpstreamAPI) {
 		a.hb.upstream = "" // no Ollama version to report (heartbeat asks /api/version only with an upstream)
 	}
 	a.hb.standby = newStandbyStore(cfg) // nil without tunnel.upstream_fallback
@@ -111,6 +111,8 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 		return f
 	}
 	a.tunnel = newTunnel(cfg.Router.URL, cfg.Tunnel.Upstream, a.id, a.hb, facts, log)
+	// the passthrough allowlist depends on the upstream's kind (llama-server: /models/load and /models/unload, ADR-0187)
+	a.tunnel.upstreamAPI = cfg.Tunnel.UpstreamAPI
 	routerTLS, err := routerTLSConfig(cfg.Router.CAFile) // validated by loadConfig; checked again for the error value
 	if err != nil {
 		return nil, err
@@ -187,7 +189,7 @@ func (a *App) startMQTT(cfg *MQTTCfg) {
 	}
 	ctx, cancel := context.WithCancel(a.rootCtx)
 	a.mq = newMQTT(*cfg, a.cfg.SecretStore, a.cfg.Node, a.log, a.gpu, a.hb, a.sup, a.guard, a.cfg.Children)
-	if a.cfg.Tunnel.UpstreamAPI == upstreamOpenAI { // no /api/ps there: the Ollama entities come from the watcher
+	if openAICompatible(a.cfg.Tunnel.UpstreamAPI) { // no /api/ps there: the Ollama entities come from the watcher
 		a.mq.upstream, a.mq.upstreamChild = a.ollamaW, a.cfg.Tunnel.UpstreamChild
 	}
 	a.mqCancel, a.mqCfg = cancel, cfg

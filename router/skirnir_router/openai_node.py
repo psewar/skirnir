@@ -29,6 +29,11 @@ What the router does differently for such a node:
   before that answer left them unknown (an agent start without remembered models), and no request could name the model
   to release it again. `order` refuses such a hold; `ensure_standby` and the request path (proxy.switch_wait) wait until
   the server answers (hold_waits_for). A start after a release lists the server's models, so a hold is not held up.
+- llama-server in router mode (router 0.66.0, agent 0.44.0, ADR-0187, llama_server.py): a server that loads and unloads
+  single models (agent fact OLLAMA model_load_api, `Node.loads_single_models`) is not held when the node turns busy. The
+  router unloads its models one by one except the busy_ok ones, preloads with /models/load when the node is free, and a
+  request for an unloaded model loads it (ensure_loaded). The hold stays for plain servers and for the orders an operator
+  configured explicitly (standby switch, upstream window).
 """
 
 import asyncio
@@ -36,7 +41,7 @@ import time
 
 from aiohttp import ClientTimeout
 
-from . import cloud, nodes, state
+from . import cloud, llama_server, nodes, state
 from .common import log
 
 API = "openai"
@@ -104,9 +109,13 @@ def holdable(node):
 
 async def ensure_loaded(node, model, timeout_s=START_WAIT_S):
     """A request needs the model of a held or starting server: release it if needed and wait until the agent reports the
-    model loaded - the way Ollama loads a model on the first request. False = not loaded in time (next candidate)."""
+    model loaded - the way Ollama loads a model on the first request. False = not loaded in time (next candidate).
+    Router 0.66.0 (ADR-0187): a server that loads single models (llama-server in router mode) answers and lists the model
+    unloaded; it gets /models/load instead of a release, which would do nothing for a server that runs."""
     if node.is_loaded(model):
         return True
+    if node.loads_single_models:
+        return await llama_server.load_and_wait(node, model, timeout_s)
     if node.upstream_state != STARTING and not await order(node, "release", "request"):
         return False   # cannot be started by the router: nothing to wait for
     deadline = time.time() + timeout_s

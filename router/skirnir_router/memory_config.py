@@ -55,6 +55,11 @@ class HindsightConfig:
     # Synchronous gateway retain (async=false): wait for verified completion, bounded.
     sync_wait_s: int = 20
     sync_max_waiting: int = 8
+    # ADR-0188: MCP endpoint POST /v1/skirnir/mcp on the API port (memory_mcp.py), off by default; needs enabled.
+    mcp_enabled: bool = False
+    # Browser origins allowed to call it (exact, as the browser sends Origin). Empty: a request with an Origin header is
+    # refused (DNS-rebinding and cross-site protection); native MCP clients send none.
+    mcp_origins: tuple = ()
 
     @property
     def recall_tokens(self):
@@ -74,6 +79,9 @@ class HindsightConfig:
 
 RESPONSE_BYTES_PER_TOKEN = 64
 DERIVED = ("recall_max_tokens", "recall_max_facts", "max_response_bytes")   # None (or absent) = derived, see the properties
+# A browser origin as browsers send it: scheme, lowercase host or bracketed IPv6 literal, optional port, nothing else.
+# Uppercase or a path would never match an Origin header, so loading refuses them instead of ignoring them silently.
+ORIGIN = re.compile(r"https?://(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
 
 
 def parse_hindsight(raw):
@@ -82,7 +90,7 @@ def parse_hindsight(raw):
     if not isinstance(raw, dict) or set(raw) - set(default.__dataclass_fields__):
         return invalid("invalid router.hindsight fields")
     values = {k: raw.get(k, getattr(default, k)) for k in default.__dataclass_fields__}
-    for k in ("enabled", "fail_open", "allow_http_loopback", "retention_enabled", "outbox_enabled", "gateway_enabled"):
+    for k in ("enabled", "fail_open", "allow_http_loopback", "retention_enabled", "outbox_enabled", "gateway_enabled", "mcp_enabled"):
         if type(values[k]) is not bool:
             return invalid(f"hindsight.{k} must be boolean")
     if values["backend"] not in BACKENDS:
@@ -110,6 +118,14 @@ def parse_hindsight(raw):
     if not isinstance(terms, (tuple, list)) or len(terms) > 32 or any(not isinstance(x, str) or not x or len(x) > 128 for x in terms):
         return invalid("hindsight.deny_terms must contain at most 32 nonempty strings (max 128 characters)")
     values["deny_terms"] = tuple(terms)
+    origins = values["mcp_origins"]
+    if (not isinstance(origins, (tuple, list)) or len(origins) > 16
+            or any(not isinstance(x, str) or not ORIGIN.fullmatch(x) for x in origins) or len(set(origins)) != len(origins)):
+        return invalid("hindsight.mcp_origins must list at most 16 distinct origins such as https://app.example.org "
+                       "(scheme, lowercase host, optional port, no path)")
+    values["mcp_origins"] = tuple(origins)
+    if values["mcp_enabled"] and not values["enabled"]:
+        return invalid("hindsight.mcp_enabled requires hindsight.enabled")
     return HindsightConfig(**values)
 
 

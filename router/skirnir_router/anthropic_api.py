@@ -14,8 +14,9 @@ import time
 
 from aiohttp import web
 
-from . import context_check, proxy, state
+from . import context_check, proxy, state, values
 from .common import anthropic_error, anthropic_error_body, log, parse_tool_args, read_json
+from .outcome import failed
 from .shape import Shape
 
 KEEPALIVE_S = 15            # Default for router.anthropic.keepalive_s (Prefill for 196k context up to ~2 min)
@@ -160,17 +161,22 @@ def tool_choice_hint(choice, tools):
 
 
 def options_of(b):
+    """Sampling parameters Anthropic -> Ollama options as (options, None), or (None, plain text for a 400) for a value that
+    is not a number or `stop_sequences` that is not a list of texts. Until router 0.64.1 such a value ended in a 500."""
     o = {}
-    if b.get("max_tokens") is not None:
-        o["num_predict"] = int(b["max_tokens"])
-    for k in ("temperature", "top_p"):
-        if b.get(k) is not None:
-            o[k] = float(b[k])
-    if b.get("top_k") is not None:
-        o["top_k"] = int(b["top_k"])
-    if b.get("stop_sequences"):
-        o["stop"] = list(b["stop_sequences"])
-    return o
+    for key, target, whole in (("max_tokens", "num_predict", True), ("temperature", "temperature", False),
+                               ("top_p", "top_p", False), ("top_k", "top_k", True)):
+        if b.get(key) is not None:
+            n = values.number(b[key], key, integer=whole)
+            if failed(n):
+                return None, n.message
+            o[target] = n
+    stops = b.get("stop_sequences")
+    if stops:
+        if not isinstance(stops, list) or not all(isinstance(s, str) for s in stops):
+            return None, "stop_sequences must be a list of texts"
+        o["stop"] = list(stops)
+    return o, None
 
 
 def think_of(b):
@@ -217,7 +223,10 @@ def to_native(b, think_mode="auto"):
         system = f"{system}\n\n{hint}" if system else hint
     if system:
         msgs = [{"role": "system", "content": system}] + msgs
-    native = {"model": b["model"], "messages": msgs, "stream": bool(b.get("stream", False)), "options": options_of(b),
+    options, err = options_of(b)
+    if err:
+        return None, err
+    native = {"model": b["model"], "messages": msgs, "stream": bool(b.get("stream", False)), "options": options,
               "think": think_for(b, think_mode)}
     if tools:
         native["tools"] = tools

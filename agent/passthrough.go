@@ -13,7 +13,8 @@ import (
 // management (/api/pull, /api/push, /api/create, /api/copy, /api/delete), blob uploads (/api/blobs/...) and paths a later
 // Ollama adds, is answered 403 by the agent without reaching the upstream. The router already refuses these paths for its
 // clients (FORBIDDEN_PATHS); this is the node's own check, so a compromised router cannot use them against an Ollama that
-// runs with the agent's service rights. Configured routes (routes:) are checked before and are not affected.
+// runs with the agent's service rights. Configured routes (routes:) are checked before and are not affected. A
+// llama-server upstream adds passthroughLlamaServer (below).
 var passthroughAllowed = map[string][]string{
 	"/api/chat":            {http.MethodPost},
 	"/api/generate":        {http.MethodPost},
@@ -28,13 +29,31 @@ var passthroughAllowed = map[string][]string{
 	"/v1/models":           {http.MethodGet},
 }
 
+// passthroughLlamaServer (agent 0.44.0, ADR-0187): what the agent additionally forwards when tunnel.upstream_api is
+// llama-server. In router mode llama-server loads and unloads single models on these two calls ({"model": id}), so the
+// router can free the card model by model when the node turns busy instead of stopping the whole server. Only POST and
+// only these two paths: POST /models downloads a model and DELETE /models deletes one, so /models itself, with any
+// method, stays refused like Ollama's model management. Not for ollama or openai, whose servers have no such call.
+var passthroughLlamaServer = map[string][]string{
+	"/models/load":   {http.MethodPost},
+	"/models/unload": {http.MethodPost},
+}
+
 // passthroughAllows compares the path without query exactly (no prefix, no case folding, no cleaning), so "/api/chat/../pull"
-// or "/API/PULL" are refused as well.
-func passthroughAllows(method, path string) bool {
+// or "/API/PULL" are refused as well. api is tunnel.upstream_api: only llama-server adds passthroughLlamaServer. The query
+// is not compared: llama-server's /models/unload?wait=1 answers once the model's process has exited.
+func passthroughAllows(api, method, path string) bool {
 	if i := strings.IndexAny(path, "?#"); i >= 0 {
 		path = path[:i]
 	}
-	for _, m := range passthroughAllowed[path] {
+	if methodListed(passthroughAllowed[path], method) {
+		return true
+	}
+	return api == upstreamLlamaServer && methodListed(passthroughLlamaServer[path], method)
+}
+
+func methodListed(methods []string, method string) bool {
+	for _, m := range methods {
 		if m == method {
 			return true
 		}

@@ -141,19 +141,26 @@ def parse_json(data):
     return value
 
 
-async def body(request):
+async def body_bytes(request):
+    """The request body, at most MAX_BODY_BYTES, or BODY_TOO_LARGE."""
     if request.get(BODY_PREREAD):
         # ADR-0129: the client middleware already read this chunked body within the client's limit; the stream is used
         # up and the bytes are on the request.
         data = await request.read()
-        return BODY_TOO_LARGE if len(data) > MAX_BODY_BYTES else parse_json(data)
+        return BODY_TOO_LARGE if len(data) > MAX_BODY_BYTES else data
     # Bound before buffering; API app otherwise accepts 64 MiB for inference images.
     data = bytearray()
     async for chunk in request.content.iter_chunked(65536):
         data.extend(chunk)
         if len(data) > MAX_BODY_BYTES:
             return BODY_TOO_LARGE
-    return parse_json(data)
+    return data
+
+
+async def body(request):
+    """The request body as a JSON object, or a Problem."""
+    data = await body_bytes(request)
+    return data if failed(data) else parse_json(data)
 
 
 def allowed_project(principal, project):

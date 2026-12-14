@@ -15,6 +15,11 @@ router:
     retention_enabled: false
     # New features remain off. See design/shared-memory-interoperability.md (EN/DE).
     gateway_enabled: false
+    # MCP endpoint POST /v1/skirnir/mcp: memory_recall, memory_retain, memory_share as MCP tools with the client's own
+    # grants (ADR-0188, docs/clients.md#mcp-clients-memory-tools); requires enabled. Shared scopes it can write should
+    # have review: true (the posture report names those without).
+    mcp_enabled: false
+    mcp_origins: []             # browser origins allowed to call it, e.g. https://app.example.org; empty refuses any Origin
     outbox_enabled: false       # requires enabled session_store + hindsight
     outbox_attempts: 5
     outbox_backoff_s: 2

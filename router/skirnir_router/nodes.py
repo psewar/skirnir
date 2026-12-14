@@ -110,6 +110,9 @@ class Breaker:
 
 
 openai_node_serving_ollama = "ollama"   # OLLAMA frame serving (agent tunnel.upstream_fallback); openai_node.SERVING_OLLAMA
+# OLLAMA frame model_load_api (agent >= 0.44.0, tunnel.upstream_api llama-server, ADR-0187): the server loads and unloads
+# single models with POST /models/load and /models/unload; llama_server.API
+model_load_llama_server = "llama-server"
 
 
 class Node(Breaker):
@@ -166,6 +169,9 @@ class Node(Breaker):
         self.upstream_serving = ""    # agent report: "ollama" = the standby Ollama serves in place of the held server
         self.upstream_blocked = None  # agent report (>= 0.26.0): why it keeps the held server from starting, e.g. RAM
         self.upstream_state = ""      # agent report: "held" (stopped for the GPU), "starting", "" = answering
+        # agent report (>= 0.44.0, ADR-0187): the answering server loads and unloads single models with this API
+        # ("llama-server"); "" = it does not, or not now (held, starting, standby, single-model mode)
+        self.model_load_api = ""
         self.upstream_order = ""      # last order sent: "hold" / "release" (openai_node.order)
         self.upstream_order_at = 0.0  # 0.29.1: when it was sent; after HOLD_REPORT_GRACE_S only the agent's report counts
         self.window_order_at = 0.0    # 0.16.0: last order of poll.upstream_window_check (at most one per WINDOW_ORDER_GAP_S)
@@ -533,6 +539,7 @@ class Node(Breaker):
         self.prewarm_after_game = False   # online plans its own prewarming
         self.loaded, self.loaded_digest, self.loaded_ctx, self.loading, self.ram_spill = {}, {}, {}, {}, {}
         self.ps_memory = {}
+        self.model_load_api = ""   # the next agent report says it again (ADR-0187)
         self.vram_last_gib, self.vram_hold_gib, self.vram_hold_until = 0.0, 0.0, 0.0   # offline: tail is irrelevant
         state.MQTT_DIRTY.append(True)
 
@@ -590,6 +597,16 @@ class Node(Breaker):
         """The tunnel reaches an OpenAI-compatible server now - not while the standby Ollama stands in for it (then the
         node is an Ollama node until the router releases the server, openai_node.py)."""
         return self.openai_upstream and self.upstream_serving != openai_node_serving_ollama
+
+    @property
+    def loads_single_models(self):
+        """The node's server loads and unloads single models on the router's request (router 0.66.0, ADR-0187): its agent
+        reports model_load_api llama-server (a llama-server in router mode, answering: not held or starting, which the
+        agent reports without the fact anyway) and the tunnel is there to forward /models/load and /models/unload. Then
+        the router unloads models one by one when the node turns busy instead of holding the server, and preloads with
+        /models/load (llama_server.py). From the agent's fact, never from a name."""
+        return (self.speaks_openai and self.model_load_api == model_load_llama_server and not self.upstream_state
+                and self.tunnel is not None)
 
     def serves_openai(self, model):
         """Requests for this model go out in OpenAI form: the node's upstream is an OpenAI-compatible server and the model
@@ -678,9 +695,11 @@ class Node(Breaker):
                         for f in self.env_findings],
             # 0.57.0 (ADR-0172): the declared configuration of the node's OpenAI-compatible server (None = not reported)
             "upstream_profile": copy.deepcopy(self.upstream_profile),
+            # 0.66.0 (ADR-0187): model_load_api "llama-server" = the server loads and unloads single models (UI: llama-server)
             "upstream": ({"api": "openai", "releasable": self.upstream_releasable, "state": self.upstream_state or "answering",
                           "last_order": self.upstream_order, "fallback": self.upstream_fallback,
-                          "serving": self.upstream_serving or None, "blocked": self.upstream_blocked}
+                          "serving": self.upstream_serving or None, "blocked": self.upstream_blocked,
+                          "model_load_api": self.model_load_api or None}
                          if self.openai_upstream else None),
             "last_gen": self.last_gen, "last_prompt": self.last_prompt,
             "inflight": self.inflight, "gpu_known": bool(self.gpu_known(now)),

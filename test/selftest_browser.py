@@ -279,6 +279,40 @@ class UiTests(unittest.TestCase):
         self.assertIn(".ctable thead { display:none; }", phone, "at phone width the header row gives way to labels")
         self.assertRegex(phone, r"\.ctable td::before \{ content:attr\(data-label\);", "each value shows its column name")
 
+    def test_nodes_roles_and_models_are_compared_in_tables_and_acted_on_in_their_views(self):
+        # ADR-0186: as the clients (ADR-0178), the lists of nodes, roles and models are tables that only show, one row per
+        # object keyed for the refresh, every column one cell in order; editors and actions live in the object's view.
+        def body(name):
+            m = re.search(r"\nfunction " + name + r"\([^)]*\) \{\n(.*?)\n\}\n", self.js, re.S)
+            self.assertIsNotNone(m, f"instrument: {name}() found")
+            return m.group(1)
+        fns = dict(re.findall(r"(\w+): (view\w+)", re.search(r"const VIEW_FN = \{(.*?)\};", self.js, re.S).group(1)))
+        for listing, detail, cols, row, key, count in (("nodes", "node", "NODE_COLS", "nodeRow", "n", 5),
+                                                         ("roles", "role", "ROLE_COLS", "roleRow", "r", 6),
+                                                         ("models", "model", "MODEL_COLS", "modelRow", "m", 9)):
+            view = fns.get(listing)
+            self.assertIsNotNone(view, f"instrument: #{listing} has a view")
+            self.assertNotEqual(fns.get(detail), view, f"#{detail} has its own view, not the list scrolled")
+            text, line = body(view), body(row)
+            self.assertIn("h('table', { class: 'ctable' }", text, f"{view}: a table with the phone layout")
+            self.assertIn("h('tbody', null, ", text.replace("h('tbody', { sec: 'b' }, ", "h('tbody', null, "))
+            self.assertIn(f"h('tr', {{ sec: '{key}:' + ", line, f"{row}: one row per object, keyed for the refresh")
+            for editor in ("h('input'", "h('select'", "h('button'", "change: [", "click: ["):
+                self.assertNotIn(editor, line, f"{row}: the table only shows, the object's view acts ({editor})")
+            m = re.search(r"const " + cols + r" = \(\) => \[(.*?)\];", self.js)
+            self.assertIsNotNone(m, f"instrument: {cols} found")
+            self.assertEqual(len(STRING.findall(m.group(1))), count, f"instrument: {count} columns")
+            cells = re.findall(r"\btd\(L(\d)\b", line)
+            self.assertEqual(sorted(set(cells)), [str(i) for i in range(1, count + 1)], f"{row}: every column has a cell")
+        role = body("viewRole")
+        self.assertIn("roleCard(name, CFG.roles[name], false)", role, "the role view holds the tier editor")
+        self.assertIn("name = name.replace(/:latest$/, '');", role.split("\n")[0], "a link with the client's :latest finds the role")
+        self.assertIn("ns.join('/')", self.js, "a model in several tiers of one role names the role once")
+        model = body("viewModel")
+        for action in ("click: ['measure', m]", "click: ['bench', m]", "change: ['modelField', m, k]"):
+            self.assertIn(action, model, f"the model view measures, benchmarks and edits prices ({action})")
+        self.assertNotIn("nodeCard(", body("viewNodes"), "the node list is not a grid of cards")
+
     def test_requests_stay_below_the_page(self):
         # ADR-0153/0157: the page may sit under a proxy prefix or base path; every request is relative to it.
         self.assertEqual(self.js.count("fetch("), 1, "one place sends requests")
