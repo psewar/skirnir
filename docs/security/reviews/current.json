@@ -2,99 +2,50 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "88c728043ed8f775b9d4175efae445c4b6a9a2df",
-  "change_digest": "2a08f56ebeb891f1ab801fcece5572d74587542ab7a876287d77087170afecbc",
+  "base_sha": "ba547987e8958b980fe8089d023fee3d99c0d74a",
+  "change_digest": "0b8e2d9335eed9e06d52b52f4a1b6c3ee4081ef3cb0e5a2531c04f74a2d22532",
   "reviewed_paths": [
     ".github/workflows/ci.yml",
     "CHANGELOG.md",
-    "README.de.md",
-    "README.md",
-    "agent/README.md",
-    "agent/app.go",
-    "agent/config.example.yaml",
-    "agent/config.go",
-    "agent/config_router_url_test.go",
-    "agent/heartbeat.go",
-    "agent/logging.go",
-    "agent/logging_peer_test.go",
-    "agent/ollamaupdate.go",
-    "agent/ollamaupdate_test.go",
-    "agent/ollamaupdate_unknown_test.go",
-    "agent/passthrough.go",
-    "agent/protocol_conformance_test.go",
-    "agent/proxy.go",
-    "agent/setup_windows.go",
-    "agent/tunnel.go",
-    "agent/tunnel_limit_test.go",
-    "agent/updater.go",
-    "design/ollama-update.md",
-    "docs/adr/0191-the-agent-bounds-the-requests-it-carries-through-the-tunnel.md",
-    "docs/adr/0192-the-agent-refuses-a-plain-http-router-url-unless-a-reason-is-configured.md",
-    "docs/adr/0193-the-agent-refuses-an-ollama-update-when-it-does-not-know-the-installed-version.md",
-    "docs/adr/0194-the-agent-quotes-and-limits-log-lines-whose-cause-the-router-controls.md",
+    "design/routing-algorithm.md",
+    "docs/adr/0195-the-routers-poll-counts-a-nodes-answer-by-its-http-status.md",
     "docs/adr/README.md",
-    "docs/install-agent.de.md",
-    "docs/install-agent.md",
-    "docs/operations.de.md",
-    "docs/operations.md",
     "docs/protocol.de.md",
     "docs/protocol.md",
-    "docs/protocol/heartbeat.schema.json",
-    "docs/protocol/index.json",
-    "docs/protocol/node-refusal.schema.json",
     "docs/security/reviews/current.json",
-    "docs/security/risk-register.json",
-    "docs/security/threat-model.de.md",
-    "docs/security/threat-model.md",
-    "docs/troubleshooting.de.md",
-    "docs/troubleshooting.md",
     "router/skirnir_router/common.py",
     "router/skirnir_router/poll.py",
-    "test/selftest_poll_node_faults.py"
+    "test/selftest_poll_answers.py",
+    "test/selftest_poll_node_faults.py",
+    "test/selftest_poll_yields_to_push.py"
   ],
   "risk_ids": [
-    "TM-14",
-    "TM-07"
+    "TM-07",
+    "TM-08"
   ],
   "boundaries": [
-    "B3",
-    "B8",
-    "B9"
+    "B3"
   ],
-  "summary": "Agent 0.44.2 and router 0.68.1 fix the remaining low findings of the static review of the agent's network surface (follow-up to psewar/skirnir#274). (1) B3/B9, ADR-0191: every REQ frame started its own handler holding its frame (up to the 64 MiB read limit) until the upstream answered, without a bound; the tunnel now admits at most 128 requests whose frames hold at most 256 MiB together and answers a further REQ in the read loop with RESP 503, one DATA {\"error\":{\"reason\":\"request_limit_on_node\"}} and END, without calling the upstream; release runs in a defer after handle; the router's _failed_before_first_byte moves a 5xx to the next candidate; the limits are in docs/protocol/index.json and node-refusal.schema.json lists the reason, the conformance test compares both. (2) B3, ADR-0192, TM-07: validate() accepted an http:// router URL (ws:// tunnel, unencrypted, router not authenticated); validateRouterURL now accepts only https:// with a host, http:// only with a non-blank router.allow_plain_http reason (warning at every start); ws://, wss://, opaque and host-less URLs are refused; the Windows setup asks for https:// only. Breaking for configurations with http://. (3) B8, ADR-0193: ollamaDowngradeRefusal let every order pass when the installed version was unknown (Ollama stopped, binary not probed per ADR-0085); it now refuses with the fixed kind installed_unknown unless allow_downgrade, reports downgrade/installed_unknown in UpdateReport.Kind via errors.Is, compares a pre-release by its release part and keeps the ADR-0054 rule for other non-release local builds. (4) B9, ADR-0194: peer-supplied strings (paths, methods, status messages, heartbeat states, update versions/files, bundle and update errors) were logged with %v/%s and unthrottled; they are now %q of peerText (clipped to 200 bytes on a rune boundary) and PeerInfof/PeerWarnf limit lines per fixed kind to 10 per minute with a withheld count; the kind is a constant at the call site, never peer text, so the gate table stays bounded. (5) B3: poll.NODE_FAULTS lacked RecursionError, so deeply nested node JSON raised past the poll; it now counts a miss. Traced: tunnel read loop, admit/release under smu, refuse() writes under wmu, the proxy.go refusal, heartbeat/updater/ollamaupdate log sites, config validate and check-config, setup_windows, the router's candidate handling, poll_node and its callers. Threat model (EN/DE) TM-14 and TM-07 and the risk register (controls, test_refs) are updated. No new findings.",
+  "summary": "Router 0.68.2 changes how poll.poll_node treats a node's answers (B3, router <- agent/upstream; ADR-0195). Answers are untrusted node input. Before, every answer's JSON was read as Ollama's list whatever the status: the agent's 503 request_limit_on_node refusal (ADR-0191) or an upstream error with a JSON body emptied the node's models and loaded models until the next poll (availability, TM-08), and a 2xx JSON list or text raised AttributeError/TypeError out of poll_node, which the poll loop swallowed (no miss counted, node kept online) and direct callers received (TM-07: a compromised agent could keep a broken node listed). Now node_answer reads the body only of a 2xx answer; 503 keeps the last state and is no miss; any other status, and a 2xx that is not a JSON object, is a miss through the same missed() path as a network fault (push_since still drops a poll the agent's report overtook); list entries pass poll._named like an agent's report. The decision uses the status only, never the refusal text. Considered abuse: a compromised agent answering 503 on every poll keeps its last state, but it controls that state already through its own reports and its requests still fail over; it cannot make another node lose state. TunnelResponse.status is always an int when nreq returns (tunnel.response_head validates it), so the range check cannot raise. Two existing self-test fakes got the status attribute every real response has. No authentication, grant, configuration or protocol change.",
   "findings": [],
   "tests": [
     {
-      "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test -count=1 ./... (Windows, and Linux in a golang:1.27.4 container)",
+      "command": "python test/selftest_poll_answers.py",
       "result": "passed",
-      "evidence": "gofmt clean, vet clean for linux and windows, go test ok on both; the new tunnel_limit_test.go, config_router_url_test.go, ollamaupdate_unknown_test.go, logging_peer_test.go and the checks in protocol_conformance_test.go/ollamaupdate_test.go each fail with their fix disabled in a scratch copy (limit, plain http, unknown version, log limit, log quoting, refusal reasons)."
+      "evidence": "7 tests OK: 503 on /api/tags, /api/ps and /v1/models keeps the state with no miss; 500 counts toward offline; 2xx list/text/null/number is a miss without an exception; foreign list entries dropped; a good answer resets misses. Against origin/main's router all 7 fail (5 failures, 2 errors)."
     },
     {
-      "command": "python test/selftest_poll_node_faults.py (Python 3.12 and 3.15)",
+      "command": "python test/selftest_poll_node_faults.py && python test/selftest_poll_yields_to_push.py && python test/selftest_openai_node.py && python test/selftest_cpu_node.py && python test/selftest_upstream_blocked.py && python test/selftest_game_prewarm.py",
       "result": "passed",
-      "evidence": "fails without RecursionError in NODE_FAULTS (3 errors, 1 failure); passes with it on both versions."
+      "evidence": "All pass; the first two fakes now carry status 200."
     },
     {
-      "command": "every python test/tools command of all workflows (ruff, config check, ADR index, pinned references, locks, training data, control flow, self-tests incl. selftest_protocol and selftest_threat_review, SQLite integrations, review baseline)",
+      "command": "full local run: every python step of .github/workflows/*.yml, the chained steps and SQLite integrations, then python test/run_tests.py",
       "result": "passed",
-      "evidence": "128 commands ok; check_neutral.py passes with the private site-term lists (it needs them locally)."
-    },
-    {
-      "command": "python test/run_tests.py",
-      "result": "passed",
-      "evidence": "346 PASS, 0 failures."
-    },
-    {
-      "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private lists)",
-      "result": "passed",
-      "evidence": "0 findings; files clean (branch commits checked again after committing)."
+      "evidence": "124 workflow commands: only restore_coverage.py and trusted_gate.py failed, which need GitHub variables and are not run locally; every chained step and integration exit 0; end-to-end suite 346 PASS, 0 failures."
     }
   ],
   "limitations": [
-    "A 503 request_limit_on_node answering a router poll of /api/tags is read by poll_node as an empty model list (the poll does not check the status); only at the agent's limit, and Go agents push their state so routine polls skip them. Low; follow-up.",
-    "A node's 503 counts a breaker failure on the router like any 5xx; an operator max_inflight above about 120 per node would meet the limit.",
-    "An installed non-release local build still lets any Ollama order pass (ADR-0054, unchanged).",
-    "The Python test fake agent does not implement the request limit; the router stores but does not act on the Ollama update kinds.",
-    "The end-to-end suite drives the Python fake agent, not the Go agent; the Go changes are covered by go test."
+    "The Python fake agent used by the end-to-end suite does not implement the agent's request limit, so the 503 path is covered by the self-test only."
   ]
 }

@@ -37,7 +37,7 @@ def push(n):
 
 class Answer:
     def __init__(self, body):
-        self.body = body
+        self.status, self.body = 200, body
 
     async def json(self, content_type=None):
         return self.body

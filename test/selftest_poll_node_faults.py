@@ -23,6 +23,8 @@ DEEP = "[" * DEPTH + "]" * DEPTH
 class Answer:
     """An answer whose body is the node's deeply nested JSON, parsed like aiohttp's response.json()."""
 
+    status = 200
+
     async def json(self, content_type=None):
         return json.loads(DEEP)
 

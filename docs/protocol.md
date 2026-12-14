@@ -122,7 +122,8 @@ The agent decides itself what it forwards, so a compromised router cannot use th
 
 - A REQ that would exceed the agent's request limit (above) gets `503` with the reason `request_limit_on_node` (agent
   0.44.2, ADR-0191), without reaching the upstream. The router treats it like any `5xx` before the first byte and tries
-  the next candidate. The agent answers it before it reads the next frame.
+  the next candidate. The agent answers it before it reads the next frame. When the router polls the node's model list
+  and gets this `503`, it keeps the node's last state and counts no miss (router 0.68.2, ADR-0195).
 
 The agent's own refusals are a RESP with `403`, `405` or `503`, one DATA frame with
 [`{"error":{"reason":...}}`](protocol/node-refusal.schema.json) and END.
