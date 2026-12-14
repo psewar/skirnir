@@ -37,8 +37,10 @@ type App struct {
 	game     *GameWatch     // Spielerkennung (game.go, 0.17.0)
 	routes   *Routes        // Tunnel routes to other local services (routes.go); nil without tunnel.routes
 	rootCtx  context.Context
-	crashed  string // Module that ended with a panic (Run then returns an error, the service restarts)
-	ctlToken string // Token for POST /restart-child (file control.token next to the Config; Review 2026-09-25)
+	stop     context.CancelFunc                 // ends rootCtx, so every module stops (after a module's panic, runModule)
+	mqRun    func(*MQTTModule, context.Context) // how startMQTT runs the module; nil = (*MQTTModule).Run (a test replaces it)
+	crashed  string                             // Module that ended with a panic (Run then returns an error, the service restarts)
+	ctlToken string                             // Token for POST /restart-child (file control.token next to the Config; Review 2026-09-25)
 
 	powerMu    sync.Mutex
 	powerState string // last reported sleep/wake-up (power.go), "" = none yet
@@ -96,7 +98,7 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	}
 	// ADR-0172: the upstream profile's digest is keyed with a secret of this node, derived from its identity
 	sup.profile = newUpstreamProfiler(cfg.Tunnel, cfg.Children, a.id.derivedKey("upstream_profile digest"))
-	if p, err := loadProvision(cfg.Identity.Dir); err == nil {
+	if p, err := loadProvision(cfg.Identity.Dir, log); err == nil {
 		a.prov = p
 	}
 	facts := func(ctx context.Context) Facts {
@@ -142,7 +144,9 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	return a, nil
 }
 
-// effectiveMQTT: local Config wins (explicitly set Host), otherwise the package provisioned by the router.
+// effectiveMQTT: local Config wins (explicitly set Host), otherwise the broker access and device provisioned by the router
+// with the node-local settings of the local Config (interval, Ollama URL, discovery prefix, alias, STT child and port,
+// entity language) or their defaults; the router cannot set those (ADR-0190).
 func (a *App) effectiveMQTT() *MQTTCfg {
 	if a.cfg.MQTT.Enabled != nil && !*a.cfg.MQTT.Enabled {
 		return nil
@@ -155,22 +159,7 @@ func (a *App) effectiveMQTT() *MQTTCfg {
 	prov := a.prov
 	a.mu.Unlock()
 	if prov != nil && prov.MQTT != nil {
-		c := *prov.MQTT
-		// Node-local settings override the provisioned ones: which alias is here and which child is the STT server,
-		// only this machine knows.
-		if a.cfg.MQTT.AliasModel != "" {
-			c.AliasModel = a.cfg.MQTT.AliasModel
-		}
-		if a.cfg.MQTT.SttChild != "" {
-			c.SttChild = a.cfg.MQTT.SttChild
-		}
-		if a.cfg.MQTT.SttFallbackPort != 0 {
-			c.SttFallbackPort = a.cfg.MQTT.SttFallbackPort
-		}
-		if a.cfg.MQTT.EntityLanguage != "" {
-			c.EntityLanguage = a.cfg.MQTT.EntityLanguage
-		}
-		mqttDefaults(&c, a.cfg.Node)
+		c := prov.MQTT.mqttCfg(a.cfg.MQTT, a.cfg.Node)
 		return &c
 	}
 	return nil
@@ -193,7 +182,11 @@ func (a *App) startMQTT(cfg *MQTTCfg) {
 		a.mq.upstream, a.mq.upstreamChild = a.ollamaW, a.cfg.Tunnel.UpstreamChild
 	}
 	a.mqCancel, a.mqCfg = cancel, cfg
-	go a.mq.Run(ctx)
+	mq, run := a.mq, a.mqRun
+	if run == nil {
+		run = (*MQTTModule).Run
+	}
+	go a.runModule("mqtt", a.stop, func() { run(mq, ctx) }) // a panic there stops the service in order, like any module
 }
 
 // onTunnelStatus: Release/Block/Config package from the router.
@@ -229,7 +222,9 @@ func (a *App) onTunnelStatus(state, node string, p *Provision) {
 func (a *App) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	a.rootCtx = ctx
+	a.mu.Lock()
+	a.rootCtx, a.stop = ctx, cancel
+	a.mu.Unlock()
 	fp := ""
 	if a.id != nil {
 		fp = a.id.Fingerprint()[:16]
@@ -240,20 +235,7 @@ func (a *App) Run(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					// Do not keep running silently: without the module (e.g. Tunnel) the service would be a healthy zombie that no
-					// recovery restarts. Stop everything, Run returns an error, the SCM/systemd restarts.
-					a.log.Errorf("%s: panic: %v - service is stopping", name, r)
-					a.mu.Lock()
-					if a.crashed == "" {
-						a.crashed = name
-					}
-					a.mu.Unlock()
-					cancel()
-				}
-			}()
-			f(ctx)
+			a.runModule(name, cancel, func() { f(ctx) })
 		}()
 	}
 	run("supervisor", a.sup.Run)
@@ -294,6 +276,25 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("module %s crashed (panic)", crashed)
 	}
 	return nil
+}
+
+// runModule runs one module and turns a panic in it into the crashed state. Do not keep running silently: without the
+// module (e.g. Tunnel) the service would be a healthy zombie that no recovery restarts. Stop everything (stop), Run returns
+// an error, the SCM/systemd restarts - with the children stopped in order, not killed with the process. Every module
+// goroutine runs through here, MQTT included (agent 0.44.1): a panic in a goroutine without it ends the whole process.
+func (a *App) runModule(name string, stop context.CancelFunc, f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			a.log.Errorf("%s: panic: %v - service is stopping", name, r)
+			a.mu.Lock()
+			if a.crashed == "" {
+				a.crashed = name
+			}
+			a.mu.Unlock()
+			stop()
+		}
+	}()
+	f()
 }
 
 // loadOrCreateControlToken: random token in control.token next to the Config (Directory ACL: SYSTEM, Administrators,

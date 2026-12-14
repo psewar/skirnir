@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -25,7 +26,8 @@ import (
 
 // OllamaProxy is the TLS front-end for the local Ollama (which does not support TLS itself).
 // The router speaks https://<node>:11443 with a pinned certificate (SHA-256, reported via Heartbeat) and
-// router token; without a token, it returns 401. This restricts GPU access to the router only, not the LAN.
+// router token; without a token, it returns 401. This restricts GPU access to the router only, not the LAN. Like the tunnel
+// it forwards only the passthrough allowlist (passthrough.go); anything else gets 403 (agent 0.44.1, ADR-0190).
 type OllamaProxy struct {
 	cfg   ProxyCfg
 	token string
@@ -117,6 +119,41 @@ func (p *OllamaProxy) Run(ctx context.Context) {
 		p.log.Errorf("ollama-proxy: upstream %q: %v", p.cfg.Upstream, err)
 		return
 	}
+	srv := p.server(p.handler(up))
+	go func() {
+		<-ctx.Done()
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		srv.Shutdown(c)
+	}()
+	p.log.Infof("ollama-proxy: https://%s -> %s, certificate sha256:%s, token required=%v", p.cfg.Listen, p.cfg.Upstream, p.fp[:16], p.cfg.requireToken())
+	if err := srv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+		p.log.Errorf("ollama-proxy: %v", err)
+	}
+}
+
+// proxyIdleTimeout: how long the proxy keeps an idle keep-alive connection open.
+const proxyIdleTimeout = 2 * time.Minute
+
+// server: the TLS server of the proxy. ReadHeaderTimeout bounds a slow request head and IdleTimeout an idle keep-alive
+// connection. No ReadTimeout and no WriteTimeout: both run for the whole request from its head on, so they would cut a
+// streamed answer that takes longer (model loading alone can take minutes), and net/http cancels the request when the read
+// deadline passes while the answer still streams.
+func (p *OllamaProxy) server(h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              p.cfg.Listen,
+		Handler:           h,
+		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{p.cert}, MinVersion: tls.VersionTLS12},
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       proxyIdleTimeout,
+	}
+}
+
+// handler: token check, then the tunnel's passthrough allowlist (ADR-0073, ADR-0190), then Ollama. The proxy forwards the
+// same inference, listing and version paths as the tunnel and nothing else, so model management (/api/pull, /api/delete,
+// /api/create, /api/push, blobs) is refused with 403 here too. The tunnel's routes (tunnel.routes) do not apply: they lead
+// to other local services, and the proxy only fronts Ollama.
+func (p *OllamaProxy) handler(up *url.URL) http.Handler {
 	rp := httputil.NewSingleHostReverseProxy(up)
 	rp.FlushInterval = -1 // Ollama streamt ndjson: jeden Chunk sofort weiterreichen
 	rp.Transport = &http.Transport{
@@ -140,11 +177,20 @@ func (p *OllamaProxy) Run(ctx context.Context) {
 		w.WriteHeader(http.StatusBadGateway)
 		fmt.Fprintf(w, `{"error":"ollama upstream: %s"}`, err.Error())
 	}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if p.cfg.requireToken() && (p.token == "" || r.Header.Get("X-Router-Token") != p.token) { // leerer Token = alles ablehnen, nie alles durchlassen
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p.cfg.requireToken() && !p.tokenMatches(r.Header.Get("X-Router-Token")) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"error":"unauthorized"}`))
+			return
+		}
+		// EscapedPath is the path the proxy sends on; compared exactly like the tunnel's, so "/api/%70ull" is refused too.
+		// The proxy fronts Ollama, so it checks Ollama's list: llama-server's model calls (ADR-0187) never pass it.
+		if path := r.URL.EscapedPath(); !passthroughAllows(upstreamOllama, r.Method, path) {
+			p.log.Warnf("ollama-proxy: %s %s refused - not an inference path the agent forwards (ADR-0073)", r.Method, path)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"error":{"reason":"path_not_allowed_on_node"}}`))
 			return
 		}
 		p.mu.Lock()
@@ -152,22 +198,12 @@ func (p *OllamaProxy) Run(ctx context.Context) {
 		p.mu.Unlock()
 		rp.ServeHTTP(w, r)
 	})
-	srv := &http.Server{
-		Addr:              p.cfg.Listen,
-		Handler:           handler,
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{p.cert}, MinVersion: tls.VersionTLS12},
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() {
-		<-ctx.Done()
-		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		srv.Shutdown(c)
-	}()
-	p.log.Infof("ollama-proxy: https://%s -> %s, certificate sha256:%s, token required=%v", p.cfg.Listen, p.cfg.Upstream, p.fp[:16], p.cfg.requireToken())
-	if err := srv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
-		p.log.Errorf("ollama-proxy: %v", err)
-	}
+}
+
+// tokenMatches compares the router token in constant time. An empty configured token matches nothing: refuse everything,
+// never let everything through.
+func (p *OllamaProxy) tokenMatches(got string) bool {
+	return p.token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(p.token)) == 1
 }
 
 type ProxyStatus struct {

@@ -246,7 +246,12 @@ needs no secrets of its own. No token, no firewall rule, no IP by hand.
   temperature, hot spot, GPU voltage and 16-pin connector power and voltage (all forwarded to the router state and as Home
   Assistant sensors). It also reports Ollama's state, running games and free main memory
   ([configuration.md](configuration.md#roles-and-tiers)).
-- Receives its configuration package through the tunnel after approval.
+- Receives its configuration package through the tunnel after approval: the heartbeat interval (applied only within 1 to
+  60 s), the node name and the MQTT broker access with the Home Assistant device. The MQTT settings that belong to the
+  node stay local (agent 0.44.1, ADR-0190): `mqtt.interval_s` (1 to 3600 s, default 30), `ollama_url` (an http(s) URL with
+  a host, default `http://127.0.0.1:11434`), `discovery_prefix`, `alias_model`, `stt_child`, `stt_fallback_port` and
+  `entity_language` come only from the agent's own configuration or the defaults, never from the router; `check-config`
+  refuses values outside these ranges, with or without a local `mqtt.host`.
 - Can run Ollama and further services as children (above).
 - Forwards to Ollama only what the router needs: `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings`,
   `/api/show`, `GET /api/tags`, `/api/ps`, `/api/version` and, for OpenAI-compatible servers, `POST /v1/chat/completions`,
@@ -256,7 +261,12 @@ needs no secrets of its own. No token, no firewall rule, no IP by hand.
   Ollama or the server, which run with the agent's service rights (agent 0.31.0, ADR-0073). Models are pulled on the node
   itself.
 - Optionally provides a TLS proxy in front of Ollama (`ollama_proxy`, port 11443, certificate pinned by fingerprint) for
-  routers that should access it directly without the tunnel.
+  routers that should access it directly without the tunnel. It requires the router token (`X-Router-Token`, compared in
+  constant time; otherwise 401) and, since agent 0.44.1 (ADR-0190), forwards the same paths as the tunnel does for an
+  Ollama upstream and nothing else: model management, blob uploads, llama-server's `/models/load` and `/models/unload`
+  (ADR-0187, tunnel only) and other methods get 403 `path_not_allowed_on_node`. The tunnel's `routes:` do
+  not apply to the proxy, which only fronts Ollama. Idle connections are closed after 2 minutes; a streamed answer has no
+  time limit.
 - **Guards the GPU** with a power limit, on by default ([reference.md](reference.md#gpu-guard)).
 
 ## Nodes without an NVIDIA GPU

@@ -213,6 +213,7 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 	t.mu.Lock()
 	t.conn, t.connected, t.since, t.lastErr = conn, true, time.Now(), ""
 	t.mu.Unlock()
+	defer t.endSession() // every way out from here: read error, revocation, shutdown
 	t.log.Infof("tunnel: connected to %s, status %s (node %s, fingerprint %s)", t.url, st.State, t.getNode(), t.id.Fingerprint()[:16])
 
 	// Heartbeat through the Tunnel
@@ -230,10 +231,6 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 	for {
 		mt, data, err := conn.ReadMessage()
 		if err != nil {
-			t.mu.Lock()
-			t.connected, t.conn = false, nil
-			t.mu.Unlock()
-			t.cancelAll()
 			return time.Since(start), fmt.Errorf("connection: %w", err)
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
@@ -296,10 +293,9 @@ func (t *Tunnel) applyStatus(m ctlMsg) {
 	}
 	var p *Provision
 	if len(m.Config) > 0 {
-		p = &Provision{}
-		if err := json.Unmarshal(m.Config, p); err != nil {
+		var err error
+		if p, err = decodeProvision(m.Config, t.log, "router"); err != nil {
 			t.log.Warnf("tunnel: configuration package unreadable: %v", err)
-			p = nil
 		}
 	}
 	t.mu.Lock()
@@ -309,7 +305,7 @@ func (t *Tunnel) applyStatus(m ctlMsg) {
 	if m.Node != "" {
 		t.nodeName = m.Node
 	}
-	if p != nil && p.HeartbeatIntervalS > 0 {
+	if p != nil && p.HeartbeatIntervalS > 0 { // decodeProvision kept it only within 1-60 s
 		t.hbEvery = time.Duration(p.HeartbeatIntervalS * float64(time.Second))
 		t.hb.SetInterval(t.hbEvery)
 	}
@@ -510,6 +506,15 @@ func (t *Tunnel) cancelStream(sid uint32) {
 	if c != nil {
 		c()
 	}
+}
+
+// endSession: the one cleanup for a connected session, however it ends: the tunnel no longer counts as connected and every
+// request it carried is cancelled, so no upstream call keeps running for a router that is gone or has revoked the node.
+func (t *Tunnel) endSession() {
+	t.mu.Lock()
+	t.connected, t.conn = false, nil
+	t.mu.Unlock()
+	t.cancelAll()
 }
 
 func (t *Tunnel) cancelAll() {

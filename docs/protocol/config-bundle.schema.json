@@ -1,13 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Configuration bundle (inside status and config messages)",
-  "description": "What an approved agent needs besides the router URL. The agent stores it (DPAPI-protected on Windows) so it starts with it when the router is unreachable. Sent only to approved identities, over the tunnel's TLS.",
+  "description": "What an approved agent needs besides the router URL. The agent stores it (DPAPI-protected on Windows) so it starts with it when the router is unreachable. Sent only to approved identities, over the tunnel's TLS. Since agent 0.44.1 (ADR-0190) the agent reads exactly the fields listed here and ignores any other, also in a bundle an older agent stored; a value out of range is dropped with a warning and the rest applies.",
   "type": "object",
   "properties": {
     "heartbeat_interval_s": {
       "type": "number",
       "minimum": 0,
-      "description": "Interval between heartbeats in seconds (router setting hb_interval_s). 0 or absent: the agent keeps its current interval (3 s at start).",
+      "maximum": 60,
+      "description": "Interval between heartbeats in seconds (router setting hb_interval_s). The agent applies 1 to 60; 0 or absent: it keeps its current interval (3 s at start). Since agent 0.44.1 it ignores any other value with a warning, on receipt and when it loads the stored bundle.",
       "x-since-router": "baseline"
     },
     "node": {
@@ -17,10 +18,10 @@
     },
     "mqtt": {
       "type": "object",
-      "description": "MQTT access for the agent's own Home Assistant entities. Present only when the router has MQTT configured and the node policy allows it.",
+      "description": "MQTT access for the agent's own Home Assistant entities. Present only when the router has MQTT configured and the node policy allows it. Since agent 0.44.1 (ADR-0190) the agent takes only these nine fields: the node-local settings (interval, Ollama URL, discovery prefix, alias model, STT child and port, entity language) come only from the agent's own configuration or its defaults, never from the router. Without a host, or with a port outside 1 to 65535, the agent ignores the block with a warning.",
       "x-since-router": "baseline",
       "properties": {
-        "host": {"type": "string", "description": "Broker host."},
+        "host": {"type": "string", "description": "Broker host (not empty)."},
         "port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "Broker port (8883 with TLS, else 1883, unless configured)."},
         "tls": {"type": "boolean", "description": "Connect with TLS."},
         "username": {"type": "string", "description": "Broker user."},

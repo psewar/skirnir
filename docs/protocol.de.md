@@ -53,7 +53,10 @@ des Knotens, Steuernachrichten und alle Inferenz-Anfragen als gemultiplexte Stre
    ([ADR-0009](adr/0009-agent-identity-by-key-and-operator-approval.md)).
 3. Der Router antwortet mit `{"t":"status","state":"pending"|"approved"|"revoked",...}`
    ([status](protocol/status.schema.json)). Mit `approved` kommt das [Konfigurationspaket](protocol/config-bundle.schema.json)
-   (Heartbeat-Intervall, Knotenname, MQTT-Zugang, falls eingerichtet).
+   (Heartbeat-Intervall, Knotenname, MQTT-Zugang, falls eingerichtet). Seit Agent 0.44.1 (ADR-0190) liest der Agent genau
+   die Felder dieses Schemas: ein Heartbeat-Intervall nur von 1 bis 60 s, einen MQTT-Block nur mit Host und einem Port von 1
+   bis 65535, und die MQTT-Einstellungen, die zum Knoten gehören (Intervall, Ollama-URL, Discovery-Präfix, Alias-Modell,
+   STT-Kind und -Port, Sprache der Entitäten), nie vom Router.
 
 Ablehnungen: Ein fehlerhaftes Hello oder eine falsche Signatur schließt die Verbindung mit Code 4001, ohne Status. Eine
 neue Identität jenseits der Registrierungsgrenzen (32 wartende Identitäten, 6 neue je Adresse in 5 Minuten, ADR-0041)
@@ -234,7 +237,8 @@ Schritt.
 - Der Router behandelt jede Agent-Nachricht als nicht vertrauenswürdige Eingabe: Größengrenzen, Typprüfungen, und ein
   fehlerhafter Heartbeat oder Bericht wird beantwortet oder verworfen, ohne den Tunnel zu beenden.
 - Der Agent behandelt den Router bei dem, was er ausführt, als nicht vertrauenswürdig: Durchreich-Liste, signierte
-  Agent-Updates, Ollama-Archive aus der eigenen Quelle des Agenten, abgelehnte Downgrades.
+  Agent-Updates, Ollama-Archive aus der eigenen Quelle des Agenten, abgelehnte Downgrades und nur die dokumentierten Felder
+  des Konfigurationspakets in ihren Bereichen (ADR-0190).
 - Konfigurationspaket und Update-Token sind Geheimnisse: Agenten dürfen sie nicht loggen.
 
 ## Einen Agenten prüfen

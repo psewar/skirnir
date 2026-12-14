@@ -2,66 +2,75 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "5a53adfcd68c2954383e784c9bd365c6cc4bceb0",
-  "change_digest": "86a70aba7a00e7c74ad78a4b7396403c46627a407f8a277e1bc7ad24ac36962e",
+  "base_sha": "0b7c42de1cbb80070ae33edbfb98ef09c9857574",
+  "change_digest": "fcae267f8bec5cfbd7c68a2d89d033fcf8f8211df014b6bbf0361f62bcadb5b0",
   "reviewed_paths": [
-    ".github/workflows/ci.yml",
     "CHANGELOG.md",
-    "README.de.md",
-    "README.md",
-    "design/responses-api.md",
-    "design/routing-algorithm.md",
-    "docs/adr/0189-the-router-speaks-a-stateless-subset-of-the-openai-responses-api.md",
+    "agent/README.md",
+    "agent/app.go",
+    "agent/config.example.yaml",
+    "agent/config.go",
+    "agent/config_test.go",
+    "agent/mqtt.go",
+    "agent/mqtt_hardening_test.go",
+    "agent/protocol_conformance_test.go",
+    "agent/provision.go",
+    "agent/provision_test.go",
+    "agent/proxy.go",
+    "agent/proxy_test.go",
+    "agent/tunnel.go",
+    "agent/tunnel_session_test.go",
+    "docs/adr/0190-the-agent-takes-only-what-the-router-sends-and-the-ollama-proxy-honours-the-passthrough-allowlist.md",
     "docs/adr/README.md",
-    "docs/clients.de.md",
-    "docs/clients.md",
-    "docs/reference.de.md",
-    "docs/reference.md",
+    "docs/install-agent.de.md",
+    "docs/install-agent.md",
+    "docs/protocol.de.md",
+    "docs/protocol.md",
+    "docs/protocol/config-bundle.schema.json",
     "docs/security/reviews/current.json",
+    "docs/security/risk-register.json",
     "docs/security/threat-model.de.md",
-    "docs/security/threat-model.md",
-    "router/config.example.yaml",
-    "router/skirnir_router/app.py",
-    "router/skirnir_router/common.py",
-    "router/skirnir_router/config.py",
-    "router/skirnir_router/responses_api.py",
-    "test/selftest_responses_api.py"
+    "docs/security/threat-model.md"
   ],
   "risk_ids": [
-    "TM-01",
-    "TM-15",
-    "TM-10"
+    "TM-14",
+    "TM-07"
   ],
   "boundaries": [
-    "B1"
+    "B3"
   ],
-  "summary": "Router 0.68.0 adds POST /v1/responses on the API port (B1; ADR-0189, proposed), off by default (router.responses.enabled, read at start, not UI-editable; when off the route is not registered and the /v1 catch-all answers 404 as before). Traced handle_responses: read_json (the router's body bound), then translate, which builds the native /api/chat body field by field from validated values only (model, messages, stream, options, tools, format, think, routing), so no unknown client field reaches a node; stateful features (previous_response_id, conversation, prompt, background, context_management), non-function tools and unknown input items or content parts are refused with fixed 400 messages and an error.code before routing, never with exception text (TM-15). The body then goes through proxy.route_request exactly like /v1/messages: the auth middleware (401), client grants, roles and concrete-model rights (403), admission, quotas, memory recall/retain rules (recalled facts stay behind the untrusted-data notice, TM-10), cloud and privacy classification, metrics and the journal (via=responses); the routing block is removed by request.parse as on the other paths. store is treated as false and nothing is persisted; /v1/responses/{rest} answers 404 after authentication. Stream errors expose only the reason code and node blockers openai_error already exposes. Images pass as base64 within the body limit, as on the Anthropic path. After merging origin/main (psewar/skirnir#270, #267, #269, #273, #268, #272 and #271: agent toolchain, request option checks, speech hardening, memory text checks, web UI tables, llama-server model loading, memory MCP endpoint) the changelog row is v0.74.0, ADR-0189 follows ADR-0188 without a gap, and the record is re-bound. Requests translated from /v1/responses go through proxy.route_request, so the option checks of #267 (non-number options answer 400) apply to them as to every other route.",
+  "summary": "Agent 0.44.1 fixes four findings of a static review of the agent's network surface (B3; ADR-0190, proposed). (1) The router's configuration bundle was decoded into MQTTCfg, so a compromised router (or a man in the middle of an http:// router URL) could set mqtt.interval_s to a value that makes time.NewTicker panic, or an unparsable mqtt.ollama_url whose NewRequest error was ignored (nil dereference); MQTT ran outside the module recover and provisioned.json is reloaded at start, so the agent crash-looped with its children. Now the bundle decodes into ProvisionMQTT with exactly the nine fields registry.provision_bundle sends; heartbeat_interval_s is kept only within 1..60 s on receipt and on load; an mqtt block without host or with a port outside 1..65535 is dropped; MQTT runs through runModule; the poller checks the request error, refuses redirects, reads at most 8 MiB and never builds a ticker outside 1..3600 s. (2) The same bundle let the router point the node's poller at any URL (SSRF, GET with chosen path and query) and probe a loopback port: the node-local keys now come only from the local configuration, which check-config validates. (3) ollama_proxy forwarded every method and path to Ollama (model pull/delete/create/push) behind a router-wide token compared with !=: it now applies the tunnel's passthroughAllows to the escaped path after the token check (403 path_not_allowed_on_node), compares the token with subtle.ConstantTimeCompare and sets IdleTimeout 2 min (no Read/WriteTimeout, which would cut streamed answers). (4) A revocation during a session left streams running and the health state connected: one deferred endSession now runs on every exit. The conformance test pins the bundle types to config-bundle.schema.json both ways; TM-14 (EN/DE) and the risk register are updated. After merging origin/main (psewar/skirnir#270, #267, #269, #273, #268, #272, #271 and #275) the agent version is 0.44.1 (after #272's 0.44.0) and the changelog row v0.74.1. #272 gave passthroughAllows a first argument, tunnel.upstream_api; the proxy passes upstreamOllama, so llama-server's POST /models/load and /models/unload, which #272 allows only through the tunnel of a llama-server node, are refused by the proxy (403, new rejected cases in TestProxyForwardsOnlyThePassthroughAllowlist). TM-14 in the threat model (EN/DE) keeps #272's llama-server sentence and this change's bundle sentence; the risk register lists both changes' tests.",
   "findings": [],
   "tests": [
     {
-      "command": "python test/selftest_responses_api.py",
+      "command": "cd agent && gofmt -l . && go vet ./... (also GOOS=windows, GOOS=linux) && go test -count=1 ./...",
       "result": "passed",
-      "evidence": "24 tests: text and tool-call round trips, streaming event order and sequence numbers, usage, refusals (stateful fields, tool types, malformed input), 401, 403 inference_disabled, ungranted role, concrete model without the models right, disabled = 404."
+      "evidence": "new provision_test.go, mqtt_hardening_test.go, proxy_test.go, tunnel_session_test.go and checks in config_test.go/protocol_conformance_test.go; each fails with its fix disabled (the MQTT recover case crashes the test binary)."
     },
     {
-      "command": "python test/selftest_anthropic_messages.py; selftest_openai_node.py; selftest_memory.py; selftest_config_load.py; selftest_browser.py and the other CI self-tests",
+      "command": "python test/selftest_protocol.py; python test/selftest_threat_review.py",
       "result": "passed",
-      "evidence": "0 failures."
+      "evidence": "22 OK; 26 OK."
     },
     {
       "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
       "result": "passed",
-      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; check_adr_index.py reports the gap before ADR-0189 while ADR-0186..0188 are in open pull requests."
+      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; check_adr_index.py reports the gap before ADR-0190 while ADR-0186..0189 are in open pull requests."
     },
     {
       "command": "python test/run_tests.py",
       "result": "passed",
       "evidence": "346 PASS, 0 failures."
+    },
+    {
+      "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./... (after merging origin/main)",
+      "result": "passed",
+      "evidence": "gofmt clean, vet clean on both platforms, go test ok on Windows; TestProxyForwardsOnlyThePassthroughAllowlist now also refuses POST /models/load, POST /models/unload, POST /models and DELETE /models through the proxy."
     }
   ],
   "limitations": [
-    "Wire format checked against the openai-python types and the Codex CLI source (commits in ADR-0189); no run of Codex or the SDK against a real router.",
-    "Codex sends a web_search tool unless web_search = \"disabled\"; it is refused (documented).",
-    "A managed-session commit failure after the terminal event leaves a gap in sequence numbers; a stream that ends without its final chunk sends response.failed while the relay records the outcome as ok."
+    "go test on Linux runs in CI only (compiled locally with GOOS=linux).",
+    "Not fixed here (low): no cap on concurrent tunnel requests in the agent; a plain http:// router URL is accepted outside Linux setup; the Ollama downgrade check passes when the installed version is unknown; peer strings are logged unthrottled with %v.",
+    "The router token stays router-wide for every node's ollama_proxy (TM-07); per-node tokens are a follow-up."
   ]
 }
