@@ -36,7 +36,11 @@ control messages and all inference requests as multiplexed streams.
 - Binary frames carry `type (1 byte) | stream id (4 bytes, big endian) | payload`.
 - The router pings every 20 s; the agent answers pongs and treats 90 s without any frame as a dead connection.
 - Size limits: the hello is at most 32 KiB; the router accepts frames up to 2 MiB (the Go agent sends response bodies in
-  pieces of at most 32 KiB); the Go agent accepts frames up to 64 MiB (a request body travels in one REQ frame).
+  pieces of at most 32 KiB); the Go agent accepts frames up to 64 MiB (a request body travels in one REQ frame). Since
+  agent 0.44.2 (ADR-0191) the Go agent carries at most 128 requests at a time whose REQ frames hold at most 256 MiB
+  together (`agent_max_requests`, `agent_max_held_request_bytes` in [`index.json`](protocol/index.json)).
+- The router URL is `https://`; since agent 0.44.2 (ADR-0192) the Go agent accepts `http://` (an unencrypted `ws://`
+  tunnel) only when its setting `router.allow_plain_http` states the reason.
 - Reconnect: the Go agent retries after 1, 2, 5, 10, then every 30 s, and every 5 minutes after `revoked`.
 
 ## Login
@@ -116,7 +120,11 @@ The agent decides itself what it forwards, so a compromised router cannot use th
   router mode llama-server loads and unloads single models on these calls. `/models` itself (download, delete) stays
   refused with any method, and for `ollama` and `openai` both paths are refused too.
 
-The agent's own refusals are a RESP with `403` or `405`, one DATA frame with
+- A REQ that would exceed the agent's request limit (above) gets `503` with the reason `request_limit_on_node` (agent
+  0.44.2, ADR-0191), without reaching the upstream. The router treats it like any `5xx` before the first byte and tries
+  the next candidate. The agent answers it before it reads the next frame.
+
+The agent's own refusals are a RESP with `403`, `405` or `503`, one DATA frame with
 [`{"error":{"reason":...}}`](protocol/node-refusal.schema.json) and END.
 
 ### Heartbeat

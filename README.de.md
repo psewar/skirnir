@@ -126,7 +126,8 @@ laden: `ollama pull qwen3:8b`. Den Agenten aus dem [Release](https://github.com/
   `https://<name>:11435`, Update-Schlüssel des Betreibers oder leer, Benutzer mit Steuerrecht für den Dienst).
 - Linux: `chmod +x skirnir-agent-<version>-linux-amd64 && sudo ./skirnir-agent-<version>-linux-amd64 setup --router https://<name>:11435`
 
-Der Knoten muss dem Zertifikat des Routers vertrauen (ein öffentliches oder eine private CA in `router.ca_file`).
+Der Knoten muss dem Zertifikat des Routers vertrauen (ein öffentliches oder eine private CA in `router.ca_file`); der Agent
+nimmt nur eine `https://`-Router-Adresse an (`http://` nur mit begründetem `router.allow_plain_http`, Agent 0.44.2).
 Einzelheiten: [docs/install-agent.de.md](docs/install-agent.de.md).
 
 **4. Knoten freigeben.** Er erscheint in der Web-UI unter *Knoten* als wartend. Auf dem Knoten `skirnir-agent identity`

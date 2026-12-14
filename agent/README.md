@@ -61,6 +61,12 @@ Router ruft Ollama hindurch auf (`tunnel.upstream`, Standard `http://127.0.0.1:1
 Zertifikat, keine feste IP; Reconnect mit Backoff 1-30 s; `/health` zeigt `tunnel`. Ein neuer Rechner braucht nur die Binary,
 die Config (node, router.url; optional secret_store fuer ein MQTT-Passwort aus dem Secret-Store) und `Install-Service.ps1`.
 
+Seit 0.44.2: `router.url` muss `https://` sein; `http://` nur mit `router.allow_plain_http: <Grund>`, bei jedem Start
+gemeldet (ADR-0192). Der Agent traegt hoechstens 128 Anfragen zugleich, deren Rahmen zusammen hoechstens 256 MiB belegen;
+weitere bekommen 503 `request_limit_on_node` und der Router nimmt den naechsten Knoten (ADR-0191, `refused_at_limit` in
+`/health`). Text vom Router steht im Log in Anfuehrungszeichen und gekuerzt, wiederholbare Zeilen hoechstens 10 je Art und
+Minute (ADR-0194).
+
 ### Tunnel-Routen (0.18.0, optional, Standard aus)
 
 `tunnel.routes` gibt einzelne Pfade statt an Ollama an einen anderen lokalen Dienst, z. B. den Reranker (`rerank-server/`)
@@ -276,7 +282,9 @@ SYSTEM-Profil). Der Router uebernimmt die Rolle des Updaters (`ollamaupdate.go`;
 2. Der Agent nimmt den Auftrag nur an, wenn Ollama sein Kind ist und `file` das Archiv fuer dieses System ist
    (`ollama-windows-amd64.zip`; Linux-Archive sind tar.zst und noch nicht unterstuetzt). Er holt `sha256sum.txt` von
    seiner **eigenen festen Quelle** (`ollama_update.source`, Standard GitHub-Releases von ollama/ollama) und vergleicht
-   mit dem Auftrag: der Router kann nur die Version waehlen, nicht den Code.
+   mit dem Auftrag: der Router kann nur die Version waehlen, nicht den Code. Eine aeltere Version als die installierte
+   lehnt er ab (Art `downgrade`), seit 0.44.2 auch jeden Auftrag, solange er die installierte Version nicht kennt (Art
+   `installed_unknown`, ADR-0193); beides nur mit `ollama_update.allow_downgrade: true`.
 3. Download (ca. 1,4 GB, Fortschritt im Heartbeat) in `<Programme>\.skirnir-ollama-update\`, SHA-256, entpacken (Zip-Slip
    abgefangen), `ollama --version` der entpackten Binary muss die Zielversion nennen. Vorher: dreifacher Archivplatz frei.
 4. Freigabe (0.15.0): bis hier laeuft Ollama unveraendert und bedient Anfragen. Der Agent meldet `ready` und wartet bis zu

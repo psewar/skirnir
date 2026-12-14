@@ -113,6 +113,10 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 		return f
 	}
 	a.tunnel = newTunnel(cfg.Router.URL, cfg.Tunnel.Upstream, a.id, a.hb, facts, log)
+	if cfg.Router.plainHTTP() { // accepted by validate only with a stated reason (ADR-0192); said at every start
+		log.Warnf("router.url %s is plain http (router.allow_plain_http: %q): the tunnel is not encrypted and the router not authenticated",
+			cfg.Router.URL, cfg.Router.AllowPlainHTTP)
+	}
 	// the passthrough allowlist depends on the upstream's kind (llama-server: /models/load and /models/unload, ADR-0187)
 	a.tunnel.upstreamAPI = cfg.Tunnel.UpstreamAPI
 	routerTLS, err := routerTLSConfig(cfg.Router.CAFile) // validated by loadConfig; checked again for the error value

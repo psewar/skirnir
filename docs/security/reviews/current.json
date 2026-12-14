@@ -2,60 +2,82 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "0b7c42de1cbb80070ae33edbfb98ef09c9857574",
-  "change_digest": "fcae267f8bec5cfbd7c68a2d89d033fcf8f8211df014b6bbf0361f62bcadb5b0",
+  "base_sha": "88c728043ed8f775b9d4175efae445c4b6a9a2df",
+  "change_digest": "2a08f56ebeb891f1ab801fcece5572d74587542ab7a876287d77087170afecbc",
   "reviewed_paths": [
+    ".github/workflows/ci.yml",
     "CHANGELOG.md",
+    "README.de.md",
+    "README.md",
     "agent/README.md",
     "agent/app.go",
     "agent/config.example.yaml",
     "agent/config.go",
-    "agent/config_test.go",
-    "agent/mqtt.go",
-    "agent/mqtt_hardening_test.go",
+    "agent/config_router_url_test.go",
+    "agent/heartbeat.go",
+    "agent/logging.go",
+    "agent/logging_peer_test.go",
+    "agent/ollamaupdate.go",
+    "agent/ollamaupdate_test.go",
+    "agent/ollamaupdate_unknown_test.go",
+    "agent/passthrough.go",
     "agent/protocol_conformance_test.go",
-    "agent/provision.go",
-    "agent/provision_test.go",
     "agent/proxy.go",
-    "agent/proxy_test.go",
+    "agent/setup_windows.go",
     "agent/tunnel.go",
-    "agent/tunnel_session_test.go",
-    "docs/adr/0190-the-agent-takes-only-what-the-router-sends-and-the-ollama-proxy-honours-the-passthrough-allowlist.md",
+    "agent/tunnel_limit_test.go",
+    "agent/updater.go",
+    "design/ollama-update.md",
+    "docs/adr/0191-the-agent-bounds-the-requests-it-carries-through-the-tunnel.md",
+    "docs/adr/0192-the-agent-refuses-a-plain-http-router-url-unless-a-reason-is-configured.md",
+    "docs/adr/0193-the-agent-refuses-an-ollama-update-when-it-does-not-know-the-installed-version.md",
+    "docs/adr/0194-the-agent-quotes-and-limits-log-lines-whose-cause-the-router-controls.md",
     "docs/adr/README.md",
     "docs/install-agent.de.md",
     "docs/install-agent.md",
+    "docs/operations.de.md",
+    "docs/operations.md",
     "docs/protocol.de.md",
     "docs/protocol.md",
-    "docs/protocol/config-bundle.schema.json",
+    "docs/protocol/heartbeat.schema.json",
+    "docs/protocol/index.json",
+    "docs/protocol/node-refusal.schema.json",
     "docs/security/reviews/current.json",
     "docs/security/risk-register.json",
     "docs/security/threat-model.de.md",
-    "docs/security/threat-model.md"
+    "docs/security/threat-model.md",
+    "docs/troubleshooting.de.md",
+    "docs/troubleshooting.md",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/poll.py",
+    "test/selftest_poll_node_faults.py"
   ],
   "risk_ids": [
     "TM-14",
     "TM-07"
   ],
   "boundaries": [
-    "B3"
+    "B3",
+    "B8",
+    "B9"
   ],
-  "summary": "Agent 0.44.1 fixes four findings of a static review of the agent's network surface (B3; ADR-0190, proposed). (1) The router's configuration bundle was decoded into MQTTCfg, so a compromised router (or a man in the middle of an http:// router URL) could set mqtt.interval_s to a value that makes time.NewTicker panic, or an unparsable mqtt.ollama_url whose NewRequest error was ignored (nil dereference); MQTT ran outside the module recover and provisioned.json is reloaded at start, so the agent crash-looped with its children. Now the bundle decodes into ProvisionMQTT with exactly the nine fields registry.provision_bundle sends; heartbeat_interval_s is kept only within 1..60 s on receipt and on load; an mqtt block without host or with a port outside 1..65535 is dropped; MQTT runs through runModule; the poller checks the request error, refuses redirects, reads at most 8 MiB and never builds a ticker outside 1..3600 s. (2) The same bundle let the router point the node's poller at any URL (SSRF, GET with chosen path and query) and probe a loopback port: the node-local keys now come only from the local configuration, which check-config validates. (3) ollama_proxy forwarded every method and path to Ollama (model pull/delete/create/push) behind a router-wide token compared with !=: it now applies the tunnel's passthroughAllows to the escaped path after the token check (403 path_not_allowed_on_node), compares the token with subtle.ConstantTimeCompare and sets IdleTimeout 2 min (no Read/WriteTimeout, which would cut streamed answers). (4) A revocation during a session left streams running and the health state connected: one deferred endSession now runs on every exit. The conformance test pins the bundle types to config-bundle.schema.json both ways; TM-14 (EN/DE) and the risk register are updated. After merging origin/main (psewar/skirnir#270, #267, #269, #273, #268, #272, #271 and #275) the agent version is 0.44.1 (after #272's 0.44.0) and the changelog row v0.74.1. #272 gave passthroughAllows a first argument, tunnel.upstream_api; the proxy passes upstreamOllama, so llama-server's POST /models/load and /models/unload, which #272 allows only through the tunnel of a llama-server node, are refused by the proxy (403, new rejected cases in TestProxyForwardsOnlyThePassthroughAllowlist). TM-14 in the threat model (EN/DE) keeps #272's llama-server sentence and this change's bundle sentence; the risk register lists both changes' tests.",
+  "summary": "Agent 0.44.2 and router 0.68.1 fix the remaining low findings of the static review of the agent's network surface (follow-up to psewar/skirnir#274). (1) B3/B9, ADR-0191: every REQ frame started its own handler holding its frame (up to the 64 MiB read limit) until the upstream answered, without a bound; the tunnel now admits at most 128 requests whose frames hold at most 256 MiB together and answers a further REQ in the read loop with RESP 503, one DATA {\"error\":{\"reason\":\"request_limit_on_node\"}} and END, without calling the upstream; release runs in a defer after handle; the router's _failed_before_first_byte moves a 5xx to the next candidate; the limits are in docs/protocol/index.json and node-refusal.schema.json lists the reason, the conformance test compares both. (2) B3, ADR-0192, TM-07: validate() accepted an http:// router URL (ws:// tunnel, unencrypted, router not authenticated); validateRouterURL now accepts only https:// with a host, http:// only with a non-blank router.allow_plain_http reason (warning at every start); ws://, wss://, opaque and host-less URLs are refused; the Windows setup asks for https:// only. Breaking for configurations with http://. (3) B8, ADR-0193: ollamaDowngradeRefusal let every order pass when the installed version was unknown (Ollama stopped, binary not probed per ADR-0085); it now refuses with the fixed kind installed_unknown unless allow_downgrade, reports downgrade/installed_unknown in UpdateReport.Kind via errors.Is, compares a pre-release by its release part and keeps the ADR-0054 rule for other non-release local builds. (4) B9, ADR-0194: peer-supplied strings (paths, methods, status messages, heartbeat states, update versions/files, bundle and update errors) were logged with %v/%s and unthrottled; they are now %q of peerText (clipped to 200 bytes on a rune boundary) and PeerInfof/PeerWarnf limit lines per fixed kind to 10 per minute with a withheld count; the kind is a constant at the call site, never peer text, so the gate table stays bounded. (5) B3: poll.NODE_FAULTS lacked RecursionError, so deeply nested node JSON raised past the poll; it now counts a miss. Traced: tunnel read loop, admit/release under smu, refuse() writes under wmu, the proxy.go refusal, heartbeat/updater/ollamaupdate log sites, config validate and check-config, setup_windows, the router's candidate handling, poll_node and its callers. Threat model (EN/DE) TM-14 and TM-07 and the risk register (controls, test_refs) are updated. No new findings.",
   "findings": [],
   "tests": [
     {
-      "command": "cd agent && gofmt -l . && go vet ./... (also GOOS=windows, GOOS=linux) && go test -count=1 ./...",
+      "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test -count=1 ./... (Windows, and Linux in a golang:1.27.4 container)",
       "result": "passed",
-      "evidence": "new provision_test.go, mqtt_hardening_test.go, proxy_test.go, tunnel_session_test.go and checks in config_test.go/protocol_conformance_test.go; each fails with its fix disabled (the MQTT recover case crashes the test binary)."
+      "evidence": "gofmt clean, vet clean for linux and windows, go test ok on both; the new tunnel_limit_test.go, config_router_url_test.go, ollamaupdate_unknown_test.go, logging_peer_test.go and the checks in protocol_conformance_test.go/ollamaupdate_test.go each fail with their fix disabled in a scratch copy (limit, plain http, unknown version, log limit, log quoting, refusal reasons)."
     },
     {
-      "command": "python test/selftest_protocol.py; python test/selftest_threat_review.py",
+      "command": "python test/selftest_poll_node_faults.py (Python 3.12 and 3.15)",
       "result": "passed",
-      "evidence": "22 OK; 26 OK."
+      "evidence": "fails without RecursionError in NODE_FAULTS (3 errors, 1 failure); passes with it on both versions."
     },
     {
-      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
+      "command": "every python test/tools command of all workflows (ruff, config check, ADR index, pinned references, locks, training data, control flow, self-tests incl. selftest_protocol and selftest_threat_review, SQLite integrations, review baseline)",
       "result": "passed",
-      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; check_adr_index.py reports the gap before ADR-0190 while ADR-0186..0189 are in open pull requests."
+      "evidence": "128 commands ok; check_neutral.py passes with the private site-term lists (it needs them locally)."
     },
     {
       "command": "python test/run_tests.py",
@@ -63,14 +85,16 @@
       "evidence": "346 PASS, 0 failures."
     },
     {
-      "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./... (after merging origin/main)",
+      "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private lists)",
       "result": "passed",
-      "evidence": "gofmt clean, vet clean on both platforms, go test ok on Windows; TestProxyForwardsOnlyThePassthroughAllowlist now also refuses POST /models/load, POST /models/unload, POST /models and DELETE /models through the proxy."
+      "evidence": "0 findings; files clean (branch commits checked again after committing)."
     }
   ],
   "limitations": [
-    "go test on Linux runs in CI only (compiled locally with GOOS=linux).",
-    "Not fixed here (low): no cap on concurrent tunnel requests in the agent; a plain http:// router URL is accepted outside Linux setup; the Ollama downgrade check passes when the installed version is unknown; peer strings are logged unthrottled with %v.",
-    "The router token stays router-wide for every node's ollama_proxy (TM-07); per-node tokens are a follow-up."
+    "A 503 request_limit_on_node answering a router poll of /api/tags is read by poll_node as an empty model list (the poll does not check the status); only at the agent's limit, and Go agents push their state so routine polls skip them. Low; follow-up.",
+    "A node's 503 counts a breaker failure on the router like any 5xx; an operator max_inflight above about 120 per node would meet the limit.",
+    "An installed non-release local build still lets any Ollama order pass (ADR-0054, unchanged).",
+    "The Python test fake agent does not implement the request limit; the router stores but does not act on the Ollama update kinds.",
+    "The end-to-end suite drives the Python fake agent, not the Go agent; the Go changes are covered by go test."
   ]
 }

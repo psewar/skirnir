@@ -564,6 +564,38 @@ func TestProtocolFrameCodesAndPassthroughMatchIndex(t *testing.T) {
 	if idx.Limits["ollama_resync_s"] != ollamaResync.Seconds() {
 		t.Errorf("ollama_resync_s: index %v, agent %v", idx.Limits["ollama_resync_s"], ollamaResync.Seconds())
 	}
+	for name, agentValue := range map[string]float64{ // ADR-0191
+		"agent_max_message_bytes":      tunnelMaxFrameBytes,
+		"agent_max_requests":           tunnelMaxRequests,
+		"agent_max_held_request_bytes": tunnelMaxHeldBytes,
+	} {
+		if v, ok := idx.Limits[name]; !ok || v != agentValue {
+			t.Errorf("%s: index %v, agent %v", name, v, agentValue)
+		}
+	}
+}
+
+// TestProtocolRefusalReasonsMatchTheSchema (ADR-0191): every reason the agent refuses a request with is in
+// node-refusal.schema.json, and the schema lists no reason the agent never sends.
+func TestProtocolRefusalReasonsMatchTheSchema(t *testing.T) {
+	s := loadProtocolSchemas(t)
+	root := s.root("node-refusal.schema.json")
+	var inSchema []string
+	for _, v := range root.Properties["error"].Properties["reason"].Enum {
+		inSchema = append(inSchema, v.(string))
+	}
+	inAgent := append([]string{}, refusalReasons...)
+	sort.Strings(inSchema)
+	sort.Strings(inAgent)
+	if !reflect.DeepEqual(inAgent, inSchema) {
+		t.Fatalf("the agent refuses with %v, the schema lists %v", inAgent, inSchema)
+	}
+	for _, reason := range refusalReasons {
+		v := map[string]any{"error": map[string]any{"reason": reason}}
+		if errs := s.validate("node-refusal.schema.json", root, v, "$"); len(errs) > 0 {
+			t.Errorf("refusal %q does not conform: %v", reason, errs)
+		}
+	}
 }
 
 // fakeRouter answers the agent's login like the router: challenge, then the given status, and hands over the hello.

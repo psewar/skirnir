@@ -218,6 +218,19 @@ router:
 
 (`setup --ca-file` on Linux writes it). `check-config` refuses an unreadable file or one without a PEM certificate.
 
+The router address must be `https://` with a host. Since agent 0.44.2 (ADR-0192) `check-config` and the start refuse
+`http://`: the tunnel would then run unencrypted, and anyone on the path could read prompts and answers and pose as the
+router. Both setups ask only for `https://`. For a router on loopback in a test, state the reason in the configuration;
+the agent accepts it and says so at every start:
+
+```yaml
+router:
+  url: http://127.0.0.1:11435
+  allow_plain_http: router on loopback for a local test
+```
+
+**Breaking for configurations with `http://`:** add `allow_plain_http` with the reason, or better switch to `https://`.
+
 ## Approving the node
 
 A new agent creates its Ed25519 key on first start, logs in and waits as *pending* in the web UI under *Nodes* (a counter on

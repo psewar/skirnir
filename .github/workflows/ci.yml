@@ -148,6 +148,7 @@ jobs:
       - run: python test/selftest_context_tiers.py
       - run: python test/selftest_node_assessment.py
       - run: python test/selftest_poll_yields_to_push.py
+      - run: python test/selftest_poll_node_faults.py
       - run: python test/selftest_cloud_reasoning.py
       - run: python test/selftest_reasoning_levels.py
       - run: python test/selftest_request_options.py

@@ -260,8 +260,8 @@ func setupWriteConfig(in *bufio.Reader, cfgPath string) error {
 	url := ""
 	for url == "" {
 		url = strings.TrimRight(ask(in, "Router address (e.g. https://router.example.net:11435)", ""), "/")
-		if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-			fmt.Println("  please include https://")
+		if !strings.HasPrefix(url, "https://") { // as setup on Linux; http:// only by hand with router.allow_plain_http (ADR-0192)
+			fmt.Println("  please give an https:// address")
 			url = ""
 		}
 	}

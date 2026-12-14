@@ -61,17 +61,37 @@ func methodListed(methods []string, method string) bool {
 	return false
 }
 
+// Reasons of the agent's own refusals (docs/protocol/node-refusal.schema.json). protocol_conformance_test.go compares
+// refusalReasons with the schema's list.
+const (
+	refusalPathNotAllowed   = "path_not_allowed_on_node" // 403: not on the passthrough allowlist (ADR-0073)
+	refusalMethodNotAllowed = "method_not_allowed"       // 405 with Allow: a configured route, another method
+	refusalRequestLimit     = "request_limit_on_node"    // 503: the tunnel's request limit is reached (ADR-0191)
+)
+
+var refusalReasons = []string{refusalPathNotAllowed, refusalMethodNotAllowed, refusalRequestLimit}
+
 // pathNotAllowed answers a refused passthrough request with 403 and the reason, like methodNotAllowed for routes.
 func (t *Tunnel) pathNotAllowed(conn *websocket.Conn, sid uint32, method, path string) {
 	if i := strings.IndexAny(path, "?#"); i >= 0 {
 		path = path[:i]
 	}
-	t.log.Warnf("tunnel: %s %s refused - not an inference path the agent forwards (ADR-0073)", method, path)
-	hb, _ := json.Marshal(map[string]any{"status": http.StatusForbidden, "headers": map[string]string{"Content-Type": "application/json"}})
+	t.log.PeerWarnf("path_refused", "tunnel: %q %q refused - not an inference path the agent forwards (ADR-0073)", peerText(method), peerText(path))
+	t.refuse(conn, sid, http.StatusForbidden, refusalPathNotAllowed, nil)
+}
+
+// refuse answers a request stream itself, without asking the upstream: a RESP with the status (and headers), one DATA
+// frame with {"error":{"reason":...}} and END (docs/protocol.md, "Request streams").
+func (t *Tunnel) refuse(conn *websocket.Conn, sid uint32, status int, reason string, headers map[string]string) {
+	h := map[string]string{"Content-Type": "application/json"}
+	for k, v := range headers {
+		h[k] = v
+	}
+	hb, _ := json.Marshal(map[string]any{"status": status, "headers": h})
 	if t.write(conn, tunResp, sid, hb) != nil {
 		return
 	}
-	b, _ := json.Marshal(map[string]any{"error": map[string]string{"reason": "path_not_allowed_on_node"}})
+	b, _ := json.Marshal(map[string]any{"error": map[string]string{"reason": reason}})
 	if t.write(conn, tunData, sid, b) != nil {
 		return
 	}

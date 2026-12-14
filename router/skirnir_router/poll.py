@@ -9,7 +9,8 @@ from aiohttp import ClientError, ClientTimeout, web
 from . import agentupdate, auth, grants, llama_server, nodes, ollamaupdate, openai_node, perf, posture, quiet, state
 from .common import GIB, log, read_json
 
-NODE_FAULTS = (ClientError, asyncio.TimeoutError, OSError, ValueError)   # Netz, Tunnel, Ollamas JSON (ValueError)
+# network, tunnel, the node's JSON (ValueError; RecursionError when nested deeper than the json module follows, router 0.68.1)
+NODE_FAULTS = (ClientError, asyncio.TimeoutError, OSError, ValueError, RecursionError)
 GAME_VIA_BEFORE_0_36 = "pfad"   # agents before 0.36.0 report a game found by its path as "pfad" (ADR-0103); remove once all are newer
 
 

@@ -163,6 +163,30 @@ type RouterCfg struct {
 	URL    string `yaml:"url"`
 	Token  string `yaml:"token"`   // only for the TLS front-end (ollama_proxy: X-Router-Token)
 	CAFile string `yaml:"ca_file"` // PEM with a private CA the router's certificate is issued by (ADR-0070); empty = system trust store
+	// AllowPlainHTTP (agent 0.44.2, ADR-0192): why url may be http://, e.g. "router on loopback for a local test". Empty =
+	// only https:// is accepted: over http:// the tunnel carries prompts, answers and the node's login unencrypted, and
+	// anyone on the path can pose as the router.
+	AllowPlainHTTP string `yaml:"allow_plain_http"`
+}
+
+// validateRouterURL (ADR-0192): router.url is https:// with a host; http:// only when router.allow_plain_http states why.
+func validateRouterURL(r RouterCfg) error {
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Opaque != "" || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Errorf("router.url: %q is not an https:// URL with a host (e.g. https://router.example.net:11435)", r.URL)
+	}
+	if u.Scheme == "http" && strings.TrimSpace(r.AllowPlainHTTP) == "" {
+		return fmt.Errorf("router.url: %q is plain http: the tunnel would carry prompts, answers and the node's login unencrypted, "+
+			"and anyone on the path could pose as the router. Use https:// (router.ca_file for a private CA), or state the reason "+
+			"in router.allow_plain_http", r.URL)
+	}
+	return nil
+}
+
+// plainHTTP: router.url is http:// (accepted only with router.allow_plain_http).
+func (r RouterCfg) plainHTTP() bool {
+	u, err := url.Parse(r.URL)
+	return err == nil && u.Scheme == "http"
 }
 
 // MQTTCfg is the local mqtt block (YAML) and the configuration the MQTT module runs with. The router's bundle is not
@@ -508,6 +532,9 @@ func (c *Config) validate() error {
 	}
 	if c.Router.URL == "" {
 		return fmt.Errorf("router.url missing")
+	}
+	if err := validateRouterURL(c.Router); err != nil {
+		return err
 	}
 	if _, err := routerTLSConfig(c.Router.CAFile); err != nil {
 		return err

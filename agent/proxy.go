@@ -187,10 +187,10 @@ func (p *OllamaProxy) handler(up *url.URL) http.Handler {
 		// EscapedPath is the path the proxy sends on; compared exactly like the tunnel's, so "/api/%70ull" is refused too.
 		// The proxy fronts Ollama, so it checks Ollama's list: llama-server's model calls (ADR-0187) never pass it.
 		if path := r.URL.EscapedPath(); !passthroughAllows(upstreamOllama, r.Method, path) {
-			p.log.Warnf("ollama-proxy: %s %s refused - not an inference path the agent forwards (ADR-0073)", r.Method, path)
+			p.log.PeerWarnf("proxy_path_refused", "ollama-proxy: %q %q refused - not an inference path the agent forwards (ADR-0073)", peerText(r.Method), peerText(path))
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte(`{"error":{"reason":"path_not_allowed_on_node"}}`))
+			w.Write([]byte(`{"error":{"reason":"` + refusalPathNotAllowed + `"}}`))
 			return
 		}
 		p.mu.Lock()

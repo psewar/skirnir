@@ -286,7 +286,11 @@ meldet er *ready*; der Router nimmt den Knoten aus dem Routing, wartet, bis kein
 antwortet. Während eines Updates wärmt der Router den Knoten nicht vor, danach einmal. Der Router wählt also nur die Version,
 nie den Code, und seit Agent 0.31.0 keine ältere: Ein Auftrag unter dem installierten Ollama (oder eine Vorabversion) wird
 abgelehnt, ausser die Konfiguration des Knotens setzt `ollama_update.allow_downgrade: true` für ein bewusstes Zurückgehen
-(ADR-0073). Vorerst nur Windows-Knoten; die Linux-Archive sind tar.zst.
+(ADR-0073). Seit Agent 0.44.2 (ADR-0193) gilt dasselbe, wenn der Agent die installierte Version nicht kennt (Ollama
+antwortet nicht, und sein Programm wird nicht gefragt, weil andere es ändern können): Der Auftrag wird mit der Art
+`installed_unknown` im Bericht abgelehnt. Ollama einmal starten, seinen Ordner nur für die Administratoren beschreibbar
+machen oder `allow_downgrade` setzen. Eine installierte Vorabversion (`0.14.0-rc2`) zählt nach ihrem Release-Teil.
+Vorerst nur Windows-Knoten; die Linux-Archive sind tar.zst.
 
 **Welches Ollama, und warum nicht** (Router 0.48.0, Agent 0.38.0, ADR-0158): Auf einem Knoten, dessen Upstream ein
 OpenAI-kompatibler Server mit Standby-Ollama ist (`tunnel.upstream_fallback`), aktualisiert der Agent das Standby-Kind; der
