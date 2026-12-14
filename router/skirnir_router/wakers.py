@@ -21,7 +21,7 @@ from typing import Protocol
 import aiohttp
 from yarl import URL
 
-from . import poll, state, wol
+from . import poll, problems, state, wol
 from .common import VERSION, log, normalize_mac
 from .outcome import Problem, failed
 from .waker_config import BUILTIN
@@ -135,6 +135,7 @@ async def wake(node):
         sent = waker if failed(waker) else await waker.wake(node)
         if failed(sent):
             log.warning("wake %s via %s: %s (%s)", node.name, node.waker, sent.message, sent.kind)
+            node.wake_failure = {"waker": node.waker or BUILTIN, "kind": sent.kind, "reason": sent.message}   # ADR-0200
             return False
         log.info("%s %s (%s)", "WOL" if waker.kind == BUILTIN else f"wake via {waker.name}", node.name, sent.detail)
         state.remember({"event": "wol", "node": node.name, "waker": waker.name})
@@ -145,6 +146,7 @@ async def wake(node):
             await poll.poll_node(node)
             if node.state != "offline":
                 log.info("node %s awake after %.0fs", node.name, time.time() - now)
+                node.wake_failure = None
                 return True
             if waker.repeat and time.time() - last_send >= state.CFG.wol_retry_s:
                 again = await waker.wake(node)
@@ -152,4 +154,13 @@ async def wake(node):
                     log.warning("wake %s via %s: repeat: %s (%s)", node.name, waker.name, again.message, again.kind)
                 last_send = time.time()
         log.warning("node %s did not wake within %.0fs", node.name, state.CFG.wol_wait_s)
+        node.wake_failure = {"waker": waker.name, "kind": "wake_timeout",
+                             "reason": f"not up within {state.CFG.wol_wait_s:.0f} s"}
         return False
+
+
+def wake_problems():
+    """Problem records (problems.py, ADR-0200): the last wake attempt of a node that is still offline failed (the signal
+    was not sent, or the node did not come up in time). Clears with a wake that works or once the node is online anyway."""
+    return [problems.make("node_wake_failed", node=n.name, waker=f["waker"], kind=f["kind"], reason=f["reason"])
+            for n in state.NODES.values() if (f := n.wake_failure) is not None and n.state == "offline"]

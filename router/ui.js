@@ -968,8 +968,9 @@ function problemTargets(p) {
   if (p.node) out.push([['node', p.node], t('Knoten {n}', { n: p.node })]);
   if (p.code === 'role_not_servable' && p.subject) out.push([['role', p.subject], t('Rolle {n}', { n: p.subject })]);
   if (/^(agent_update|ollama_)/.test(p.code)) out.push([['updates'], 'Updates']);
-  if (/^cloud_budget/.test(p.code)) out.push([['cloud'], 'Cloud']);
-  if (p.code === 'no_node_online') out.push([['nodes'], t('Knoten')]);
+  if (/^cloud_/.test(p.code)) out.push([['cloud'], 'Cloud']);   // budget, secrets_file (ADR-0200)
+  if (p.code === 'no_node_online' || /^node_register_/.test(p.code)) out.push([['nodes'], t('Knoten')]);
+  if (p.code === 'audit_log_not_writable' || /^deletion_journal_/.test(p.code)) out.push([['system'], 'System']);   // ADR-0200
   if (p.code === 'ram_spill' && p.subject) out.push([['model', p.subject], t('Modell {n}', { n: p.subject })]);
   return out;
 }

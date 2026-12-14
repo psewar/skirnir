@@ -33,8 +33,9 @@ from contextlib import asynccontextmanager
 from aiohttp import ClientTimeout
 
 from . import cost_keys, problems, reasoning, state
-from .common import DATA_CLASSES_DEFAULT, log, parse_tool_args, read_env_value
+from .common import DATA_CLASSES_DEFAULT, log, parse_tool_args, read_env_entry
 from .nodes import Breaker
+from .outcome import failed
 
 DEFAULT_HOSTS = {"api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"}
 SECRET_PATTERNS = [
@@ -77,6 +78,7 @@ class CloudTarget(Breaker):
         self.breaker_until = 0.0
         self.api_key = None
         self.key_source = None
+        self.secrets_problem = None   # ADR-0200: why the configured secrets_file gave no key (outcome.Problem), else None
 
     # --- Node-Schnittstelle ---
     def is_loaded(self, model):
@@ -126,7 +128,7 @@ def setup():
         t = state.CLOUD.get(name) or CloudTarget(name, spec)
         t.spec = spec
         t.models = {m for m, e in state.CFG.models.items() if (e or {}).get("cloud") == name}
-        t.api_key, t.key_source = _load_key(spec)
+        t.api_key, t.key_source, t.secrets_problem = _load_key(spec)
         new[name] = t
         log.info("cloud provider %s (%s, trust %s): %s, key %s, %d models, budget %s %s/month, data up to %s", name, spec["kind"],
                  spec.get("trust", "cloud"), "active" if spec.get("enabled", True) else "disabled",
@@ -139,21 +141,23 @@ def setup():
 
 
 def _load_key(spec):
+    """(key, source, secrets_problem): the key from the environment or the secrets_file, where it came from, and why a
+    configured secrets_file gave none because it is missing or unreadable (an outcome.Problem with kind `missing` or
+    `unreadable`, ADR-0200; None otherwise). read_env_entry is the file-system boundary, reports that as a value and
+    logs an unreadable file."""
     import os
     env = spec.get("api_key_env")
     if not env:
-        return None, None
+        return None, None, None
     if os.environ.get(env):
-        return os.environ[env], "env"
+        return os.environ[env], "env", None
     path = spec.get("secrets_file")
-    if path:
-        try:
-            v = read_env_value(path, env, strip_quotes=True)
-            if v:
-                return v, path
-        except OSError as e:  # exception-ok: file system; the file can vanish or lose permissions between check and read
-            log.warning("secrets_file %s: %s", path, e)
-    return None, None
+    if not path:
+        return None, None, None
+    v = read_env_entry(path, env, strip_quotes=True)
+    if failed(v):
+        return None, None, v
+    return (v, path, None) if v else (None, None, None)
 
 
 def target_for(tier):
@@ -391,6 +395,17 @@ def budget_problems():
         elif pct >= warn:
             probs.append(problems.make("cloud_budget_warning", subject=name, provider=name, spend=spend, budget=budget, percent=pct))
     return probs
+
+
+def key_problems():
+    """Problem records (ADR-0200): an enabled provider whose key is not in the environment and whose secrets_file exists
+    but cannot be read drops out as a tier. A missing file is not a problem: it is the state of a provider nobody set up
+    (the example configuration enables one with a secrets_file), and the cloud table already shows "no key". Read at
+    setup (start and every configuration reload), so the record goes once a reload reads the key."""
+    return [problems.make("cloud_secrets_file_unreadable", subject=name, provider=name, path=t.spec.get("secrets_file"),
+                          reason=t.secrets_problem.message)
+            for name, t in state.CLOUD.items()
+            if t.secrets_problem is not None and t.secrets_problem.kind == "unreadable" and t.spec.get("enabled", True)]
 
 
 # ---------------- Uebersetzung Ollama -> Anbieter -> Ollama ----------------

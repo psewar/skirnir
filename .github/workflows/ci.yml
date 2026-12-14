@@ -139,6 +139,7 @@ jobs:
         run: python test/selftest_speech_hardening.py
       - run: python test/selftest_slowness_signals.py
       - run: python test/selftest_problems.py
+      - run: python test/selftest_storage_problems.py
       - run: python test/selftest_openai_node.py
       - run: python test/selftest_openai_node_release.py
       - run: python test/selftest_openai_node_standby.py
