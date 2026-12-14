@@ -2,76 +2,26 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "1e3d5233009fda206f54c2ec7d85d70830171f47",
- "change_digest": "5d7425d4716575b0d003ad52281042c782832ddc96f1f92bfd2b8023fc73ebc5",
+ "base_sha": "00e760bca52ee2b80c9d1ad77d7d9490c71c9d06",
+ "change_digest": "d83e7a8ad12b92ab7643253e6c689f0b3eb27f8445dffa753fc0acec9802fb84",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "design/privacy-check.md",
-  "docs/adr/0204-the-privacy-classifier-keeps-one-long-lived-http-session.md",
-  "docs/adr/README.md",
-  "docs/security/reviews/current.json",
-  "docs/security/risk-register.json",
-  "docs/security/threat-model.de.md",
-  "docs/security/threat-model.md",
-  "router/skirnir_router/agentupdate.py",
-  "router/skirnir_router/app.py",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/ha.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/ollamaupdate.py",
-  "router/skirnir_router/ops.py",
-  "router/skirnir_router/poll.py",
-  "router/skirnir_router/privacy.py",
-  "router/skirnir_router/quality_gate.py",
-  "router/skirnir_router/quiet.py",
-  "router/skirnir_router/registry.py",
-  "router/skirnir_router/state.py",
-  "test/selftest_request_overhead.py",
-  "test/selftest_slowness_signals.py"
+  "docs/security/reviews/current.json"
  ],
- "risk_ids": [
-  "TM-05"
- ],
- "boundaries": [
-  "B6",
-  "B7"
- ],
- "summary": "Router 0.73.2 (ADR-0204). Cloud path (TM-05): privacy.classify, the classifier gate before a cloud tier, now uses one long-lived aiohttp session (privacy.TRANSPORT) instead of a session per call. Traced: privacy.check is the only caller; classify is called only for clients with privacy_check before a cloud tier; every failure returns (None, None) and check() then keeps the request local with by=classifier result=unavailable. The shared session carries no configuration (endpoint and timeout_s per call), uses DummyCookieJar (no cookies between checks of different clients), trust_env=False (no proxy from the environment, as aiohttp's default before) and no connection limit (one connection per in-flight check, as before); a missing, closed or foreign-loop session is replaced before use, so no RuntimeError reaches the request path; the API app's cleanup context closes it. Found in this review and fixed here: classify followed redirects (aiohttp's default for POST); a 307/308 from the classifier endpoint resent the checked text to the redirect target and the router used that host's verdict, so a redirect could carry personal text off the router host and pass it to a cloud tier. The call now sets allow_redirects=False and any redirect is no usable answer. Not security-relevant parts: the MQTT 'status changed' mark is a bool instead of a list that grew per event without a publisher (availability; static test that no router module touches MQTT_DIRTY outside state.py); the idempotency map is kept in timestamp order and pruned from the front with time.monotonic (TTL, IDEM_MAX=500 and replay unchanged; keys and their client binding unchanged). No change to authentication, grants, data classes, the control port, enrollment or the protocol.",
- "findings": [
-  {
-   "id": "TM-05",
-   "evidence": "privacy.classify called session.post(...) with aiohttp's default allow_redirects=True; the new test test_a_redirect_is_not_followed fails without the fix for 307 and 308: the redirect target received the checked text and its verdict (personal 0.0) was returned.",
-   "resolution": "allow_redirects=False in classify; any redirect (301, 302, 303, 307, 308) yields (None, None) and the target receives nothing (test/selftest_request_overhead.py). ADR-0204, threat model EN/DE and risk register TM-05 controls updated.",
-   "disposition": "fixed"
-  },
-  {
-   "id": "TM-05",
-   "evidence": "A long-lived session adds states a session per call never had: closed underneath a caller, bound to another event loop, outliving a reload of endpoint or timeout_s.",
-   "resolution": "ClassifierTransport.session() replaces a missing, closed or foreign-loop session before each call; endpoint and timeout are per call; tests cover a session closed underneath, a reload to another endpoint and the cleanup context.",
-   "disposition": "fixed"
-  }
- ],
+ "risk_ids": [],
+ "boundaries": [],
+ "summary": "Documentation only, release preparation for router 0.73.2 / agent 0.44.2 (tag v0.79.2): the changelog row v0.79.2 takes the table's link form, and the six rows v0.75.0 to v0.79.1 written as 'vX (unreleased)' say they are included in v0.79.2 and not released on their own, as the rows v0.70.1 to v0.74.2 do for v0.74.3. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only the public release URL of this repository.",
+ "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_request_overhead.py",
+   "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "18 tests: one session and one connection for two calls; error status, non-JSON, non-object, out-of-range values, missing threshold, late answer, unreachable endpoint and a session closed underneath yield (None, None) and privacy.check keeps the request local; a redirect (301/302/303/307/308) is not followed and the target receives nothing; reload to another endpoint reuses the session; cleanup context closes it and build_apps registers it; MQTT mark stays one bool over 20,000 events; idempotency replay, expiry, size bound and front-only pruning."
+   "evidence": "run after staging this record."
   },
   {
-   "command": "selftest_request_overhead.py against the code before the change",
+   "command": "python tools/check_neutral.py",
    "result": "passed",
-   "evidence": "with the router changes reverted 16 errors and 2 failures (only replay/expiry pass, as they should); with only allow_redirects reverted the redirect test fails for 307 and 308."
-  },
-  {
-   "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
-   "result": "passed",
-   "evidence": "Before merging main: 128 workflow commands: only check_adr_index.py (the expected gap ADR-0200 to ADR-0203 until the parallel pull requests are merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283 to #286: 130 workflow commands: only restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; check_adr_index.py passes; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346/346."
-  },
-  {
-   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
-   "result": "passed",
-   "evidence": "run after staging this record and after committing; files, commits and the PR text."
+   "evidence": "files and branch commits, with the private site term lists; run after committing."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -80,9 +30,6 @@
   }
  ],
  "limitations": [
-  "check_adr_index.py failed on this branch alone until ADR-0200 to ADR-0203 were merged; resolved by merging main after psewar/skirnir#283 to #286 (the merge also moved the ADR-0200 wake reset in poll.py onto mqtt_dirty()).",
-  "The classifier's quality (TM-05 next_action) is unchanged and not measured here; this change concerns only how the router talks to it.",
-  "A shared session is not tested under real concurrent load against decision-embed; the default service closes each connection, so behaviour there equals a session per call apart from the saved setup.",
-  "Accepted by design, not a register risk acceptance: With an endpoint that keeps connections alive, a POST sent on a connection the server is closing fails once and aiohttp does not retry it. Fails closed: that check keeps its request local with the configured refusal (ADR-0204 consequence). decision-embed answers HTTP/1.0 and closes each connection, so the default setup cannot hit it."
+  "Scope is the first cell of seven rows of CHANGELOG.md; nothing else was reviewed for this change."
  ]
 }
