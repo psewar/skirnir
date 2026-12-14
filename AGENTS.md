@@ -59,7 +59,8 @@ A pull request is complete when it contains, as far as they apply:
   `EDITABLE` in `router/skirnir_router/settings.py`. In both examples an optional key is a commented line with its
   default and a short explanation; `test/check_config_example.py` fails until every schema key appears in the router's
   (ADR-0203), `agent/config_example_test.go` (part of `go test ./...`) until every key of the agent's `Config` appears
-  in the agent's (ADR-0206). New options default to off or to the previous behaviour; an existing configuration must
+  in the agent's (ADR-0206), and `agent/config_example_defaults_test.go` until each commented switch shows its default
+  (ADR-0207). New options default to off or to the previous behaviour; an existing configuration must
   keep working without edits, or the change is marked breaking.
 - **Training data.** A change to a template or slot list in `decision-eval/build_dataset.py` or
   `decision-embed/privacy/build_dataset.py` regenerates the data and retrains the models trained on it in the same pull
@@ -76,7 +77,7 @@ timing-sensitive. Run what your change touches before pushing, and the end-to-en
 ruff check .                                                   # lint (ruff.toml)
 python router/router.py --check router/config.example.yaml --pure   # configuration schema
 python test/check_config_example.py                            # every schema key is in the example configuration (ADR-0203)
-(cd agent && go test -run 'ConfigExample|ConfigKeyWalk' .)     # every agent key is in agent/config.example.yaml (ADR-0206; in go test ./...)
+(cd agent && go test -run 'ConfigExample|ConfigKeyWalk' .)     # every agent key is in agent/config.example.yaml, switches show their default (ADR-0206/0207; in go test ./...)
 python test/check_adr_index.py                                 # ADR index is current
 python test/check_pinned_references.py                         # actions, tools and images pinned (ADR-0055)
 python tools/security/lock_requirements.py check               # Python locks consistent (ADR-0074)

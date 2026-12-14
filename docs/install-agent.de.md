@@ -386,4 +386,6 @@ Selbst-Update endet dann als fehlgeschlagener Auftrag, und die alte Binary läuf
 das Beispiel nicht setzt, steht als auskommentierte Zeile mit seiner Vorgabe und seiner Wirkung da (`# key: value   # ...`),
 im Block, zu dem er gehört. Die Tests des Agenten prüfen das (`agent/config_example_test.go`, Teil von `go test ./...` in
 der CI, [ADR-0206](adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md)); bewusst lassen
-sie keinen Schlüssel aus.
+sie keinen Schlüssel aus. Ein Schalter (`true`/`false`) zeigt den Wert, mit dem der Agent ohne den Schlüssel arbeitet,
+und sein Kommentar sagt, was der andere Wert bewirkt; auch das prüft `agent/config_example_defaults_test.go`
+([ADR-0207](adr/0207-the-agents-example-configuration-shows-each-switchs-default.md)).

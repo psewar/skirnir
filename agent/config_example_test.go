@@ -81,12 +81,13 @@ func withSeg(p []string, seg string) []string {
 // configKeyWalk collects the key paths of a configuration type (see the file comment).
 type configKeyWalk struct {
 	decoders map[reflect.Type]configDecoder
-	met      map[reflect.Type]bool // decoder types the walk reached
-	unlisted []string              // types with UnmarshalYAML that decoders does not list, with where they were met
+	met      map[reflect.Type]bool   // decoder types the walk reached
+	unlisted []string                // types with UnmarshalYAML that decoders does not list, with where they were met
+	leaves   map[string]reflect.Type // the Go type of each single-value key, by display path (as declared, pointers kept)
 }
 
 func newConfigKeyWalk(decoders map[reflect.Type]configDecoder) *configKeyWalk {
-	return &configKeyWalk{decoders: decoders, met: map[reflect.Type]bool{}}
+	return &configKeyWalk{decoders: decoders, met: map[reflect.Type]bool{}, leaves: map[string]reflect.Type{}}
 }
 
 func derefType(t reflect.Type) reflect.Type {
@@ -111,8 +112,10 @@ func (w *configKeyWalk) opaque(t reflect.Type, at []string) bool {
 
 // paths: the leaf key paths below prefix for a value of type t.
 func (w *configKeyWalk) paths(t reflect.Type, prefix []string) [][]string {
+	declared := t
 	t = derefType(t)
 	if w.opaque(t, prefix) {
+		w.leaves[displayPath(prefix)] = declared
 		return [][]string{prefix}
 	}
 	switch t.Kind() {
@@ -129,6 +132,7 @@ func (w *configKeyWalk) paths(t reflect.Type, prefix []string) [][]string {
 		}
 		return sub
 	}
+	w.leaves[displayPath(prefix)] = declared
 	return [][]string{prefix}
 }
 
@@ -250,12 +254,29 @@ func unquoteKey(k string) string {
 
 // commentedKeyPaths: the key paths of the commented keys of an example, by indentation (see the file comment).
 func commentedKeyPaths(text string) [][]string {
+	keys := commentedKeys(text)
+	out := make([][]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k.path)
+	}
+	return out
+}
+
+// commentedKey: a commented key of the example and the value its line shows (trailing comment removed; "" for a key
+// that opens a block).
+type commentedKey struct {
+	path  []string
+	value string
+}
+
+// commentedKeys: the commented keys of an example with their values, by indentation (see the file comment).
+func commentedKeys(text string) []commentedKey {
 	type open struct {
 		column    int
 		path      []string
 		commented bool
 	}
-	var out [][]string
+	var out []commentedKey
 	var stack []open // open keys above the current line
 	keep := func(ok func(open) bool) {
 		kept := stack[:0]
@@ -296,10 +317,24 @@ func commentedKeyPaths(text string) [][]string {
 		path := withSeg(parent(), unquoteKey(m[1]))
 		stack = append(stack, open{column, path, commented})
 		if commented {
-			out = append(out, path)
+			out = append(out, commentedKey{path, lineValue(content[len(m[0]):])})
 		}
 	}
 	return out
+}
+
+// lineValue: the value after a key, without a trailing comment (a '#' after white space) and surrounding space.
+func lineValue(rest string) string {
+	rest = strings.TrimSpace(rest)
+	if strings.HasPrefix(rest, "#") {
+		return ""
+	}
+	for i := 1; i < len(rest); i++ {
+		if rest[i] == '#' && (rest[i-1] == ' ' || rest[i-1] == '\t') {
+			return strings.TrimSpace(rest[:i])
+		}
+	}
+	return rest
 }
 
 // coversPath: the key path pattern (with "*" for any name) matches the example's path.
