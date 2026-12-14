@@ -5,9 +5,15 @@ import re
 
 from .outcome import failed, invalid
 
-SCOPE_FIELDS = ("data_class", "allow_cloud", "writers", "review", "reviewers", "review_expire_days", "review_max_held")
+SCOPE_FIELDS = ("data_class", "allow_cloud", "writers", "review", "reviewers", "review_expire_days", "review_max_held", "kind",
+                "skill_max_bytes", "skills_max")
 REVIEW_EXPIRE_DAYS = (14, 1, 365)     # default, minimum, maximum (ADR-0145)
 REVIEW_MAX_HELD = (100, 1, 10000)
+# ADR-0198: a scope of kind skills holds reviewed SKILL.md documents in the session store instead of a memory bank.
+KINDS = ("facts", "skills")
+SKILL_MAX_BYTES = (16384, 1024, 65536)
+SKILLS_MAX = (100, 1, 1000)
+SKILL_SETTINGS = ("skill_max_bytes", "skills_max")
 
 
 def name(value):
@@ -66,7 +72,32 @@ def parse_scopes(raw, classes):
             return invalid(f"memory_scopes.{alias}.review_expire_days must be an integer from 1 to 365")
         if max_held is None:
             return invalid(f"memory_scopes.{alias}.review_max_held must be an integer from 1 to 10000")
+        kind = spec.get("kind", "facts")
+        if kind not in KINDS:
+            return invalid(f"memory_scopes.{alias}.kind must be facts or skills")
+        skills = skill_settings(alias, spec, kind, review)
+        if failed(skills):
+            return skills
         result[alias] = {"data_class": spec["data_class"], "allow_cloud": spec.get("allow_cloud", False), "writers": writers,
                          "review": review, "reviewers": reviewers, "review_expire_days": expire_days,
-                         "review_max_held": max_held}
+                         "review_max_held": max_held, "kind": kind, **skills}
     return result
+
+
+def skill_settings(alias, spec, kind, review):
+    """ADR-0198: {skill_max_bytes, skills_max} of a skills scope, {} for a facts scope, or a Problem. Review is mandatory
+    for skills; allow_cloud would look like a permission although the router never sends a skill to any model."""
+    if kind != "skills":
+        if set(SKILL_SETTINGS) & set(spec):
+            return invalid(f"memory_scopes.{alias}: skill_max_bytes and skills_max need kind: skills")
+        return {}
+    if not review:
+        return invalid(f"memory_scopes.{alias}: kind skills needs review: true with reviewers (ADR-0198)")
+    if spec.get("allow_cloud", False):
+        return invalid(f"memory_scopes.{alias}: kind skills refuses allow_cloud: true; the router never sends a skill to a model")
+    max_bytes, max_skills = bounded(spec, "skill_max_bytes", SKILL_MAX_BYTES), bounded(spec, "skills_max", SKILLS_MAX)
+    if max_bytes is None:
+        return invalid(f"memory_scopes.{alias}.skill_max_bytes must be an integer from 1024 to 65536")
+    if max_skills is None:
+        return invalid(f"memory_scopes.{alias}.skills_max must be an integer from 1 to 1000")
+    return {"skill_max_bytes": max_bytes, "skills_max": max_skills}

@@ -318,6 +318,9 @@ Identität allein über die Quelladresse erreicht das Gedächtnis nie.
 | `memory_recall` | `query`, `project` (optional bei einem lesbaren Projekt oder einem `default_project`) | Recall wie `POST /v1/skirnir/memory/recall`, samt `recall_with` und demselben Byte-Budget. Eine erste Textzeile nennt den Zustand (`memory_state`, Fakten, `trimmed`, `limited_by`), eine zweite die Fakten hinter dem Hinweis auf nicht vertrauenswürdige Daten. |
 | `memory_retain` | `content`, `project` (optional bei einem) | Speichert einen Fakt in einem **privaten** Projekt, das der Client schreiben darf. |
 | `memory_share` | `content`, `project` (optional bei einem) | Schlägt eine verallgemeinerte Lehre für einen **gemeinsamen Scope** vor, der den Client als Schreiber nennt. Seine Beschreibung verlangt vom Modell, keine Person, keinen Host, keine Adresse und nichts Privates zu nennen, und sagt je Projekt, ob ein Prüfer freigibt. |
+| `skill_list` | `project` (optional bei einem), `offset` | Listet die **freigegebenen** Skills eines Skills-Projekts: Name, Beschreibung, Version, Vorschlagender und Freigebender, ohne Text. |
+| `skill_get` | `name`, `project` (optional bei einem) | Gibt ein freigegebenes `SKILL.md` wörtlich zurück, nach einer Herkunftszeile (Version, Digest, Vorschlagender, Freigebender) und dem Hinweis, dass die Freigabe keine Berechtigung erteilt. |
+| `skill_propose` | `content`, `project` (optional bei einem) | Schlägt ein ganzes `SKILL.md` für einen Skills-Scope vor, der den Client als Schreiber nennt; ein Prüfer muss es freigeben, bevor es jemand erhält. |
 
 Schreibzugriffe gehen über den Weg der REST-API: Inhaltsfilter, Outbox und Prüfwarteschlange. Sie werden als
 unbestätigte Assistentenausgabe gespeichert (`confirmed: false`, Quelle `mcp:<werkzeug>`); derselbe Text ist eine
@@ -326,6 +329,21 @@ Scopes freigibt, `POST /v1/skirnir/memory/review`) oder `Refused` mit festem Gru
 Prüfwerkzeuge: Die Freigabe bleibt bei einem Menschen (`tools/memory_review.py`). **Jeden gemeinsamen Scope, in den
 Agenten über MCP schreiben, auf `review: true` setzen**; der Posture-Bericht nennt einen gemeinsamen Scope mit Schreibern
 ohne Prüfung (`memory_mcp_unreviewed_scope`).
+
+**Gemeinsame Skills** (standardmäßig aus, Router 0.70.0). Ein Scope mit `kind: skills` enthält statt Fakten Abläufe im
+Agent-Skills-Format (`SKILL.md`: Front Matter mit `name` und `description`, dann Markdown-Anweisungen). Ein Client listet
+die freigegebenen Skills (`skill_list`) und lädt einen erst, wenn eine Aufgabe ihn braucht (`skill_get`), wie
+Agent-Skills-Clients es mit ihren eigenen Skill-Verzeichnissen tun. Ein Vorschlag (`skill_propose`) wartet, bis ein
+anderer Prüfer als sein Vorschlagender ihn freigibt; bis dahin erhält ihn kein anderer Client, und eine neuere Version
+ersetzt die veröffentlichte erst mit ihrer Freigabe. Der Router lehnt einen Vorschlag ab, den er nicht unverändert
+annehmen kann (CR-Zeilenenden, unsichtbare oder bidirektionale Zeichen, auch hinter YAML-Escapes, Werte ohne
+Anführungszeichen wie `n` oder `1e3`, die manche YAML-Parser als Wahrheitswert oder Zahl lesen, `allowed-tools`,
+unbekannte Front-Matter-Schlüssel, mehr als `skill_max_bytes`), statt ihn zu reparieren. Die Freigabe ist das Urteil eines Prüfers über genau diesen Text,
+keine Berechtigung: Ein Client bestätigt die Werkzeugaufrufe und Befehle, die ein Skill vorschlägt, wie bei jeder anderen
+Anweisung. Prüfer nutzen `tools/memory_review.py skills` und `skill-approve`. Einrichtung, REST-Aufrufe und Grenzen:
+[geprüfte gemeinsame Skills](../design/shared-memory-interoperability.de.md#geprüfte-gemeinsame-skills)
+([ADR-0198](adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md),
+[ADR-0199](adr/0199-a-proposed-skill-is-refused-never-repaired.md)).
 
 **Client-Konfiguration.** Die meisten MCP-Clients nehmen einen JSON-Eintrag wie diesen (Feldnamen je nach Client; das
 Token ist das eigene des Clients, aus dem Tab *Clients*):

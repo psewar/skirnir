@@ -93,3 +93,13 @@ anyone until a reviewer approves it ([ADR-0145](adr/0145-writes-into-a-shared-me
 `python tools/memory_review.py list --project <alias>` as a reviewer. A 429 on such a write means this writer already
 has `review_max_held` writes waiting in the scope; other writers are not affected. `/admin/context` shows the waiting
 writes per scope as `review_held`.
+
+Shared skills (`kind: skills`, [ADR-0198](adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md)) answer with a
+`kind` where the caller can act on it: 409 `proposal_open` (a proposal for this name already waits; withdraw it or let a
+reviewer decide), 409 `skills_full` (`skills_max` approved names), 429 `review_backlog_full` (this writer's
+`review_max_held` proposals wait), 403 `self_approval` (another reviewer must approve), 403 `published` (only a reviewer
+withdraws an approved skill), 409 `not_open` (already decided). A 400 or 413 names the rule a `SKILL.md` broke
+([ADR-0199](adr/0199-a-proposed-skill-is-refused-never-repaired.md)); fix the text and propose again, the router never
+repairs it. A skill that `skill_list` names under `withheld` no longer passes the content filter and is not served. A 403
+on recall, retain or a `memory_*` tool for a project bound to a skills scope is expected: a skills project serves only the
+skill calls, and a fact project never serves them.

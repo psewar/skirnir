@@ -188,6 +188,36 @@ MIGRATIONS = ((
         UPDATE outbox_totals SET jobs = jobs - 1 WHERE state = OLD.state;
         UPDATE outbox_totals SET jobs = jobs + 1 WHERE state = NEW.state;
     END""",
+), (
+    # PostgreSQL migration 8 (ADR-0198): the reviewed skills of skills scopes, one row per version.
+    """CREATE TABLE memory_skills (
+        id TEXT PRIMARY KEY,
+        scope_key TEXT NOT NULL,
+        shared_scope TEXT NOT NULL,
+        name TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK (version > 0),
+        state TEXT NOT NULL CHECK (state IN ('proposed', 'approved', 'rejected', 'expired', 'withdrawn', 'revoked',
+                                             'superseded')),
+        description TEXT,
+        body TEXT,
+        digest TEXT NOT NULL,
+        size INTEGER NOT NULL CHECK (size > 0),
+        proposer TEXT NOT NULL,
+        project TEXT NOT NULL,
+        approver TEXT,
+        approved_at INTEGER,
+        closed_by TEXT,
+        closed_at INTEGER,
+        expires_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK ((body IS NULL) = (state NOT IN ('proposed', 'approved')))
+    ) STRICT""",
+    "CREATE UNIQUE INDEX skills_approved ON memory_skills(scope_key, name) WHERE state = 'approved'",
+    "CREATE UNIQUE INDEX skills_open ON memory_skills(scope_key, name) WHERE state = 'proposed'",
+    "CREATE UNIQUE INDEX skills_published ON memory_skills(scope_key, name, version) WHERE approved_at IS NOT NULL",
+    "CREATE INDEX skills_proposer ON memory_skills(scope_key, proposer) WHERE state = 'proposed'",
+    "CREATE INDEX skills_deadline ON memory_skills(expires_at) WHERE expires_at IS NOT NULL",
 ),)
 
 
