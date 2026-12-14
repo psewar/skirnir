@@ -161,7 +161,8 @@ def skill_tools(grants):
             "description": ("List the approved skills of a skills project: name, description, version and who approved it. "
                             "Load a skill's instructions with skill_get only when a task needs them."),
             "inputSchema": {"type": "object", "properties": {
-                "project": project, "offset": {"type": "integer", "minimum": 0, "description": "skip this many skills"}},
+                "project": project, "offset": {"type": "integer", "minimum": 0, "maximum": memory_skills.OFFSET_MAX,
+                                               "description": "skip this many skills"}},
                 "required": [] if default is not None else ["project"], "additionalProperties": False},
             "annotations": {"readOnlyHint": True, "openWorldHint": False}}
         out["skill_get"] = {
@@ -185,8 +186,9 @@ def skill_tools(grants):
                             "lines '---' with name (lowercase letters, digits, hyphens) and description, then Markdown "
                             "instructions. A reviewer must approve it before other clients receive it; proposing an existing "
                             "name proposes its next version. Name no person, host, address, account or credential. Refused, "
-                            "never repaired: CR line ends, invisible or bidirectional characters, allowed-tools, other "
-                            "front matter keys than name, description, license, compatibility and metadata."),
+                            "never repaired: CR line ends, invisible or bidirectional characters (also as escapes), "
+                            "unquoted values such as y, no or 1e3 (quote them), allowed-tools, other front matter keys "
+                            "than name, description, license, compatibility and metadata."),
             "inputSchema": {"type": "object", "properties": {
                 "project": project_property(names, default, "skills project to propose to"),
                 "content": {"type": "string", "minLength": 1, "maxLength": largest,
@@ -301,8 +303,8 @@ async def skill_tool(request, service, grants, args, tool):
         return skill_refused(scope)
     if tool == "skill_list":
         offset = args.get("offset", 0)
-        if type(offset) is not int or offset < 0:
-            return result("Invalid arguments: offset must be a whole number of at least 0.", error=True)
+        if not memory_skills.valid_offset(offset):
+            return result(f"Invalid arguments: offset must be a whole number from 0 to {memory_skills.OFFSET_MAX}.", error=True)
         found = await memory_skills.listing(service, store, scope, memory_skills.PAGE_LIMIT, offset)
         if failed(found):
             return skill_refused(found)

@@ -336,8 +336,9 @@ die freigegebenen Skills (`skill_list`) und lädt einen erst, wenn eine Aufgabe 
 Agent-Skills-Clients es mit ihren eigenen Skill-Verzeichnissen tun. Ein Vorschlag (`skill_propose`) wartet, bis ein
 anderer Prüfer als sein Vorschlagender ihn freigibt; bis dahin erhält ihn kein anderer Client, und eine neuere Version
 ersetzt die veröffentlichte erst mit ihrer Freigabe. Der Router lehnt einen Vorschlag ab, den er nicht unverändert
-annehmen kann (CR-Zeilenenden, unsichtbare oder bidirektionale Zeichen, `allowed-tools`, unbekannte Front-Matter-Schlüssel,
-mehr als `skill_max_bytes`), statt ihn zu reparieren. Die Freigabe ist das Urteil eines Prüfers über genau diesen Text,
+annehmen kann (CR-Zeilenenden, unsichtbare oder bidirektionale Zeichen, auch hinter YAML-Escapes, Werte ohne
+Anführungszeichen wie `n` oder `1e3`, die manche YAML-Parser als Wahrheitswert oder Zahl lesen, `allowed-tools`,
+unbekannte Front-Matter-Schlüssel, mehr als `skill_max_bytes`), statt ihn zu reparieren. Die Freigabe ist das Urteil eines Prüfers über genau diesen Text,
 keine Berechtigung: Ein Client bestätigt die Werkzeugaufrufe und Befehle, die ein Skill vorschlägt, wie bei jeder anderen
 Anweisung. Prüfer nutzen `tools/memory_review.py skills` und `skill-approve`. Einrichtung, REST-Aufrufe und Grenzen:
 [geprüfte gemeinsame Skills](../design/shared-memory-interoperability.de.md#geprüfte-gemeinsame-skills)

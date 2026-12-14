@@ -55,7 +55,9 @@ the first rule it breaks (400; 413 for size; 403 for the content filter):
 * Line ends are LF. CR is refused, also as CRLF.
 * No character of the Unicode categories control (except LF and tab), format (`Cf`: zero-width, bidirectional, tag
   characters, soft hyphen, BOM), surrogate, private use or unassigned, and no line or paragraph separator (`Zl`, `Zp`).
-  The reason names the line.
+  Also none of the default-ignorable code points outside these categories (combining grapheme joiner, Hangul fillers,
+  Khmer inherent vowels, Mongolian and other variation selectors, which can carry arbitrary bytes behind a visible
+  character) and no blank Braille pattern. The reason names the line.
 * The memory content filter: no secrets, e-mail addresses, private network addresses (unless the proposer's grant has
   `allow_private_addresses`) or configured `deny_terms` (403, as for facts).
 
@@ -69,7 +71,10 @@ the first rule it breaks (400; 413 for size; 403 for the content filter):
 * Plain block YAML only: no anchors, aliases, tags, directives, further documents, flow collections or sequences.
   This is checked on PyYAML's token stream before the node tree is built, so nesting and expansion stay bounded.
 * A mapping of the keys below, each at most once; values are strings in YAML's own sense (`yes`, `12` or a date are not
-  strings and are refused):
+  strings and are refused). A plain (unquoted) value that another YAML 1.1 or 1.2 parser may read as a boolean, null or
+  number although PyYAML reads text (`y`, `n`, `1e3`, `0o17`) is refused too; quoted, it is accepted.
+* Every key and value is checked again as parsed: a double-quoted scalar decodes escapes (`‮`, `\x1b`,
+  `\U000E0041`), so the character rules above apply to the decoded value as well as to the raw text.
   * `name` (required): 1 to 64 characters, lowercase letters, digits and single hyphens, not at the start or end
     (specification). It is the skill's identity in the scope.
   * `description` (required): 1 to 1024 characters (specification).
@@ -91,8 +96,9 @@ the first rule it breaks (400; 413 for size; 403 for the content filter):
 * Good, because the common hiding techniques for instructions (invisible and bidirectional characters, tag-character
   smuggling, duplicate keys, YAML expansion) are refused before a reviewer sees anything.
 * Good, because a refusal says which rule failed; an agent can correct and propose again.
-* Bad, because valid skills from elsewhere may be refused: CRLF files, emoji sequences with a zero-width joiner,
-  characters newer than the router's Unicode tables, folded descriptions with tags, `allowed-tools`, bundled files.
+* Bad, because valid skills from elsewhere may be refused: CRLF files, emoji sequences with a zero-width joiner or a
+  variation selector (many emoji carry U+FE0F), characters newer than the router's Unicode tables, folded descriptions
+  with tags, unquoted values such as `n` or `1e3`, `allowed-tools`, bundled files.
 * Bad, because visible text can still instruct harm; only the reviewer stands between it and the readers.
 * Bad, because look-alike letters from other scripts (a Cyrillic `а` for a Latin `a`) are visible characters and pass;
   a reviewer can be misled by a command or domain that only looks familiar.
@@ -101,6 +107,7 @@ the first rule it breaks (400; 413 for size; 403 for the content filter):
 ### Confirmation
 
 `test/selftest_memory_skills.py` checks the accepted minimal and full skills and each refusal above: missing or
-unterminated front matter, CR, each character class, size limits, every key rule (duplicates, types, lengths, unknown
+unterminated front matter, CR, each character class and default-ignorable range, the same characters behind YAML
+escapes in values and keys, size limits, every key rule (duplicates, types, ambiguous plain values, lengths, unknown
 keys, `allowed-tools`), YAML anchors, aliases, tags and flow collections, an empty body, and the content filter through
-the HTTP API.
+the HTTP API. `tools/memory_review.py` shows any such character as `<U+XXXX>` instead of sending it to the terminal.

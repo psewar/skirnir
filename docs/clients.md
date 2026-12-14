@@ -323,7 +323,8 @@ names a shared scope with writers but without review (`memory_mcp_unreviewed_sco
 approved skills (`skill_list`) and loads one only when a task needs it (`skill_get`), as Agent Skills clients do with
 their own skills directories. A proposal (`skill_propose`) waits until a reviewer other than its proposer approves it;
 until then no other client receives it, and a newer version replaces the published one only once approved. The router
-refuses a proposal it cannot accept unchanged (CR line ends, invisible or bidirectional characters, `allowed-tools`,
+refuses a proposal it cannot accept unchanged (CR line ends, invisible or bidirectional characters, also behind YAML
+escapes, unquoted values such as `n` or `1e3` that some YAML parsers read as booleans or numbers, `allowed-tools`,
 unknown front matter keys, more than `skill_max_bytes`) instead of repairing it. Approval is a reviewer's judgement of
 exactly that text, not a permission: a client confirms the tool calls and commands a skill suggests as it does for any
 other instruction. Reviewers use `tools/memory_review.py skills` and `skill-approve`. Setup, REST calls and limits:

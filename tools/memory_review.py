@@ -29,6 +29,7 @@ import os
 import re
 import ssl
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -37,6 +38,7 @@ PREFIX = "/v1/skirnir/memory"
 PAGE = 50
 SHOW_PAGES = 200   # show looks through at most 10000 held writes, the largest review_max_held
 TIMEOUT_S = 30
+HIDDEN = frozenset(("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))   # as router skills.HIDDEN: never sent to the terminal as is
 IPV4 = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
 
 
@@ -93,6 +95,12 @@ def page(conf, project, limit, offset):
     return call(conf, "/review", {"project": project, "limit": limit, "offset": offset})
 
 
+def visible(text):
+    """Text for the terminal with every control, invisible or reordering character shown as <U+XXXX>. The router refuses
+    such characters in a skill (ADR-0199); this tool does not rely on that, so an escape sequence never acts."""
+    return "".join(c if c in "\n\t" or unicodedata.category(c) not in HIDDEN else f"<U+{ord(c):04X}>" for c in text)
+
+
 def skills(args, conf, out):
     """The skill commands (ADR-0198): open proposals, one proposal in full, and decisions."""
     if args.command == "skills":
@@ -102,8 +110,8 @@ def skills(args, conf, out):
         for item in answer["items"]:
             update = f" (replaces version {item['replaces']['version']})" if item.get("replaces") else ""
             description = " ".join(str(item.get("description") or "").split())
-            out.write(f"{item['id']}  {item['name']} version {item['version']}{update}  proposer={item['proposed_by']}  "
-                      f"expires={item['expires_at']}\n    {description[:160]}\n")
+            out.write(visible(f"{item['id']}  {item['name']} version {item['version']}{update}  proposer={item['proposed_by']}  "
+                              f"expires={item['expires_at']}\n    {description[:160]}\n"))
         out.write(f"{len(answer['items'])} proposal(s) on this page"
                   + (f", {len(answer['withheld'])} withheld by the content filter" if answer["withheld"] else "") + "\n")
         return 0
@@ -115,8 +123,9 @@ def skills(args, conf, out):
             found = [i for i in answer["items"] if i["id"] == args.skill]
             if found:
                 text = found[0].pop("content")
-                out.write(json.dumps(found[0], indent=1, ensure_ascii=False) + "\n----- SKILL.md as readers receive it -----\n")
-                out.write(text if text.endswith("\n") else text + "\n")
+                out.write(visible(json.dumps(found[0], indent=1, ensure_ascii=False)) + "\n----- SKILL.md as readers receive it"
+                          " (a hidden character would show as <U+XXXX>) -----\n")
+                out.write(visible(text if text.endswith("\n") else text + "\n"))
                 return 0
             if len(answer["items"]) + len(answer["withheld"]) < PAGE:
                 break

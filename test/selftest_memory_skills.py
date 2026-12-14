@@ -64,6 +64,10 @@ class ValidationTests(unittest.TestCase):
         parsed = skills.parse(full, 16384)
         self.assertFalse(failed(parsed), getattr(parsed, "message", parsed))
         self.assertEqual(parsed.description, "Write release notes from the changelog row.")
+        # A value other parsers could read as a boolean or number is accepted once quoted; visible escapes too.
+        parsed = skills.parse(skill(name='"y"', description='"Say \\"yes\\" in quotes:\\tthen go."'), 16384)
+        self.assertFalse(failed(parsed), getattr(parsed, "message", parsed))
+        self.assertEqual((parsed.name, parsed.description), ("y", 'Say "yes" in quotes:\tthen go.'))
 
     def test_every_rule_refuses_with_its_reason(self):
         cases = {
@@ -81,7 +85,7 @@ class ValidationTests(unittest.TestCase):
             "line separator": (skill(body="one" + chr(0x2028) + "two\n"), "U+2028"),
             "lone surrogate": (skill(body="half " + chr(0xD800) + "\n"), "valid Unicode"),
             "empty body": (skill(body="\n  \n"), "body is empty"),
-            "missing name": ("---\ndescription: y\n---\nbody\n", "needs name"),
+            "missing name": ("---\ndescription: Do it.\n---\nbody\n", "needs name"),
             "missing description": ("---\nname: x\n---\nbody\n", "needs description"),
             "uppercase name": (skill(name="Run-Checks"), "lowercase"),
             "leading hyphen": (skill(name="-run"), "lowercase"),
@@ -107,6 +111,27 @@ class ValidationTests(unittest.TestCase):
             "long compatibility": (skill(extra="compatibility: " + "c" * 501 + "\n"), "1 to 500"),
             "front matter too large": (skill(extra="license: " + "l" * 400 + "\n" + "".join(f"# {'c' * 70}\n" for _ in range(60))),
                                        "front matter exceeds"),
+            # The raw text passes the character rule, but a double-quoted scalar decodes its escapes (security review).
+            "escaped bidirectional override": (skill(description='"safe \\u202Eevil"'), "after YAML escapes (U+202E)"),
+            "escaped terminal escape": (skill(description='"x\\x1b[2Jy"'), "after YAML escapes (U+001B)"),
+            "escaped tag character": (skill(description='"a\\U000E0041b"'), "after YAML escapes (U+E0041)"),
+            "escaped line separator": (skill(description='"one\\Ltwo"'), "after YAML escapes (U+2028)"),
+            "escaped CR": (skill(description='"one\\rtwo"'), "after YAML escapes (U+000D)"),
+            "escaped NUL in metadata": (skill(extra='metadata:\n  k: "v\\x00"\n'), "metadata value contains"),
+            "escaped zero-width space in a key": (skill(extra='metadata:\n  "k\\u200b": v\n'), "metadata key contains"),
+            # Default-ignorable code points outside the refused categories.
+            "variation selector": (skill(body="ok " + chr(0xFE0F) + "\n"), "U+FE0F"),
+            "variation selector supplement": (skill(body="ok " + chr(0xE0100) + "\n"), "U+E0100"),
+            "combining grapheme joiner": (skill(description="x" + chr(0x34F) + "y"), "U+034F"),
+            "Hangul filler": (skill(description="x" + chr(0x3164) + "y"), "U+3164"),
+            "blank Braille pattern": (skill(body="gap " + chr(0x2800) + "\n"), "U+2800"),
+            # Plain values PyYAML reads as text but other YAML parsers as a boolean or number.
+            "name y": (skill(name="y"), "write it in quotes"),
+            "name 1e3": (skill(name="1e3"), "write it in quotes"),
+            "name 0o17": (skill(name="0o17"), "write it in quotes"),
+            "license n": (skill(extra="license: n\n"), "write it in quotes"),
+            "metadata value 1e3": (skill(extra="metadata:\n  build: 1e3\n"), "write it in quotes"),
+            "metadata key y": (skill(extra="metadata:\n  y: v\n"), "write it in quotes"),
         }
         for label, (text, reason) in cases.items():
             with self.subTest(case=label):
@@ -401,7 +426,7 @@ class SkillsHttpContract:
         self.assertEqual((row["state"], row["body"], row["description"], row["closed_by"]), ("withdrawn", None, None, "client-owned"))
         self.assertIsNotNone(row["approved_at"])   # kept, without text, as the record of what was served
         status, value = await self.decide(skill_id, "withdraw")
-        self.assertEqual((status, value["reason"]), (409, "not_open"))
+        self.assertEqual((status, value["error"]["kind"], value["state"]), (409, "not_open", "withdrawn"))
         # Its proposer withdraws its own open proposal; nothing older takes the name's place.
         status, value = await self.propose(skill(description="A second text."))
         self.assertEqual((status, value["version"]), (202, 2))
@@ -490,6 +515,42 @@ class SkillsHttpContract:
         status, refused = await self.propose(skill(name="third"))
         self.assertEqual((status, refused["error"]["kind"]), (409, "skills_full"))
         self.assertEqual((await self.propose(skill(name="first", description="An update is allowed.")))[0], 202)
+
+    async def test_races_deadlines_offsets_and_escapes_found_in_review(self):
+        # A proposer's withdraw that raced its approval: the store checks the proposer's narrower right under its lock.
+        skill_id = await self.published()
+        row = await self.row(skill_id)
+        raced = await self.real.skill_decide(UUID(skill_id), row["scope_key"], "withdraw", "client-a", 0, ("proposed",))
+        self.assertEqual((failed(raced), getattr(raced, "kind", None)), (True, "not_open"))
+        self.assertEqual(((await self.row(skill_id))["state"], (await self.get())[0]), ("approved", 200))
+        # A proposal past its review deadline is not approved, even before maintenance expired it.
+        status, value = await self.propose(skill(name="late"))
+        async with self.real.connection() as conn:
+            await conn.execute("UPDATE skirnir_sessions.memory_skills SET expires_at=clock_timestamp() WHERE id=$1", UUID(value["id"]))
+        status, refused = await self.decide(value["id"], "approve")
+        self.assertEqual((status, refused["error"]["kind"]), (409, "not_open"))
+        self.assertEqual(((await self.row(value["id"]))["state"], (await self.get("late"))[0]), ("proposed", 404))
+        # Offsets are bounded (a huge one overflowed SQLite's integer into a server error).
+        for path, token in (("/list", "client-reader"), ("/review", "client-owned")):
+            status, refused = await self.post(path, {"project": SKILLS, "offset": 10 ** 30}, token)
+            self.assertEqual((status, "offset 0..100000" in refused["error"]["reason"]), (400, True), path)
+        error, texts = await self.tool("skill_list", {"offset": 10 ** 30})
+        self.assertTrue(error)
+        self.assertIn("offset must be a whole number from 0 to 100000", texts[0])
+        # An escape in a double-quoted value is checked as the value it decodes to.
+        status, refused = await self.propose(skill(name="escaped", description='"safe \\u202Eevil"'))
+        self.assertEqual((status, "after YAML escapes (U+202E)" in refused["error"]["reason"]), (400, True))
+        # The review tool shows a hidden character instead of sending it to the terminal.
+        self.assertEqual(review_tool.visible("a" + chr(0x1B) + "[2Jb" + chr(0x202E) + "c\n\td"), "a<U+001B>[2Jb<U+202E>c\n\td")
+        # /admin/context counts skills while a skills scope exists, and asks the store nothing otherwise.
+        with patch.object(state.CFG, "session_store", SessionConfig(enabled=True)):
+            await context_ops.poll(self.client.server.app)
+            self.assertEqual(context_ops.snapshot()["skills"], {TEAM: {"proposed": 1, "approved": 1}})
+            state.CFG.memory_scopes = {}
+            with patch.object(self.real, "skill_counts", side_effect=AssertionError("asked without a skills scope")):
+                await context_ops.poll(self.client.server.app)
+            self.assertEqual(context_ops.snapshot()["skills"], {})
+        self.assertEqual(self.calls, [])
 
     async def test_a_proposal_survives_a_restart(self):
         status, value = await self.propose()

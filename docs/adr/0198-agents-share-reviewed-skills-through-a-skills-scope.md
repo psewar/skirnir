@@ -128,6 +128,9 @@ States: `proposed` → `approved` | `rejected` | `expired` | `withdrawn` | `revo
   withdrawn skill is no longer listed or served; nothing older takes its place silently.
 * `revoked`: at approval the proposer's write grant is checked again; a proposer that lost it meanwhile (for example
   removed from `writers`) gets `revoked`, nothing is published.
+* A proposal past its review deadline is not approved, also before maintenance marked it `expired` (409, `not_open`).
+  Every decision checks the version's state again under the store's lock, including the narrower right of a proposer
+  (only its open proposal), so a decision racing another one never acts on a state it was not allowed to act on.
 * Description and text are dropped when a version leaves `proposed` or `approved`; name, digest, size and provenance
   stay. A version that was never approved (rejected, expired, withdrawn as proposal, revoked) is deleted
   `review_expire_days` after it closed, so its proposer can still read the outcome. Approved, superseded and withdrawn
@@ -197,6 +200,13 @@ reader's own model runs in a cloud is outside the router's view: the operator de
   see ADR-0199.
 * Bad, because withdrawals are not journaled outside the database as deletions are (ADR-0076): restoring an older
   session store serves skills again that were withdrawn after the backup, until a reviewer withdraws them again.
+* Bad, because removing a skills scope or changing its data class or the namespace key leaves its rows unreachable:
+  no client can list, serve or withdraw them, and approved texts stay in the store until a database administrator
+  deletes them. Withdraw a scope's skills before removing or reclassifying it.
+* Bad, because a writer learns a little about the scope without read access: a proposal's answer carries its version
+  number (how many versions of the name were published) and `proposal_open` says that a name has an open proposal.
+* Bad, because roles follow client names, as everywhere in the router: a client removed and created again under the
+  same name is the proposer of the old client's versions.
 * Neutral, because one open proposal per name lets a writer hold a name until a reviewer decides or the proposal
   expires; a reviewer can reject it at once.
 

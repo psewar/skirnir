@@ -24,6 +24,16 @@ METADATA_KEY_MAX = 64
 # bidirectional overrides and isolates, tag characters, soft hyphen, BOM), surrogate, private use, unassigned, and the
 # line and paragraph separators some viewers break on and others do not.
 HIDDEN = frozenset(("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
+# Code points Unicode marks Default_Ignorable_Code_Point (DerivedCoreProperties.txt) outside the categories above, so
+# also invisible: combining grapheme joiner, Hangul fillers, Khmer inherent vowels, Mongolian variation selectors,
+# variation selectors (they can carry arbitrary bytes behind a visible character), plus the blank Braille pattern.
+INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180D), (0x180F, 0x180F),
+             (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF))
+# A plain (unquoted) scalar that a YAML 1.1 or 1.2 parser other than PyYAML may resolve to a boolean, null or number:
+# PyYAML reads `y`, `1e3` or `0o17` as text, go-yaml v2 reads `y` as true, YAML 1.2 parsers read `1e3` as a number.
+AMBIGUOUS = re.compile(r"y|n|yes|no|on|off|true|false|null|~|[-+]?(?:[0-9][0-9_]*|0o[0-7]+|0x[0-9a-f]+|0b[01]+)"
+                       r"|[-+]?(?:\.[0-9]+|[0-9][0-9_]*(?:\.[0-9_]*)?)(?:e[-+]?[0-9]+)?|[-+]?\.(?:inf|nan)"
+                       r"|[0-9]+(?::[0-5]?[0-9])+", re.IGNORECASE)
 STRING = "tag:yaml.org,2002:str"
 # Token types of the block YAML subset; anything else (anchors, aliases, tags, directives, further documents, flow
 # collections, sequences) is refused before the node tree is built.
@@ -74,15 +84,37 @@ def parse(content, max_bytes):
     return Skill(fields["name"], fields["description"], content, hashlib.sha256(data).hexdigest(), len(data))
 
 
+def hidden(char):
+    """True for a character a reviewer cannot see or that reorders text (LF and tab are visible layout)."""
+    if char in "\n\t":
+        return False
+    code = ord(char)
+    return unicodedata.category(char) in HIDDEN or any(low <= code <= high for low, high in INVISIBLE)
+
+
 def characters(content):
     """None, or a Problem for CR or a hidden character, naming its line."""
     for number, line in enumerate(content.split("\n"), 1):
         if "\r" in line:
             return invalid(f"skill line ends must be LF, not CR or CRLF (line {number})")
         for char in line:
-            if char != "\t" and unicodedata.category(char) in HIDDEN:
+            if hidden(char):
                 return invalid(f"skill contains a control, invisible, bidirectional, private-use or unassigned character "
                                f"(line {number}, U+{ord(char):04X})")
+    return None
+
+
+def decoded(node, where):
+    """None, or a Problem when a scalar's value as parsed breaks the character rule or is ambiguous between parsers.
+    A double-quoted scalar decodes escapes (\\u202E, \\x1b, \\U000E0041), so the raw text passing says nothing about
+    the value a reader's parser returns; the value is checked again here."""
+    for char in node.value:
+        if hidden(char) or char == "\r":
+            return invalid(f"skill {where} contains a control, invisible, bidirectional, private-use or unassigned "
+                           f"character after YAML escapes (U+{ord(char):04X})")
+    if node.style is None and AMBIGUOUS.fullmatch(node.value):
+        return invalid(f"skill {where} {node.value[:32]!r} reads as a boolean, number or null in some YAML parsers; "
+                       f"write it in quotes")
     return None
 
 
@@ -150,6 +182,8 @@ def mapping(node, where):
     for key_node, value_node in node.value:
         if not (isinstance(key_node, yaml.ScalarNode) and key_node.tag == STRING):
             return invalid(f"skill {where} keys must be strings")
+        if failed(problem := decoded(key_node, f"{where} key")):
+            return problem
         if key_node.value in seen:
             return invalid(f"skill {where} repeats the key {key_node.value[:64]!r}")
         seen.add(key_node.value)
@@ -158,10 +192,12 @@ def mapping(node, where):
 
 
 def scalar(node, key):
-    """The string value of a field within its length limit, or a Problem. YAML's own resolution decides: yes, 12 or a
-    date are no strings, as a client's parser would read them."""
+    """The string value of a field within its length limit, or a Problem. YAML's own resolution decides first (yes, 12
+    or a date are no strings); a plain value another parser could resolve differently must be quoted (decoded)."""
     if not (isinstance(node, yaml.ScalarNode) and node.tag == STRING):
         return invalid(f"skill {key} must be a string")
+    if failed(problem := decoded(node, key)):
+        return problem
     if not 1 <= len(node.value) <= LIMITS[key]:
         return invalid(f"skill {key} must have 1 to {LIMITS[key]} characters")
     return node.value
@@ -182,5 +218,7 @@ def metadata(node):
             return invalid(f"skill metadata keys must have 1 to {METADATA_KEY_MAX} characters")
         if not (isinstance(value, yaml.ScalarNode) and value.tag == STRING):
             return invalid("skill metadata values must be strings")
+        if failed(problem := decoded(value, "metadata value")):
+            return problem
         result[key] = value.value
     return result

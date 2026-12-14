@@ -158,7 +158,9 @@ sprechen, als MCP-Werkzeuge an, ohne eigenen REST-Code. Es ist eine zweite Tür 
   kommen in die Aufzählung von `memory_recall`, schreibbare private (mit `retention_enabled`) in die von
   `memory_retain`, schreibbare gemeinsame in die von `memory_share`. Ein Werkzeug ohne Projekt wird nicht gelistet; ein
   Aufruf ist dann ein unbekanntes Werkzeug (-32602). Beim Aufruf prüft `scope_for` den Grant erneut, ein zwischen
-  Auflisten und Aufruf entzogener Grant wird also abgelehnt.
+  Auflisten und Aufruf entzogener Grant wird also abgelehnt. Ein Projekt, das an einen Scope mit `kind: skills`
+  gebunden ist, kommt nur in `skill_list` und `skill_get` (lesen) und `skill_propose` (schreiben), nie in die
+  `memory_*`-Werkzeuge, und ein Fakten-Projekt nie in die Skill-Werkzeuge (ADR-0198).
 * **Gemeinsames Lernen.** Ein Agent ruft `memory_share` mit einer verallgemeinerten Lehre auf. In einem Scope mit
   `review: true` (und Schreibern, die keine Prüfer sind) wartet der Eintrag als `awaiting_review`; das Werkzeug meldet
   das mit der Operations-ID. Ein Prüfer gibt ihn über `POST /v1/skirnir/memory/review` frei, die Outbox liefert ihn aus,
@@ -225,7 +227,11 @@ router:
   Nachweis dessen, was ausgeliefert wurde (Name, Digest, Vorschlagender, Prüfer, Zeiten). Ein unentschiedener Vorschlag
   läuft nach `review_expire_days` ab.
 * **Grenzen.** `review_max_held` offene Vorschläge je Schreiber (429 `review_backlog_full`), `skills_max` freigegebene
-  Namen (409 `skills_full`), `skill_max_bytes` je Text (413).
+  Namen (409 `skills_full`), `skill_max_bytes` je Text (413), `offset` 0 bis 100000 bei jeder Auflistung. Ein Vorschlag
+  nach Ablauf seiner Frist wird nicht mehr freigegeben (409 `not_open`), auch bevor die Wartung ihn verfallen ließ.
+* **Wettläufe.** Jede Entscheidung prüft den Zustand der Version unter der Sperre des Stores erneut, auch das engere
+  Recht eines Vorschlagenden (nur sein offener Vorschlag): Zieht ein Vorschlagender zurück, während ein Prüfer freigibt,
+  bleibt die veröffentlichte Version bestehen.
 
 ```text
 Schreiber --POST /skills/propose--> skills.parse (ADR-0199) -> Inhaltsfilter -> memory_skills (Zustand proposed)
@@ -263,12 +269,15 @@ Grants sie erlauben. `skill_get` antwortet mit einer Herkunftszeile samt Hinweis
 zweitem Textteil. Prüfer nutzen `tools/memory_review.py` (`skills`, `skill-show`, `skill-approve`, `skill-reject`,
 `skill-withdraw`); es zeigt den Text genau so, wie Leser ihn bekommen.
 
-**Betrieb.** `/admin/context` zeigt `skills` (vorgeschlagen und freigegeben je Scope, nur Zahlen);
+**Betrieb.** `/admin/context` zeigt `skills` (vorgeschlagen und freigegeben je Scope, nur Zahlen, nur abgefragt, solange
+ein Skills-Scope eingerichtet ist);
 `skirnir_memory_events_total{operation="skill"}` zählt `proposed`, `approved`, `rejected`, `withdrawn`, `revoked`,
 `superseded`, `expired`, `deleted`, `listed`, `served`, `invalid` und `filtered`. Entscheidungen werden mit Prüfer,
 Vorschlagendem, Scope und Versions-ID protokolliert, ohne Name oder Text. Rückzüge werden nicht außerhalb der Datenbank
 protokolliert: Wird ein älterer Session Store zurückgespielt, liefert er Skills wieder aus, die nach der Sicherung
-zurückgezogen wurden; nach einer Wiederherstellung also erneut zurückziehen. Ein Rollback auf einen Router ohne
+zurückgezogen wurden; nach einer Wiederherstellung also erneut zurückziehen. Die Skills eines Scopes vor dem Entfernen
+oder vor dem Ändern seiner Datenklasse oder des Namespace-Schlüssels zurückziehen: Danach sind seine Zeilen über die API
+nicht mehr erreichbar und behalten freigegebene Texte, bis ein Datenbank-Administrator sie löscht. Ein Rollback auf einen Router ohne
 Migration 8 (PostgreSQL) oder 3 (SQLite) verweigert das neuere Schema, wie bei jeder Migration.
 
 Tests: `test/selftest_memory_skills.py` (Prüfung, Konfiguration, Migration, REST, MCP und das Prüfwerkzeug gegen SQLite

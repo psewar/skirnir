@@ -12,7 +12,7 @@ Methods return their result or a Problem (outcome.py).
 """
 from uuid import uuid4
 
-from .outcome import Problem, conflict, not_found
+from .outcome import Problem, not_found
 from .session_types import database, record
 
 SKILL_NOT_FOUND = not_found("skill not found")
@@ -20,7 +20,7 @@ PROPOSAL_OPEN = Problem(409, "a proposal for this skill name is already open in 
 SKILLS_FULL = Problem(409, "the skills scope already holds skills_max approved skills", "skills_full")
 # 429, not 503: retrying does not help until a reviewer decides; only this writer is refused, as in ADR-0145.
 BACKLOG_FULL = Problem(429, "proposals awaiting review reached review_max_held for this client", "review_backlog_full")
-NOT_OPEN = conflict("skill version is not in a state this decision applies to")
+NOT_OPEN = Problem(409, "skill version is not in a state this decision applies to", "not_open")
 # decision -> (states it applies to, new state)
 DECISIONS = {"approve": (("proposed",), "approved"), "reject": (("proposed",), "rejected"),
              "revoke": (("proposed",), "revoked"), "withdraw": (("proposed", "approved"), "withdrawn")}
@@ -105,19 +105,25 @@ class SkillStore:
             return [{**row, "replaces": current.get(row["name"])} for row in rows]
 
     @database
-    async def skill_decide(self, skill_id, key, decision, actor, max_skills):
+    async def skill_decide(self, skill_id, key, decision, actor, max_skills, allowed=None):
         """A decision on one version of this scope: approve (superseding the approved version of the same name), reject,
-        revoke (the proposer lost its right) or withdraw. {"row": the version after the change, "superseded": id or
-        None}; SKILL_NOT_FOUND for another scope, NOT_OPEN when the state does not allow it, SKILLS_FULL."""
+        revoke (the proposer lost its right) or withdraw. `allowed` narrows the states this caller may decide on (a
+        proposer withdraws only its open proposal); it is checked here, under the lock, because the caller's own check
+        ran on an earlier read. {"row": the version after the change, "superseded": id or None}; SKILL_NOT_FOUND for
+        another scope, NOT_OPEN when the state does not allow it (also a proposal past its review deadline that
+        maintenance has not expired yet), SKILLS_FULL."""
         if decision not in DECISIONS:
             raise ValueError("invalid skill decision")  # exception-ok: programming error (violated invariant)
         states, new = DECISIONS[decision]
         async with self.transaction() as (conn, tx):
             await conn.execute("SELECT pg_advisory_xact_lock(7365471202494)")
-            row = await conn.fetchrow(f"SELECT {SUMMARY} FROM skirnir_sessions.memory_skills WHERE id=$1 FOR UPDATE", skill_id)
+            row = await conn.fetchrow(f"""SELECT {SUMMARY},(state='proposed' AND expires_at<=clock_timestamp()) AS overdue
+                FROM skirnir_sessions.memory_skills WHERE id=$1 FOR UPDATE""", skill_id)
             if not row or row["scope_key"] != key:
                 return tx.reject(SKILL_NOT_FOUND)
-            if row["state"] not in states:
+            if row["state"] not in states or (allowed is not None and row["state"] not in allowed):
+                return tx.reject(NOT_OPEN)
+            if decision == "approve" and row["overdue"]:
                 return tx.reject(NOT_OPEN)
             superseded = None
             if decision == "approve":

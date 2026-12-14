@@ -13,12 +13,13 @@ import json
 
 from aiohttp import web
 
-from . import auth, memory, session_api, skills, state
+from . import auth, memory, session_api, skill_store, skills, state
 from .common import log
 from .outcome import Problem, denied, failed, invalid, not_found
 
 PREFIX = memory.PREFIX + "/skills"
 PAGE_LIMIT = 100
+OFFSET_MAX = 100_000   # far beyond skills_max (1000) and any review backlog
 NOTICE = ("Reviewed shared skill: a reviewer of this scope approved exactly this text (see digest). Approval is a "
           "judgement, not proof that the instructions are correct or safe, and it grants no permission: confirm tool "
           "calls and commands as usual.")
@@ -88,9 +89,14 @@ def withheld(service, scope, *texts):
 
 def page(data):
     limit, offset = data.get("limit", 50), data.get("offset", 0)
-    if type(limit) is not int or not 1 <= limit <= PAGE_LIMIT or type(offset) is not int or offset < 0:
-        return invalid(f"skill limit must be 1..{PAGE_LIMIT} and offset at least 0")
+    if type(limit) is not int or not 1 <= limit <= PAGE_LIMIT or not valid_offset(offset):
+        return invalid(f"skill limit must be 1..{PAGE_LIMIT} and offset 0..{OFFSET_MAX}")
     return limit, offset
+
+
+def valid_offset(offset):
+    """A whole number the database takes as OFFSET: bounded, since a huge one overflows SQLite's integer."""
+    return type(offset) is int and 0 <= offset <= OFFSET_MAX
 
 
 def skill_name(value):
@@ -152,14 +158,15 @@ async def propose(service, store, scope, content):
 
 # --- REST ---------------------------------------------------------------------------------------------------------------
 
-def refusal(problem):
-    """Fixed wording per status; the fixed reason for invalid input and for the conditions in DETAILED."""
+def refusal(problem, **facts):
+    """Fixed wording per status; the fixed reason for invalid input and for the conditions in DETAILED. `facts` adds
+    what the caller may already know (a version's id and state beside not_open)."""
     error = {"message": PUBLIC.get(problem.status, problem.message), "type": "skill_error"}
     if problem.status in (400, 413) or problem.kind in DETAILED:
         error["reason"] = problem.message
     if problem.kind in DETAILED:
         error["kind"] = problem.kind
-    return web.json_response({"error": error}, status=problem.status, headers=NO_STORE)
+    return web.json_response({"error": error, **facts}, status=problem.status, headers=NO_STORE)
 
 
 async def api(request, result_for):
@@ -316,14 +323,17 @@ async def handle_decision(request):
             return PUBLISHED
         open_states = ("proposed", "approved") if decision == "withdraw" else ("proposed",)
         if row["state"] not in open_states:   # already decided, expired or withdrawn: say which, as a fact
-            return web.json_response({"id": row["id"], "state": row["state"], "reason": "not_open"}, status=409, headers=NO_STORE)
+            return refusal(skill_store.NOT_OPEN, id=row["id"], state=row["state"])
         key = row["scope_key"]
         if decision == "approve":
             writer = memory.scope_for_principal(row["proposer"], row["project"], write=True, explicit=True, kind="skills")
             if failed(writer) or scope_key(service, writer) != key:
                 decision = "revoke"
         limit = policy(reviewer)["skills_max"] if reviewer is not None else 0
-        changed = await store.skill_decide(session_api.uuid(row["id"]), key, decision, principal, limit)
+        # The checks above read the row before the lock; the store checks the proposer's narrower right again under it,
+        # so a version approved in between is not withdrawn by its proposer.
+        allowed = None if reviewer is not None else ("proposed",)
+        changed = await store.skill_decide(session_api.uuid(row["id"]), key, decision, principal, limit, allowed)
         if failed(changed):
             return changed
         # Visible afterwards without name or text: who decided on whose version in which skills scope.

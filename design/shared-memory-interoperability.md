@@ -275,12 +275,15 @@ MCP client --POST /v1/skirnir/mcp--> client_auth_middleware (identity, rate, con
        memory_retain -> private project  -+
        memory_share  -> shared scope, writer -+-> memory.scope_for(write) -> memory.admit -> MemoryService.submit
                                                   (content filter, outbox, review queue: awaiting_review)
+       skill_list | skill_get | skill_propose -> memory_skills (kind: skills only; see "Reviewed shared skills")
 ```
 
 * **Grants.** `grants_of` asks `memory.scope_for_principal` for every project in the client's grants: readable
   projects go into `memory_recall`'s enum, writable private ones (with `retention_enabled`) into `memory_retain`'s,
   writable shared ones into `memory_share`'s. A tool with no project is not listed, and calling it is an unknown tool
   (-32602). The grant is checked again on the call (`scope_for`), so a revocation between listing and calling refuses.
+  A project bound to a `kind: skills` scope goes only into `skill_list` and `skill_get` (read) and `skill_propose`
+  (write), never into the `memory_*` tools, and a fact project never into the skill tools (ADR-0198).
 * **The shared-learning loop.** An agent calls `memory_share` with a generalised lesson. In a scope with
   `review: true` (and writers that are not reviewers) the write waits as `awaiting_review`; the tool says so with the
   operation id. A reviewer approves it through `POST /v1/skirnir/memory/review`, the outbox delivers it, and every
@@ -340,7 +343,11 @@ router:
   and withdrawn published versions stay without text as the record of what was served (name, digest, proposer,
   approver, times). An undecided proposal expires after `review_expire_days`.
 * **Bounds.** `review_max_held` open proposals per writer (429 `review_backlog_full`), `skills_max` approved names (409
-  `skills_full`), `skill_max_bytes` per text (413).
+  `skills_full`), `skill_max_bytes` per text (413), `offset` 0 to 100000 on every listing. A proposal past its deadline
+  is no longer approved (409 `not_open`), also before maintenance expired it.
+* **Races.** Every decision checks the version's state again under the store's lock, including a proposer's narrower
+  right (its open proposal only): a proposer's withdraw that races a reviewer's approval does not remove the published
+  version.
 
 ```text
 writer --POST /skills/propose--> skills.parse (ADR-0199) -> content filter -> memory_skills (state proposed)
@@ -376,11 +383,14 @@ grants allow them. `skill_get` answers with a provenance line plus the notice, a
 text item. Reviewers use `tools/memory_review.py` (`skills`, `skill-show`, `skill-approve`, `skill-reject`,
 `skill-withdraw`), which prints the text exactly as readers will receive it.
 
-**Operations.** `/admin/context` shows `skills` (proposed and approved per scope, counts only);
+**Operations.** `/admin/context` shows `skills` (proposed and approved per scope, counts only, asked only while a
+skills scope is configured);
 `skirnir_memory_events_total{operation="skill"}` counts `proposed`, `approved`, `rejected`, `withdrawn`, `revoked`,
 `superseded`, `expired`, `deleted`, `listed`, `served`, `invalid` and `filtered`. Decisions are logged with reviewer,
 proposer, scope and version id, without name or text. Withdrawals are not journaled outside the database: restoring an
 older session store serves skills again that were withdrawn after the backup, so withdraw them again after a restore.
+Withdraw a scope's skills before removing it or changing its data class or the namespace key: afterwards its rows are
+unreachable through the API and keep approved texts until a database administrator deletes them.
 A rollback to a router without migration 8 (PostgreSQL) or 3 (SQLite) refuses the newer schema, as every migration does.
 
 Tests: `test/selftest_memory_skills.py` (validation, configuration, migration, REST, MCP and the review tool against
