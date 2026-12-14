@@ -33,6 +33,7 @@ RETENTION_OFF = denied("retention is disabled or policy changed")
 FILTERED = denied("retention content rejected by sensitive-data filter")
 QUEUE_FULL = unavailable("memory retention queue full")
 MEMORY_UNAVAILABLE = unavailable("memory unavailable")
+KIND_MISMATCH = denied("memory scope not granted for this kind of use (facts or skills)")
 # Client-facing wording per status for the memory REST API and for inference requests (prepare).
 PUBLIC = {400: "invalid memory request", 403: "memory access or content policy denied", 409: "event_id conflict",
           413: "memory request exceeds limit", 503: "memory unavailable; retain may be retried with the same event_id"}
@@ -77,14 +78,17 @@ def principal_of(request):
     return principal
 
 
-def scope_for(request, project, *, read=False, write=False, explicit=False):
+def scope_for(request, project, *, read=False, write=False, explicit=False, kind="facts"):
     principal = principal_of(request)
     if failed(principal):
         return principal
-    return scope_for_principal(principal, project, read=read, write=write, explicit=explicit)
+    return scope_for_principal(principal, project, read=read, write=write, explicit=explicit, kind=kind)
 
 
-def scope_for_principal(principal, project, *, read=False, write=False, explicit=False):
+def scope_for_principal(principal, project, *, read=False, write=False, explicit=False, kind="facts"):
+    """The Scope this client's grant yields for `project`, or a Problem. `kind` is what the caller works with: "facts"
+    (every memory bank path, the default) or "skills" (memory_skills.py, ADR-0198). A project bound to a scope of the
+    other kind is refused here, so no fact path can reach a skills scope and no skills path a bank."""
     spec = (auth.client_auth_cfg().get("clients") or {}).get(principal) or {}
     policy = spec.get("memory") or {}
     grant = (policy.get("projects") or {}).get(project)
@@ -99,6 +103,8 @@ def scope_for_principal(principal, project, *, read=False, write=False, explicit
     shared_policy = getattr(state.CFG, "memory_scopes", {}).get(shared) if shared else None
     if shared and (not shared_policy or shared_policy["data_class"] != grant["data_class"]):
         return denied("shared scope unavailable or classification changed")
+    if (shared_policy.get("kind", "facts") if shared else "facts") != kind:
+        return KIND_MISMATCH
     if write and shared and principal not in shared_policy.get("writers", ()):
         # ADR-0060: loading already refuses such a grant; checked again so a live policy can never widen it
         return denied("client is not a writer of this shared memory scope")
@@ -568,6 +574,8 @@ def register(app):
     register(app)
     from . import memory_review   # ADR-0145: reviewers list, approve and reject held writes into a shared scope
     memory_review.register(app)
+    from . import memory_skills   # ADR-0198: reviewed skills of a skills scope (session store, not a bank)
+    memory_skills.register(app)
     from . import memory_mcp   # ADR-0188: the same operations as MCP tools (hindsight.mcp_enabled, off -> 404)
     memory_mcp.register(app)
 

@@ -307,6 +307,9 @@ alone never reaches memory.
 | `memory_recall` | `query`, `project` (optional with one readable project or a `default_project`) | Recall as `POST /v1/skirnir/memory/recall`, including `recall_with` and the same byte budget. A first text line gives the state (`memory_state`, facts, `trimmed`, `limited_by`), a second the facts behind the untrusted-data notice. |
 | `memory_retain` | `content`, `project` (optional with one) | Stores a fact in a **private** project the client may write. |
 | `memory_share` | `content`, `project` (optional with one) | Proposes a generalised lesson for a **shared scope** that lists the client as a writer. Its description tells the model to name no person, host, address or private detail, and says per project whether a reviewer approves. |
+| `skill_list` | `project` (optional with one), `offset` | Lists the **approved** skills of a skills project: name, description, version, proposer and approver, no text. |
+| `skill_get` | `name`, `project` (optional with one) | Returns one approved `SKILL.md` verbatim, after a provenance line (version, digest, proposer, approver) and a notice that approval grants no permission. |
+| `skill_propose` | `content`, `project` (optional with one) | Proposes a whole `SKILL.md` for a skills scope that lists the client as a writer; a reviewer must approve it before anyone receives it. |
 
 Writes go through the REST API's path: content filter, outbox and review queue. They are stored as unconfirmed assistant
 output (`confirmed: false`, source `mcp:<tool>`); the same text is one operation. The result says `Accepted` (operation
@@ -314,6 +317,19 @@ and state), `Pending review` (held until a reviewer of the scope approves it, `P
 `Refused` with a fixed reason, never the content. There are no review tools: approving stays with a person
 (`tools/memory_review.py`). **Set `review: true` on every shared scope that agents write through MCP**; the posture report
 names a shared scope with writers but without review (`memory_mcp_unreviewed_scope`).
+
+**Shared skills** (off by default, router 0.70.0). A scope with `kind: skills` holds procedures in the Agent Skills format
+(`SKILL.md`: front matter with `name` and `description`, then Markdown instructions) instead of facts. A client lists the
+approved skills (`skill_list`) and loads one only when a task needs it (`skill_get`), as Agent Skills clients do with
+their own skills directories. A proposal (`skill_propose`) waits until a reviewer other than its proposer approves it;
+until then no other client receives it, and a newer version replaces the published one only once approved. The router
+refuses a proposal it cannot accept unchanged (CR line ends, invisible or bidirectional characters, `allowed-tools`,
+unknown front matter keys, more than `skill_max_bytes`) instead of repairing it. Approval is a reviewer's judgement of
+exactly that text, not a permission: a client confirms the tool calls and commands a skill suggests as it does for any
+other instruction. Reviewers use `tools/memory_review.py skills` and `skill-approve`. Setup, REST calls and limits:
+[reviewed shared skills](../design/shared-memory-interoperability.md#reviewed-shared-skills)
+([ADR-0198](adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md),
+[ADR-0199](adr/0199-a-proposed-skill-is-refused-never-repaired.md)).
 
 **Client configuration.** Most MCP clients take a JSON entry like this (field names vary by client; the token is the
 client's own, from the *Clients* tab):

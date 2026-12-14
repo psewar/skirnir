@@ -136,6 +136,9 @@ by default. Private bank IDs and existing inference clients stay compatible.
 See the [activation, Hermes integration, API and rollback guide](../design/shared-memory-interoperability.md).
 MCP clients reach recall, retain and share through `/v1/skirnir/mcp` with their own grants; writes into a shared
 scope wait for a reviewer where the scope has `review: true` ([clients.md](clients.md#mcp-clients-memory-tools)).
+A scope with `kind: skills` shares reviewed procedures in the Agent Skills format (`SKILL.md`) instead of facts: a writer
+proposes, another client listed as reviewer approves, and readers list and fetch only approved skills over REST or MCP
+([reviewed shared skills](../design/shared-memory-interoperability.md#reviewed-shared-skills)).
 
 Operational improvements: [memory reliability, recovery and live smoke tests](../design/memory-reliability.md).
 

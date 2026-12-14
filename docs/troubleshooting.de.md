@@ -95,3 +95,14 @@ wird von niemandem abgerufen, bis ein Prüfer ihn freigibt ([ADR-0145](adr/0145-
 `python tools/memory_review.py list --project <alias>` auflisten und entscheiden. Ein 429 auf einen solchen Eintrag
 heißt, dass dieser Schreiber schon `review_max_held` wartende Einträge im Bereich hat; andere Schreiber sind nicht
 betroffen. `/admin/context` zeigt die wartenden Einträge je Bereich als `review_held`.
+
+Gemeinsame Skills (`kind: skills`, [ADR-0198](adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md)) antworten
+mit einem `kind`, wo der Aufrufer etwas tun kann: 409 `proposal_open` (für diesen Namen wartet schon ein Vorschlag; ihn
+zurückziehen oder einen Prüfer entscheiden lassen), 409 `skills_full` (`skills_max` freigegebene Namen), 429
+`review_backlog_full` (von diesem Schreiber warten `review_max_held` Vorschläge), 403 `self_approval` (ein anderer Prüfer
+muss freigeben), 403 `published` (nur ein Prüfer zieht einen freigegebenen Skill zurück), 409 `not_open` (schon
+entschieden). Ein 400 oder 413 nennt die Regel, gegen die ein `SKILL.md` verstößt
+([ADR-0199](adr/0199-a-proposed-skill-is-refused-never-repaired.md)); den Text korrigieren und neu vorschlagen, der
+Router repariert ihn nie. Ein Skill, den `skill_list` unter `withheld` nennt, besteht den Inhaltsfilter nicht mehr und wird
+nicht ausgeliefert. Ein 403 bei Recall, Retain oder einem `memory_*`-Werkzeug für ein Projekt, das an einen Skills-Scope
+gebunden ist, ist erwartet: Ein Skills-Projekt bedient nur die Skill-Aufrufe, ein Fakten-Projekt nie.

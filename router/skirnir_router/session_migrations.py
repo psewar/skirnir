@@ -148,6 +148,34 @@ ALTER TABLE skirnir_sessions.memory_outbox ADD CONSTRAINT memory_outbox_state_ch
     CHECK(state IN ('pending','processing','accepted','completed','dead','revoked','cancelled','delete_pending','deleted',
                     'awaiting_review','rejected'));
 CREATE INDEX outbox_review ON skirnir_sessions.memory_outbox(available_at) WHERE state='awaiting_review';
+""", """
+CREATE TABLE skirnir_sessions.memory_skills (
+    id uuid PRIMARY KEY,
+    scope_key text NOT NULL,
+    shared_scope text NOT NULL,
+    name text NOT NULL,
+    version integer NOT NULL CHECK (version > 0),
+    state text NOT NULL CHECK (state IN ('proposed','approved','rejected','expired','withdrawn','revoked','superseded')),
+    description text,
+    body text,
+    CHECK ((body IS NULL) = (state NOT IN ('proposed','approved'))),
+    digest text NOT NULL,
+    size integer NOT NULL CHECK (size > 0),
+    proposer text NOT NULL,
+    project text NOT NULL,
+    approver text,
+    approved_at timestamptz,
+    closed_by text,
+    closed_at timestamptz,
+    expires_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX skills_approved ON skirnir_sessions.memory_skills(scope_key,name) WHERE state='approved';
+CREATE UNIQUE INDEX skills_open ON skirnir_sessions.memory_skills(scope_key,name) WHERE state='proposed';
+CREATE UNIQUE INDEX skills_published ON skirnir_sessions.memory_skills(scope_key,name,version) WHERE approved_at IS NOT NULL;
+CREATE INDEX skills_proposer ON skirnir_sessions.memory_skills(scope_key,proposer) WHERE state='proposed';
+CREATE INDEX skills_deadline ON skirnir_sessions.memory_skills(expires_at) WHERE expires_at IS NOT NULL;
 """)
 
 

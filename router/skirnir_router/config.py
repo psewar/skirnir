@@ -388,6 +388,9 @@ class Config:
             unknown = [w for w in shared["writers"] if w not in self.client_auth["clients"]]
             if unknown:
                 return invalid(f"memory_scopes.{alias}.writers names an unknown client: {unknown[0]}")
+            if shared.get("kind") == "skills" and not (self.hindsight.enabled and self.session_store.enabled):
+                # ADR-0198: skills live in the session store and use the memory service's identity and namespace key
+                return invalid(f"memory_scopes.{alias}: kind skills needs router.hindsight.enabled and router.session_store.enabled")
         for principal, client in self.client_auth["clients"].items():
             sources = client.get("session_handoff_from", [])
             if not isinstance(sources, list) or any(not isinstance(v, str) or v not in self.client_auth["clients"] for v in sources):
@@ -408,6 +411,8 @@ class Config:
                         # ADR-0060: writing into a shared scope needs both sides, the client's grant and the scope's list
                         return invalid(f"client {principal} may write memory scope {grant['scope']} only if "
                                        f"memory_scopes.{grant['scope']}.writers lists it")
+        if failed(problem := self._check_skill_grants()):
+            return problem
         if failed(problem := self._check_review()):
             return problem
         self.mqtt = c.get("mqtt") or None   # Home Assistant per MQTT-Discovery (optional): host, port, username, password_env, base_topic, interval_s
@@ -703,13 +708,32 @@ class Config:
             if cspec.get("privacy_check") is True and not privacy.enabled:
                 return invalid(f"client_auth.clients.{cname}.privacy_check needs router.cloud.privacy_check.enabled: true")
 
+    def _check_skill_grants(self):
+        """ADR-0198: a project bound to a skills scope lists, fetches and proposes skills, nothing else. The options of
+        fact recall and deletion would do nothing there, so loading refuses them instead of ignoring them."""
+        def skills(grant):
+            return grant["scope"] and self.memory_scopes.get(grant["scope"], {}).get("kind") == "skills"
+        for principal, client in self.client_auth["clients"].items():
+            policy = client["memory"]
+            for project, grant in policy["projects"].items():
+                bound = skills(grant)
+                if bound and (grant["delete"] or grant["recall_into_tools"] or grant["allow_cloud"] or grant["recall_with"]):
+                    return invalid(f"client {principal} project {project} is bound to skills scope {grant['scope']}: "
+                                   "delete, recall_into_tools, allow_cloud and recall_with are refused there")
+                if not bound and any(skills(policy["projects"][other]) for other in grant["recall_with"]):
+                    return invalid(f"client {principal} project {project}: recall_with cannot name a project bound to a skills scope")
+                if bound and policy["default_project"] == project:
+                    return invalid(f"client {principal}: default_project cannot be a project bound to a skills scope")
+        return None
+
     def _check_review(self):
-        """ADR-0145: a reviewed shared scope holds writes in the durable outbox, and every reviewer can read the scope."""
+        """ADR-0145: a reviewed shared scope holds writes in the durable outbox, and every reviewer can read the scope.
+        A skills scope (ADR-0198) keeps its proposals in its own table, so it needs no outbox."""
         clients = self.client_auth["clients"]
         for alias, shared in self.memory_scopes.items():
             if not shared["review"]:
                 continue
-            if not self.hindsight.outbox_enabled:
+            if shared.get("kind") != "skills" and not self.hindsight.outbox_enabled:
                 # a held write must survive a restart; the in-memory queue would deliver it or lose it
                 return invalid(f"memory_scopes.{alias}.review needs router.hindsight.outbox_enabled")
             for reviewer in shared["reviewers"]:

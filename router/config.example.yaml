@@ -47,6 +47,12 @@ router:
   # review: true with reviewers: [curator-a] (ADR-0145, needs hindsight.outbox_enabled) holds every write of a
   # writer that is not a reviewer until a reviewer approves it (POST /v1/skirnir/memory/review, tools/memory_review.py);
   # review_expire_days (14) rejects unreviewed writes, review_max_held (100) bounds them per writer.
+  # kind: skills (ADR-0198, default facts) makes a scope of reviewed SKILL.md documents instead of a memory bank: writers
+  # propose, a reviewer other than the proposer approves, readers list and fetch (POST /v1/skirnir/memory/skills/...,
+  # MCP skill_list/skill_get/skill_propose). Needs review: true with reviewers, hindsight.enabled and session_store;
+  # skill_max_bytes (16384) bounds one SKILL.md, skills_max (100) the approved skills of the scope. ADR-0199 lists what
+  # a proposal must look like (refused, never repaired). e.g.
+  # {team-skills: {kind: skills, data_class: personal, writers: [agent-a], review: true, reviewers: [curator-a]}}
   # Optional POST /rerank (TEI) on a node's reranker via the agent tunnel route "rerank"; see design/rerank.md.
   # No node usable -> 424 rerank_unavailable without Retry-After (callers fall back to their own reranker at once).
   # Callers also need the client right rerank: true (client_auth.clients.<name>.rerank). The same right opens GET /info

@@ -130,6 +130,9 @@ bleiben standardmäßig aus. Private Bank-IDs und bestehende Inferenz-Clients bl
 [Aktivierung, Hermes-Anbindung, API und Rollback](../design/shared-memory-interoperability.de.md).
 MCP-Clients erreichen Recall, Retain und Share über `/v1/skirnir/mcp` mit ihren eigenen Grants; Einträge in einen
 gemeinsamen Scope warten auf einen Prüfer, wo der Scope `review: true` hat ([clients.de.md](clients.de.md#mcp-clients-gedächtnis-werkzeuge)).
+Ein Scope mit `kind: skills` teilt statt Fakten geprüfte Abläufe im Agent-Skills-Format (`SKILL.md`): Ein Schreiber
+schlägt vor, ein anderer als Prüfer eingetragener Client gibt frei, und Leser listen und laden nur freigegebene Skills über
+REST oder MCP ([geprüfte gemeinsame Skills](../design/shared-memory-interoperability.de.md#geprüfte-gemeinsame-skills)).
 
 Betriebliche Verbesserungen: [Memory-Zuverlässigkeit, Recovery und echte Smoke-Tests](../design/memory-reliability.de.md).
 

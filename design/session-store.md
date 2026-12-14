@@ -181,12 +181,14 @@ The dedicated schema avoids modifications to existing application tables.
 
 SQLite has its own `sqlite_migrations.py` (migration 1 is the schema PostgreSQL reaches after its migrations 1-6), run
 inside `BEGIN IMMEDIATE`, with the same rules: atomic, a newer schema is refused, released migrations stay unchanged. A
-later schema change adds a migration to both files.
+later schema change adds a migration to both files. PostgreSQL migration 8 and SQLite migration 3 add `memory_skills`,
+the reviewed shared skills ([ADR-0198](../docs/adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md)); the
+table stays empty unless a scope has `kind: skills`.
 
 Back up a SQLite store with `sqlite3 sessions.db ".backup /backup/sessions.db"` (or the router stopped and a copy of the
 file); a plain copy of a running store can miss what is still in the `-wal` file. Restore it with the router stopped and
 the old `-wal`/`-shm` files removed; the start replays the deletion journal as for PostgreSQL. The file and its backups
-hold session content and the memory outbox: protect them like the database. `router.py --posture` reports the file's
+hold session content, the memory outbox and shared skills: protect them like the database. `router.py --posture` reports the file's
 place and mode (`session_store_sqlite_file`) and a file others can read (`session_store_file_readable`).
 
 Back up this schema/database before upgrades. Disabling the backend and restarting,

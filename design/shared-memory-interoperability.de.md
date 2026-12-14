@@ -5,7 +5,9 @@
 > [ADR-0150](../docs/adr/0150-report-the-aggregate-state-of-multi-project-recall.md) (Gesamtzustand eines projektübergreifenden Recalls),
 > [ADR-0151](../docs/adr/0151-verification-of-an-accepted-memory-write-ends-at-its-deadline-also-when-its-status-is-unreadable.md) (Prüffrist auch bei unlesbarem Status),
 > [ADR-0152](../docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md) (kein Löschen nach einem Abbruch im Backend, verworfen),
-> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (Gedächtnis-Werkzeuge über einen MCP-Endpunkt auf dem API-Port)
+> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (Gedächtnis-Werkzeuge über einen MCP-Endpunkt auf dem API-Port),
+> [ADR-0198](../docs/adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md) (geprüfte gemeinsame Skills in einem Skills-Scope),
+> [ADR-0199](../docs/adr/0199-a-proposed-skill-is-refused-never-repaired.md) (wie ein vorgeschlagener Skill aussehen muss)
 
 [Englische Referenz mit vollständigem Konfigurationsbeispiel](shared-memory-interoperability.md).
 Die Erweiterung nutzt den bestehenden Session Store, den Hindsight-Adapter und die
@@ -176,6 +178,101 @@ sprechen, als MCP-Werkzeuge an, ohne eigenen REST-Code. Es ist eine zweite Tür 
 
 Einrichtung im Client, Werkzeuge und Statustabelle: [docs/clients.de.md](../docs/clients.de.md#mcp-clients-gedächtnis-werkzeuge).
 Tests: `test/selftest_memory_mcp.py` (synthetisches Hindsight auf Loopback, SQLite-Prüfspeicher).
+
+## Geprüfte gemeinsame Skills
+
+Standardmäßig aus: ein Scope mit `kind: skills` (Router 0.70.0). Agenten teilen Abläufe im Format Agent Skills: eine
+Datei `SKILL.md` mit Front Matter (`name`, `description`) und Anweisungen in Markdown. Ein Skill ist eine Anweisung, der
+andere Agenten folgen. Darum erreicht nichts, was ein Schreiber vorschlägt, einen anderen Client, bevor ein anderer
+Client, ein Prüfer des Scopes, genau diesen Text freigegeben hat. Warum es so gebaut ist: ADR-0198; das angenommene
+Format: ADR-0199.
+
+```yaml
+router:
+  memory_scopes:
+    team-skills: {kind: skills, data_class: personal, writers: [agent-a, agent-b], review: true, reviewers: [curator-a],
+                  review_expire_days: 14, review_max_held: 100, skill_max_bytes: 16384, skills_max: 100}
+  client_auth:
+    clients:
+      agent-a:
+        memory: {owner: skirnir, projects: {skills: {scope: team-skills, data_class: personal, read: true, write: true}}}
+      curator-a:
+        memory: {owner: client, strategy: manual, projects: {skills: {scope: team-skills, data_class: personal, read: true}}}
+```
+
+* **Keine Gedächtnisbank.** Skills sind Zeilen von `memory_skills` im Session Store (PostgreSQL-Migration 8,
+  SQLite-Migration 3). Der Router schickt einen Skill nie an das Gedächtnis-Backend, in eine Inferenzanfrage oder an
+  einen Cloud-Anbieter; er gibt Skills nur an Clients heraus, die den Scope lesen. `memory.scope_for_principal(kind=...)`
+  verweigert ein Skills-Projekt auf jedem Faktenpfad (Recall, Retain, Gateway, automatischer Recall, `memory_*`-Werkzeuge,
+  Kuratierung, Prüfung zurückgehaltener Einträge) und ein Faktenprojekt auf jedem Skills-Pfad.
+* **Laden** verlangt `review: true` mit Prüfern, `hindsight.enabled` (den Gedächtnisdienst, seine Identität und den
+  Namespace-Schlüssel) und `session_store.enabled`, nicht die Outbox. Es verweigert `allow_cloud: true` am Scope sowie
+  `delete`, `recall_into_tools`, `allow_cloud: true`, `recall_with` (in beide Richtungen) und `default_project` an einem
+  daran gebundenen Projekt. `skill_max_bytes` (1024 bis 65536) und `skills_max` (1 bis 1000) gibt es nur bei
+  `kind: skills`.
+* **Rollen.** `writers` mit `write`-Grant schlagen vor; jeder Vorschlag beginnt als `proposed`, auch der eines Prüfers.
+  Ein Prüfer gibt frei, nie seinen eigenen Vorschlag (403 `self_approval`): ein Client allein kann nichts
+  veröffentlichen. Prüfer lehnen ab und ziehen zurück; wer vorgeschlagen hat, zieht seinen eigenen offenen Vorschlag
+  zurück. Die Freigabe prüft den Schreib-Grant des Vorschlagenden erneut (`revoked`, wenn er weg ist). Für alle anderen
+  gibt es eine Version nicht (404). Kein MCP-Werkzeug entscheidet.
+* **Versionen.** Der Name ist die Identität im Scope. Ein Vorschlag für einen veröffentlichten Namen ist dessen nächste
+  Version; Leser bekommen die freigegebene Version, bis die neue freigegeben ist, die die alte auf `superseded` setzt.
+  Ein offener Vorschlag je Name (409 `proposal_open`); derselbe Text vom selben Vorschlagenden ist derselbe Vorschlag,
+  der veröffentlichte Text nochmals erzeugt nichts. Versionsnummern zählen veröffentlichte Versionen.
+* **Lebensdauer des Texts.** Beschreibung und Text gibt es, solange eine Version `proposed` oder `approved` ist. Eine
+  Version, die ohne Freigabe endet (abgelehnt, abgelaufen, zurückgezogen, widerrufen), wird `review_expire_days` nach
+  ihrem Ende gelöscht; freigegebene, ersetzte und nach Veröffentlichung zurückgezogene Versionen bleiben ohne Text als
+  Nachweis dessen, was ausgeliefert wurde (Name, Digest, Vorschlagender, Prüfer, Zeiten). Ein unentschiedener Vorschlag
+  läuft nach `review_expire_days` ab.
+* **Grenzen.** `review_max_held` offene Vorschläge je Schreiber (429 `review_backlog_full`), `skills_max` freigegebene
+  Namen (409 `skills_full`), `skill_max_bytes` je Text (413).
+
+```text
+Schreiber --POST /skills/propose--> skills.parse (ADR-0199) -> Inhaltsfilter -> memory_skills (Zustand proposed)
+Prüfer --POST /skills/review--> Vorschläge mit vollem Text, Vorschlagendem und der Version, die sie ersetzen
+Prüfer --POST /skills/{id}/approve--> nicht der Vorschlagende? Vorschlagender noch Schreiber? -> approved (alte superseded)
+Leser --POST /skills/list--> Name, Beschreibung, Version, Digest, Vorschlagender, Prüfer (nur freigegeben, ohne Text)
+Leser --POST /skills/get--> die ganze SKILL.md mit Herkunft und festem Hinweis (Inhaltsfilter erneut geprüft)
+```
+
+REST unter `/v1/skirnir/memory/skills` (JSON-Rümpfe, in der URL nur eine Versions-ID):
+
+| Aufruf | Wer | Antwort |
+|---|---|---|
+| `POST /list` `{project, limit?, offset?}` | Leser | freigegebene Skills mit Herkunft, `withheld`-Namen, `total` |
+| `POST /get` `{project, name}` | Leser | `skill` mit `content` (die ganze `SKILL.md`), `digest`, Herkunft, `notice` |
+| `POST /propose` `{project, content}` | Schreiber | 202 `{id, name, version, state: proposed, expires_at}`; 200 mit `approved`, wenn der Text schon veröffentlicht ist |
+| `POST /review` `{project, limit?, offset?}` | Prüfer | offene Vorschläge mit `content`, `proposed_by`, `replaces` |
+| `POST /{id}/approve`, `/reject`, `/withdraw` `{}` | Prüfer; der Vorschlagende zieht seinen eigenen Vorschlag zurück | `{id, state}`, mit `superseded` bei einer Freigabe, die eine Version ersetzt hat |
+| `GET /{id}` | Vorschlagender, Prüfer | Zustand und Herkunft ohne Text |
+
+Eine Ablehnung antwortet mit einer festen Meldung je Status; ungültige Eingaben nennen ihren Grund, und die Fälle
+`proposal_open`, `skills_full`, `review_backlog_full`, `self_approval`, `published` und `not_open` tragen `kind`. Eine
+Ablehnung durch den Inhaltsfilter sagt nur „skill access or content policy denied“, wie die Gedächtnis-API. Ein
+ausgelieferter Skill, dessen Text den Inhaltsfilter nicht mehr passiert (etwa nach neuen `deny_terms`), wird
+zurückgehalten (`get` 403, `list` nennt ihn unter `withheld`).
+
+**Herkunft und was sie beweist.** Jeder Skill trägt `id`, `name`, `version`, `digest` (`sha256:` des Texts), `size`,
+`proposed_by`, `proposed_at`, `approved_by`, `approved_at` und den Hinweis. Die Freigabe beweist, dass ein als Prüfer
+eingetragener Client genau den Text mit diesem Digest zu dieser Zeit freigegeben hat und dass der Router ihn geprüft
+hat; nicht, dass er richtig oder sicher ist, nicht, dass ein Mensch ihn gelesen hat, und sie erteilt keine Berechtigung.
+Clients bestätigen Werkzeugaufrufe wie bisher.
+
+**MCP.** `skill_list` und `skill_get` für Leser, `skill_propose` für Schreiber, von `tools/list` nur genannt, wo die
+Grants sie erlauben. `skill_get` antwortet mit einer Herkunftszeile samt Hinweis und der `SKILL.md` unverändert als
+zweitem Textteil. Prüfer nutzen `tools/memory_review.py` (`skills`, `skill-show`, `skill-approve`, `skill-reject`,
+`skill-withdraw`); es zeigt den Text genau so, wie Leser ihn bekommen.
+
+**Betrieb.** `/admin/context` zeigt `skills` (vorgeschlagen und freigegeben je Scope, nur Zahlen);
+`skirnir_memory_events_total{operation="skill"}` zählt `proposed`, `approved`, `rejected`, `withdrawn`, `revoked`,
+`superseded`, `expired`, `deleted`, `listed`, `served`, `invalid` und `filtered`. Entscheidungen werden mit Prüfer,
+Vorschlagendem, Scope und Versions-ID protokolliert, ohne Name oder Text. Rückzüge werden nicht außerhalb der Datenbank
+protokolliert: Wird ein älterer Session Store zurückgespielt, liefert er Skills wieder aus, die nach der Sicherung
+zurückgezogen wurden; nach einer Wiederherstellung also erneut zurückziehen. Ein Rollback auf einen Router ohne
+Migration 8 (PostgreSQL) oder 3 (SQLite) verweigert das neuere Schema, wie bei jeder Migration.
+
+Tests: `test/selftest_memory_skills.py` (Prüfung, Konfiguration, Migration, REST, MCP und das Prüfwerkzeug gegen SQLite
+immer und PostgreSQL in der CI).
 
 ## Persistente Outbox und Wiederanlauf
 

@@ -5,7 +5,9 @@
 > [ADR-0150](../docs/adr/0150-report-the-aggregate-state-of-multi-project-recall.md) (aggregate state of a multi-project recall),
 > [ADR-0151](../docs/adr/0151-verification-of-an-accepted-memory-write-ends-at-its-deadline-also-when-its-status-is-unreadable.md) (verification deadline also for an unreadable status),
 > [ADR-0152](../docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md) (no deletion after an upstream cancellation, rejected),
-> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (memory tools through an MCP endpoint on the API port)
+> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (memory tools through an MCP endpoint on the API port),
+> [ADR-0198](../docs/adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md) (reviewed shared skills in a skills scope),
+> [ADR-0199](../docs/adr/0199-a-proposed-skill-is-refused-never-repaired.md) (what a proposed skill must look like)
 
 [Deutsche Anleitung](shared-memory-interoperability.de.md). This extends the existing
 [session store](session-store.md), [memory adapter](hindsight-memory.md) and
@@ -295,6 +297,94 @@ MCP client --POST /v1/skirnir/mcp--> client_auth_middleware (identity, rate, con
 
 The client setup, the tools and the status table are in [docs/clients.md](../docs/clients.md#mcp-clients-memory-tools).
 Tests: `test/selftest_memory_mcp.py` (synthetic Hindsight on loopback, SQLite review store).
+
+## Reviewed shared skills
+
+Off by default: a scope with `kind: skills` (router 0.70.0). Agents share procedures in the Agent Skills format: one
+`SKILL.md` with front matter (`name`, `description`) and Markdown instructions. A skill is an instruction other agents
+follow, so nothing a writer proposes reaches another client before a different client, a reviewer of the scope, approved
+exactly that text. Why it is built this way: ADR-0198; the accepted format: ADR-0199.
+
+```yaml
+router:
+  memory_scopes:
+    team-skills: {kind: skills, data_class: personal, writers: [agent-a, agent-b], review: true, reviewers: [curator-a],
+                  review_expire_days: 14, review_max_held: 100, skill_max_bytes: 16384, skills_max: 100}
+  client_auth:
+    clients:
+      agent-a:
+        memory: {owner: skirnir, projects: {skills: {scope: team-skills, data_class: personal, read: true, write: true}}}
+      curator-a:
+        memory: {owner: client, strategy: manual, projects: {skills: {scope: team-skills, data_class: personal, read: true}}}
+```
+
+* **No memory bank.** Skills are rows of `memory_skills` in the session store (PostgreSQL migration 8, SQLite migration
+  3). The router never sends a skill to the memory backend, into an inference request or to a cloud provider; it serves
+  skills only to clients that read the scope. `memory.scope_for_principal(kind=...)` refuses a skills project on every
+  fact path (recall, retain, gateway, automatic recall, `memory_*` tools, curation, held-write review) and a fact project
+  on every skills path.
+* **Loading** needs `review: true` with reviewers, `hindsight.enabled` (the memory service, its identity and namespace
+  key) and `session_store.enabled`; not the outbox. It refuses `allow_cloud: true` on the scope, and `delete`,
+  `recall_into_tools`, `allow_cloud: true`, `recall_with` (either direction) and `default_project` on a project bound to
+  it. `skill_max_bytes` (1024 to 65536) and `skills_max` (1 to 1000) exist only for `kind: skills`.
+* **Roles.** `writers` with a `write` grant propose; every proposal starts as `proposed`, also a reviewer's. A reviewer
+  approves, never its own proposal (403 `self_approval`): one client cannot publish alone. Reviewers reject and withdraw;
+  a proposer withdraws its own open proposal. Approval checks the proposer's write grant again (`revoked` if it is gone).
+  For everyone else a version does not exist (404). No MCP tool decides.
+* **Versions.** The name is the identity in the scope. A proposal of a published name is its next version; readers keep
+  the approved version until the new one is approved, which marks the old one `superseded`. One open proposal per name
+  (409 `proposal_open`); the same text from the same proposer is the same proposal, the published text again creates
+  nothing. Version numbers count published versions.
+* **Text lifetime.** Description and text exist while a version is `proposed` or `approved`. A version closed without
+  approval (rejected, expired, withdrawn, revoked) is deleted `review_expire_days` after it closed; approved, superseded
+  and withdrawn published versions stay without text as the record of what was served (name, digest, proposer,
+  approver, times). An undecided proposal expires after `review_expire_days`.
+* **Bounds.** `review_max_held` open proposals per writer (429 `review_backlog_full`), `skills_max` approved names (409
+  `skills_full`), `skill_max_bytes` per text (413).
+
+```text
+writer --POST /skills/propose--> skills.parse (ADR-0199) -> content filter -> memory_skills (state proposed)
+reviewer --POST /skills/review--> proposals with full text, proposer and the version each replaces
+reviewer --POST /skills/{id}/approve--> not the proposer? proposer still a writer? -> approved (old version superseded)
+reader --POST /skills/list--> name, description, version, digest, proposer, approver (approved only, no text)
+reader --POST /skills/get--> the whole SKILL.md with provenance and a fixed notice (content filter checked again)
+```
+
+REST under `/v1/skirnir/memory/skills` (JSON bodies, nothing in the URL but a version id):
+
+| Call | Who | Answer |
+|---|---|---|
+| `POST /list` `{project, limit?, offset?}` | readers | approved skills with provenance, `withheld` names, `total` |
+| `POST /get` `{project, name}` | readers | `skill` with `content` (the whole `SKILL.md`), `digest`, provenance, `notice` |
+| `POST /propose` `{project, content}` | writers | 202 `{id, name, version, state: proposed, expires_at}`; 200 with `approved` when the text is already published |
+| `POST /review` `{project, limit?, offset?}` | reviewers | open proposals with `content`, `proposed_by`, `replaces` |
+| `POST /{id}/approve`, `/reject`, `/withdraw` `{}` | reviewers; a proposer withdraws its own proposal | `{id, state}`, with `superseded` on an approval that replaced a version |
+| `GET /{id}` | proposer, reviewers | state and provenance without text |
+
+A refusal answers with a fixed message per status; invalid input names its reason, and the conditions `proposal_open`,
+`skills_full`, `review_backlog_full`, `self_approval`, `published` and `not_open` carry `kind`. A content-filter refusal
+says only "skill access or content policy denied", as on the memory API. A served skill whose text no longer passes the
+content filter (for example after new `deny_terms`) is withheld (`get` 403, `list` names it under `withheld`).
+
+**Provenance and what it proves.** Each skill carries `id`, `name`, `version`, `digest` (`sha256:` of the text), `size`,
+`proposed_by`, `proposed_at`, `approved_by`, `approved_at` and the notice. Approval proves that a client listed as a
+reviewer approved exactly the text with this digest at that time and that the router validated it; not that it is
+correct or safe, not that a person read it, and it grants no permission. Clients confirm tool calls as before.
+
+**MCP.** `skill_list` and `skill_get` for readers, `skill_propose` for writers, listed by `tools/list` only where the
+grants allow them. `skill_get` answers with a provenance line plus the notice, and the `SKILL.md` verbatim as a second
+text item. Reviewers use `tools/memory_review.py` (`skills`, `skill-show`, `skill-approve`, `skill-reject`,
+`skill-withdraw`), which prints the text exactly as readers will receive it.
+
+**Operations.** `/admin/context` shows `skills` (proposed and approved per scope, counts only);
+`skirnir_memory_events_total{operation="skill"}` counts `proposed`, `approved`, `rejected`, `withdrawn`, `revoked`,
+`superseded`, `expired`, `deleted`, `listed`, `served`, `invalid` and `filtered`. Decisions are logged with reviewer,
+proposer, scope and version id, without name or text. Withdrawals are not journaled outside the database: restoring an
+older session store serves skills again that were withdrawn after the backup, so withdraw them again after a restore.
+A rollback to a router without migration 8 (PostgreSQL) or 3 (SQLite) refuses the newer schema, as every migration does.
+
+Tests: `test/selftest_memory_skills.py` (validation, configuration, migration, REST, MCP and the review tool against
+SQLite always and PostgreSQL in CI).
 
 ## Durable admission, recovery and deletion
 

@@ -23,9 +23,12 @@ async def poll(api):
     store = api.get(session_api.STORE_KEY)
     STATUS.update(session_store="disabled", context_manager="enabled" if state.CFG.context_manager.enabled else "disabled",
                   hindsight="disabled", outbox="disabled", outbox_counts={}, outbox_oldest_seconds=0, review_held={},
-                  checked_at=int(time.time()))
+                  skills={}, checked_at=int(time.time()))
     if cfg.enabled and store is not None:
         STATUS["session_store"] = "unavailable" if failed(await store.health()) else "available"
+        skills = await store.skill_counts()   # ADR-0198: proposed and approved skills per skills scope, counts only
+        if not failed(skills):
+            STATUS["skills"] = skills
     service = api.get(memory.SERVICE_KEY)
     if service is not None and service.active():
         healthy = await service.backend.health()   # probed on every pass, not inferred from the last client call
@@ -102,6 +105,24 @@ async def expire_reviews(store):
             return
 
 
+async def maintain_skills(store):
+    """ADR-0198: proposals past their review deadline expire (text dropped); versions closed without approval are deleted
+    one review window after they closed. At most 100 of each per call, so it loops."""
+    while True:
+        done = await store.skill_maintain()
+        if failed(done):
+            metrics._counter("skirnir_context_maintenance_total", {"outcome": "unavailable"})
+            return
+        expired, deleted = done
+        if expired:
+            memory.count("skill", "expired", expired)
+            log.info("memory skills: %d proposal(s) expired unreviewed", expired)
+        if deleted:
+            memory.count("skill", "deleted", deleted)
+        if expired < 100 and deleted < 100:
+            return
+
+
 async def maintenance(api, stopping):
     # None: no cleanup yet, the first pass cleans up at once. A 0 here held the first cleanup back for
     # maintenance_interval_s after boot, because time.monotonic() starts near zero then.
@@ -115,6 +136,7 @@ async def maintenance(api, stopping):
         if cfg.enabled and store is not None and not stopping.is_set() and due:
             last_cleanup = time.monotonic()
             await expire_reviews(store)
+            await maintain_skills(store)
             if cfg.retention_days or cfg.archived_retention_days or memory_cfg.outbox_retention_days:
                 result = await store.cleanup(cfg.retention_days, cfg.archived_retention_days, memory_cfg.outbox_retention_days,
                                              with_memory=cfg.delete_memory_with_session)

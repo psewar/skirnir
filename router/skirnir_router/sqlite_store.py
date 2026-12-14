@@ -37,19 +37,22 @@ from .outcome import failed, unavailable
 from .reliability_store import ReliabilityStore
 from .session_store import CoreStore
 from .session_types import Transaction, database
+from .skill_store import SkillStore
 
 # RETURNING (3.35) and STRICT tables (3.37). Debian 12 ships 3.40, Ubuntu 22.04 3.37.
 MIN_SQLITE = (3, 37, 0)
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MICROS = {"second": 1_000_000, "day": 86_400_000_000}
 JSON_COLUMNS = frozenset(("metadata", "payload", "scope", "retry_ids"))
-TIME_COLUMNS = frozenset(("created_at", "updated_at", "available_at", "lease_until", "accepted_at"))
+TIME_COLUMNS = frozenset(("created_at", "updated_at", "available_at", "lease_until", "accepted_at", "approved_at", "closed_at",
+                          "expires_at"))
 UUID_COLUMNS = frozenset(("id", "session_id", "operation_id", "lease"))
 BOOL_COLUMNS = frozenset(("delete_requested",))
 # Columns PostgreSQL fills with DEFAULT now(); the translation sets them to now() in the INSERT itself (the transaction's
 # start on the store clock, as in PostgreSQL), so every timestamp in the file comes from one microsecond clock.
 INSERT_TIMES = {"sessions": ("created_at", "updated_at"), "events": ("created_at",), "turns": ("created_at",),
-                "compactions": ("created_at",), "memory_outbox": ("created_at", "updated_at", "available_at")}
+                "compactions": ("created_at",), "memory_outbox": ("created_at", "updated_at", "available_at"),
+                "memory_skills": ("created_at", "updated_at")}
 ADVISORY_LOCK = re.compile(r"\s*SELECT pg_advisory_xact_lock\(.*\)\s*", re.S)
 INSERT = re.compile(r"INSERT INTO (\w+)\s*\(([^)]*)\)\s*VALUES\s*\(")
 
@@ -216,7 +219,7 @@ class Savepoint:
         await self.conn.execute("RELEASE nested")
 
 
-class SqliteSessionStore(CoreStore, ManagedStore, ReliabilityStore, ExchangeStore):
+class SqliteSessionStore(CoreStore, ManagedStore, ReliabilityStore, ExchangeStore, SkillStore):
     driver_errors = (sqlite3.Error, OSError, TimeoutError)
 
     def __init__(self, path, timeout_s):

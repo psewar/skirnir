@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Review writes held for a shared memory scope (ADR-0145) as one of its reviewers.
+"""Review writes held for a shared memory scope (ADR-0145) and proposed skills of a skills scope (ADR-0198) as one of
+its reviewers.
 
     python tools/memory_review.py list --project <alias> [--limit N] [--offset N]
     python tools/memory_review.py show --project <alias> <operation id>
     python tools/memory_review.py approve <operation id>
     python tools/memory_review.py reject <operation id>
+    python tools/memory_review.py skills --project <alias> [--limit N] [--offset N]
+    python tools/memory_review.py skill-show --project <alias> <skill id>
+    python tools/memory_review.py skill-approve <skill id>
+    python tools/memory_review.py skill-reject <skill id>
+    python tools/memory_review.py skill-withdraw <skill id>
+
+skill-show prints the whole SKILL.md exactly as readers would receive it; approve only what you have read there. A
+reviewer never approves its own proposal (the router refuses it).
 
 The router's API address and the reviewer client's token come from the environment, never from arguments (a process
 list shows arguments): SKIRNIR_REVIEW_URL (for example https://router.example:11434) and SKIRNIR_REVIEW_TOKEN.
@@ -84,7 +93,45 @@ def page(conf, project, limit, offset):
     return call(conf, "/review", {"project": project, "limit": limit, "offset": offset})
 
 
+def skills(args, conf, out):
+    """The skill commands (ADR-0198): open proposals, one proposal in full, and decisions."""
+    if args.command == "skills":
+        status, answer = call(conf, "/skills/review", {"project": args.project, "limit": args.limit, "offset": args.offset})
+        if status != 200:
+            return refused(status, answer, out)
+        for item in answer["items"]:
+            update = f" (replaces version {item['replaces']['version']})" if item.get("replaces") else ""
+            description = " ".join(str(item.get("description") or "").split())
+            out.write(f"{item['id']}  {item['name']} version {item['version']}{update}  proposer={item['proposed_by']}  "
+                      f"expires={item['expires_at']}\n    {description[:160]}\n")
+        out.write(f"{len(answer['items'])} proposal(s) on this page"
+                  + (f", {len(answer['withheld'])} withheld by the content filter" if answer["withheld"] else "") + "\n")
+        return 0
+    if args.command == "skill-show":
+        for number in range(SHOW_PAGES):
+            status, answer = call(conf, "/skills/review", {"project": args.project, "limit": PAGE, "offset": number * PAGE})
+            if status != 200:
+                return refused(status, answer, out)
+            found = [i for i in answer["items"] if i["id"] == args.skill]
+            if found:
+                text = found[0].pop("content")
+                out.write(json.dumps(found[0], indent=1, ensure_ascii=False) + "\n----- SKILL.md as readers receive it -----\n")
+                out.write(text if text.endswith("\n") else text + "\n")
+                return 0
+            if len(answer["items"]) + len(answer["withheld"]) < PAGE:
+                break
+        out.write(f"skill {args.skill} is not an open proposal in project {args.project}\n")
+        return 1
+    status, answer = call(conf, f"/skills/{args.skill}/{args.command.removeprefix('skill-')}", {})
+    if status != 200:
+        return refused(status, answer, out)
+    out.write(f"{args.skill}: {answer['state']}" + (f" (supersedes {answer['superseded']})" if answer.get("superseded") else "") + "\n")
+    return 0
+
+
 def run(args, conf, out):
+    if args.command == "skills" or args.command.startswith("skill-"):
+        return skills(args, conf, out)
     if args.command == "list":
         status, answer = page(conf, args.project, args.limit, args.offset)
         if status != 200:
@@ -118,13 +165,16 @@ def run(args, conf, out):
 def refused(status, answer, out):
     error = answer.get("error") if isinstance(answer.get("error"), dict) else {}
     detail = error.get("reason") or error.get("message") or answer.get("reason") or ""
+    if error.get("kind"):   # a skill refusal names its condition (memory_skills.DETAILED), e.g. self_approval
+        detail = f"{error['kind']}: {detail}"
     state = f" (state {answer['state']})" if answer.get("state") else ""
     out.write(f"refused: HTTP {status}{state} {detail}\n" if status else f"refused: {detail}\n")
     return 1
 
 
 def parser():
-    p = argparse.ArgumentParser(description="Review writes held for a shared memory scope (ADR-0145).")
+    p = argparse.ArgumentParser(description="Review writes held for a shared memory scope (ADR-0145) and proposed skills "
+                                            "(ADR-0198).")
     sub = p.add_subparsers(dest="command", required=True)
     listing = sub.add_parser("list", help="list held writes, oldest first")
     listing.add_argument("--project", required=True, help="your project alias bound to the reviewed shared scope")
@@ -135,6 +185,17 @@ def parser():
     show.add_argument("operation")
     for name, text in (("approve", "release a held write for delivery"), ("reject", "refuse a held write; its text is dropped")):
         sub.add_parser(name, help=text).add_argument("operation")
+    proposals = sub.add_parser("skills", help="list open skill proposals, oldest first")
+    proposals.add_argument("--project", required=True, help="your project alias bound to the skills scope")
+    proposals.add_argument("--limit", type=int, default=20, choices=range(1, PAGE + 1), metavar="1..50")
+    proposals.add_argument("--offset", type=int, default=0)
+    show = sub.add_parser("skill-show", help="print one proposal and its whole SKILL.md")
+    show.add_argument("--project", required=True)
+    show.add_argument("skill")
+    for name, text in (("skill-approve", "publish a proposal to every reader of the scope"),
+                       ("skill-reject", "refuse a proposal; its text is dropped"),
+                       ("skill-withdraw", "stop serving a proposal or an approved skill; its text is dropped")):
+        sub.add_parser(name, help=text).add_argument("skill")
     return p
 
 
