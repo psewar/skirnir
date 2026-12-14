@@ -13,6 +13,7 @@ fragen nach einer **Rolle** wie `standard:latest`, nicht nach einem Modell.
 | OpenAI-kompatible Werkzeuge und SDKs | `https://<name>:11434/v1` | Rolle | API-Key = Token |
 | Anthropic-SDKs, Claude Code | `https://<name>:11434` | Rolle, z. B. `code:latest` | `ANTHROPIC_AUTH_TOKEN` oder `ANTHROPIC_API_KEY` = Token |
 | Clients, die keinen Header senden können | `https://<name>:11434` | Rolle | Quell-IP (`ip:` im Client-Eintrag) |
+| MCP-Clients, nur Gedächtnis-Werkzeuge ([unten](#mcp-clients-gedächtnis-werkzeuge)) | `https://<name>:11434/v1/skirnir/mcp` | – | `Authorization: Bearer <token>` |
 
 Alle Endpunkte: [reference.de.md](reference.de.md#schnittstellen).
 
@@ -209,3 +210,78 @@ Bei erfolgreichem projektübergreifendem Recall über REST oder das Hindsight-Ga
 Persistente Sitzungen, Langzeitgedächtnis (`routing.memory`), verwalteter Kontext und gemeinsames Gedächtnis sind optional und
 standardmäßig aus. Überblick und Links zu den Einrichtungsanleitungen:
 [reference.de.md](reference.de.md#optionaler-persistenter-session-speicher).
+
+## MCP-Clients (Gedächtnis-Werkzeuge)
+
+Agenten-Werkzeuge, die das Model Context Protocol sprechen (Coding-Agenten, Chat-Agenten, Hausautomations-Assistenten),
+erreichen das Langzeitgedächtnis über einen Endpunkt, `POST /v1/skirnir/mcp` auf dem API-Port, mit ihrem normalen
+Client-Token. Er fügt keine Berechtigung hinzu: Jeder Client sieht und nutzt nur, was seine Gedächtnis-Grants erlauben,
+genau wie bei der REST-API ([ADR-0188](adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md)).
+
+**Einschalten** im Gedächtnis-Abschnitt (standardmäßig aus; braucht `hindsight.enabled`; wie jede Einstellung des
+Gedächtnis-Backends gilt sie nach einem Neustart):
+
+```yaml
+router:
+  hindsight:
+    enabled: true
+    retention_enabled: true      # ohne nur memory_recall
+    mcp_enabled: true
+    mcp_origins: []              # Browser-Origins, die ihn aufrufen dürfen; leer lehnt jede Anfrage mit Origin-Header ab
+```
+
+Der Client braucht einen Gedächtnis-Grant mit `owner: skirnir`, oder `owner: client` mit `strategy: manual`, wie für die
+REST-API ([gemeinsames Gedächtnis](../design/shared-memory-interoperability.de.md#aktivierung-und-berechtigungen)). Eine
+Identität allein über die Quelladresse erreicht das Gedächtnis nie.
+
+**Werkzeuge.** `tools/list` nennt nur die, die der Client nutzen kann; jedes listet die erlaubten Projekte des Clients.
+
+| Werkzeug | Argumente | Was es tut |
+|---|---|---|
+| `memory_recall` | `query`, `project` (optional bei einem lesbaren Projekt oder einem `default_project`) | Recall wie `POST /v1/skirnir/memory/recall`, samt `recall_with` und demselben Byte-Budget. Eine erste Textzeile nennt den Zustand (`memory_state`, Fakten, `trimmed`, `limited_by`), eine zweite die Fakten hinter dem Hinweis auf nicht vertrauenswürdige Daten. |
+| `memory_retain` | `content`, `project` (optional bei einem) | Speichert einen Fakt in einem **privaten** Projekt, das der Client schreiben darf. |
+| `memory_share` | `content`, `project` (optional bei einem) | Schlägt eine verallgemeinerte Lehre für einen **gemeinsamen Scope** vor, der den Client als Schreiber nennt. Seine Beschreibung verlangt vom Modell, keine Person, keinen Host, keine Adresse und nichts Privates zu nennen, und sagt je Projekt, ob ein Prüfer freigibt. |
+
+Schreibzugriffe gehen über den Weg der REST-API: Inhaltsfilter, Outbox und Prüfwarteschlange. Sie werden als
+unbestätigte Assistentenausgabe gespeichert (`confirmed: false`, Quelle `mcp:<werkzeug>`); derselbe Text ist eine
+Operation. Das Ergebnis sagt `Accepted` (Operation und Zustand), `Pending review` (zurückgehalten, bis ein Prüfer des
+Scopes freigibt, `POST /v1/skirnir/memory/review`) oder `Refused` mit festem Grund, nie den Inhalt. Es gibt keine
+Prüfwerkzeuge: Die Freigabe bleibt bei einem Menschen (`tools/memory_review.py`). **Jeden gemeinsamen Scope, in den
+Agenten über MCP schreiben, auf `review: true` setzen**; der Posture-Bericht nennt einen gemeinsamen Scope mit Schreibern
+ohne Prüfung (`memory_mcp_unreviewed_scope`).
+
+**Client-Konfiguration.** Die meisten MCP-Clients nehmen einen JSON-Eintrag wie diesen (Feldnamen je nach Client; das
+Token ist das eigene des Clients, aus dem Tab *Clients*):
+
+```json
+{
+  "mcpServers": {
+    "skirnir-memory": {
+      "type": "http",
+      "url": "https://router.example.org:11434/v1/skirnir/mcp",
+      "headers": { "Authorization": "Bearer ${SKIRNIR_TOKEN}" }
+    }
+  }
+}
+```
+
+**Protokoll.** Streamable HTTP mit JSON-Antworten, Revision 2026-07-28 ohne Handshake, und die Revisionen 2025-11-25 und
+2025-06-18 mit `initialize`: `initialize` wird beantwortet, ist aber nicht nötig, `ping` und `server/discover` werden
+beantwortet. Keine Session (`Mcp-Session-Id` wird weder vergeben noch gebraucht), kein SSE-Stream: `GET` und `DELETE`
+antworten 405. Eine JSON-RPC-Nachricht je POST (ein Batch wird abgelehnt), höchstens 1 MiB,
+`Content-Type: application/json`. Eine Notification bekommt 202. Eine Anfrage in Revision 2026-07-28 sendet
+`MCP-Protocol-Version`, `Mcp-Method` und, bei `tools/call`, `Mcp-Name`; ein Header, der dem Body widerspricht, wird
+abgelehnt (400, -32020).
+
+| Antwort | Wann |
+|---|---|
+| 404 | `mcp_enabled` ist aus, oder das Gedächtnis ist aus (`memory is disabled`) |
+| 401 / 403 | keine Client-Zugangsdaten oder kein Gedächtnis-Grant: wie bei `POST /v1/skirnir/memory/recall` |
+| 405 | jede Methode außer POST |
+| 403, -32600 | die Anfrage trägt einen `Origin`-Header, der nicht in `mcp_origins` steht |
+| 415 / 413, -32600 | `Content-Type` ist nicht `application/json` / der Body ist größer als 1 MiB |
+| 400, -32700 / -32600 | kein JSON, oder nicht genau eine JSON-RPC-2.0-Anfrage oder -Notification |
+| 400, -32022 | nicht unterstützte `MCP-Protocol-Version` (die Antwort nennt die unterstützten) |
+| 404, -32601 | unbekannte Methode |
+| 200, -32602 | unbekanntes Werkzeug (auch eines, das dieser Client nicht nutzen darf), oder Argumente kein Objekt |
+| 200, `isError: true` | das Werkzeug lehnt ab: ungültige Argumente, ein Projekt, das es nicht nutzen darf, der Inhaltsfilter, Gedächtnis nicht erreichbar |

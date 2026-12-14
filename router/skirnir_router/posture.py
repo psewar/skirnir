@@ -153,6 +153,16 @@ def findings(cfg, environ=None, view=None):
         if url.scheme == "http" and not _loopback(url.hostname or "") and not spec.get("ollama_tls_fingerprint"):
             out.append(Finding("node_plain_http", MEDIUM, "TM-11", f"static node {name} is reached over plain HTTP.",
                                "use an agent (tunnel) or HTTPS with ollama_tls_fingerprint"))
+    # TM-10, ADR-0188: through the MCP endpoint a writer's agent writes into a shared scope by a model's decision; with
+    # review the write waits for a reviewer before any other client recalls it (ADR-0145)
+    hindsight_cfg = getattr(cfg, "hindsight", None)
+    if getattr(hindsight_cfg, "enabled", False) and getattr(hindsight_cfg, "mcp_enabled", False):
+        for alias, shared in sorted((getattr(cfg, "memory_scopes", None) or {}).items()):
+            if shared.get("writers") and not shared.get("review"):
+                out.append(Finding("memory_mcp_unreviewed_scope", MEDIUM, "TM-10",
+                                   f"shared memory scope {alias} has writers but no review: their agents' MCP writes "
+                                   "reach every reader at once.",
+                                   f"set memory_scopes.{alias}.review: true with reviewers (ADR-0145), or accept it"))
     store = getattr(cfg, "session_store", None)
     if store is not None and getattr(store, "enabled", False):
         dsn = environ.get(store.dsn_env, "")

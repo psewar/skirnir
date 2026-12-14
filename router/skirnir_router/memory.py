@@ -68,10 +68,19 @@ def settings():
     return getattr(state.CFG, "hindsight", HindsightConfig())
 
 
-def scope_for(request, project, *, read=False, write=False, explicit=False):
+def principal_of(request):
+    """The client this request authenticated as with credentials (bearer, Basic or x-api-key), or UNAUTHENTICATED: memory
+    never follows an identity by source address or the router's own UI identity."""
     principal, via = auth.resolve_client(request)
     if not principal or via not in ("bearer", "basic", "x-api-key") or principal != request.get("client"):
         return UNAUTHENTICATED
+    return principal
+
+
+def scope_for(request, project, *, read=False, write=False, explicit=False):
+    principal = principal_of(request)
+    if failed(principal):
+        return principal
     return scope_for_principal(principal, project, read=read, write=write, explicit=explicit)
 
 
@@ -204,6 +213,12 @@ def recall_response(body, recalled):
     if recalled.state == "query_filtered":
         return web.json_response({"error": {"message": "memory query refused", "type": "memory_query_filtered", "reason": QUERY_FILTERED},
                                   "memory_state": recalled.state}, status=403, headers={"Cache-Control": "no-store"})
+    return web.json_response({**body, **recall_state(recalled)}, headers={"Cache-Control": "no-store"})
+
+
+def recall_state(recalled):
+    """The state fields of an answered recall (REST, gateway, MCP): memory_state, trimmed, duplicates, limited_by and, for
+    a recall with further projects, also and aggregate_state."""
     extra = {"also": list(recalled.also)} if recalled.also else {}
     if recalled.also:
         # memory_state describes the primary bank. The merged view can still contain usable facts.
@@ -214,8 +229,8 @@ def recall_response(body, recalled):
             extra["aggregate_state"] = "available"
         else:
             extra["aggregate_state"] = "partial"
-    return web.json_response({**body, "memory_state": recalled.state, "trimmed": recalled.trimmed, "duplicates": recalled.duplicates,
-                              "limited_by": recalled.limited_by, **extra}, headers={"Cache-Control": "no-store"})
+    return {"memory_state": recalled.state, "trimmed": recalled.trimmed, "duplicates": recalled.duplicates,
+            "limited_by": recalled.limited_by, **extra}
 
 
 def public_problem(problem, public):
@@ -553,6 +568,8 @@ def register(app):
     register(app)
     from . import memory_review   # ADR-0145: reviewers list, approve and reject held writes into a shared scope
     memory_review.register(app)
+    from . import memory_mcp   # ADR-0188: the same operations as MCP tools (hindsight.mcp_enabled, off -> 404)
+    memory_mcp.register(app)
 
 
 async def _api(request, result_for):
@@ -592,17 +609,25 @@ async def _api_result(request, service, write):
     origin = make_provenance(data.get("provenance", {}), scope.principal, confirmed=True)
     if failed(origin):
         return origin
-    operation = await service.submit(scope, event_id, data["content"], confirmed=True, provenance=origin)
+    admitted = await admit(service, scope, event_id, data["content"], confirmed=True, provenance=origin)
+    if failed(admitted):
+        return admitted
+    return web.json_response(admitted, status=202, headers={"Cache-Control": "no-store"})
+
+
+async def admit(service, scope, event_id, content, *, confirmed, provenance):
+    """An explicit retain (REST, MCP) through the one write path, service.submit: grants, the content filter, the outbox
+    and the review queue. {"operation_id", "state", "durable"}, or a Problem. state: "queued" in the in-memory queue,
+    else the outbox state, e.g. "pending" or "awaiting_review" (held for a reviewer, ADR-0145)."""
+    operation = await service.submit(scope, event_id, content, confirmed=confirmed, provenance=provenance)
     if failed(operation):
         return operation
-    result_state = "queued"
-    if service.outbox is not None:
-        row = await service.outbox.outbox_get(scope.principal, UUID(operation))
-        if failed(row):
-            return row
-        result_state = row["state"]
-    return web.json_response({"operation_id": operation, "state": result_state, "durable": service.outbox is not None},
-                             status=202, headers={"Cache-Control": "no-store"})
+    if service.outbox is None:
+        return {"operation_id": operation, "state": "queued", "durable": False}
+    row = await service.outbox.outbox_get(scope.principal, UUID(operation))
+    if failed(row):
+        return row
+    return {"operation_id": operation, "state": row["state"], "durable": True}
 
 
 async def handle_recall(request):
