@@ -2,55 +2,60 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "915aa43997bd36f9b2f795fb4ea9fb5c0b20035d",
- "change_digest": "d9a59bd37693f4be3bf46e3c562bbde0d78a25bb4501cc2bfa023dbddd873ee9",
+ "base_sha": "71c30ad451b6602e43f702d91f775d58985c3b80",
+ "change_digest": "5c267fb90fd756569b38d0a9ff6577223f92d32f349b63f670508cbb392b0380",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "design/routing-algorithm.md",
-  "docs/adr/0201-a-relayed-stream-that-ends-before-its-final-chunk-is-an-error.md",
+  "design/hindsight-memory.md",
+  "design/shared-memory-interoperability.de.md",
+  "design/shared-memory-interoperability.md",
+  "docs/adr/0202-recall-passes-on-hindsights-fact-dates-and-proof-count.md",
   "docs/adr/README.md",
   "docs/clients.de.md",
   "docs/clients.md",
   "docs/security/reviews/current.json",
-  "docs/troubleshooting.de.md",
-  "docs/troubleshooting.md",
-  "router/skirnir_router/anthropic_api.py",
-  "router/skirnir_router/cloud.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/proxy.py",
-  "router/skirnir_router/shape.py",
-  "router/skirnir_router/stream_end.py",
-  "test/selftest_context.py",
-  "test/selftest_stream_truncation.py"
+  "router/skirnir_router/hindsight.py",
+  "router/skirnir_router/memory.py",
+  "router/skirnir_router/memory_backend.py",
+  "router/skirnir_router/memory_gateway.py",
+  "router/skirnir_router/memory_mcp.py",
+  "test/integration_live_memory.py",
+  "test/selftest_memory.py",
+  "test/selftest_memory_backend.py",
+  "test/selftest_memory_mcp.py"
  ],
  "risk_ids": [
-  "TM-15"
+  "TM-10"
  ],
  "boundaries": [
-  "B1",
-  "B3",
-  "B6"
+  "B5"
  ],
- "summary": "Router 0.72.0 (ADR-0201). How a relayed stream ends (B3 node answers, B6 cloud answers, B1 what the client gets). Before: an Ollama stream that ended without its done chunk got the client format's clean tail and counted as ok; the cloud and OpenAI-compatible generators always added a final chunk even when the provider's SSE stopped without [DONE]/finish_reason/message_stop, so a managed turn on an OpenAI-compatible node committed a cut answer; a connection drop mid-body raised out of the read loop (Ollama clients got an HTTP 502 after the stream had begun, the body never ended in the self-test). Now stream_end.guarded is the single read boundary that turns ClientError/TimeoutError/OSError while reading into a StreamCut value (kind incomplete, dropped or timeout; fault = exception class name only); the generators end with a StreamCut instead of a final chunk when the end marker is missing (OpenAI: [DONE] or finish_reason; Anthropic: message_stop or stop_reason, nothing read after message_stop; an Anthropic mid-stream error event counts as incomplete without the provider's text). The relay ends a cut stream with the format's error event (502), outcome error or timeout, a stream_cut journal event, one breaker failure, and no managed-turn commit; a cut before the first chunk on the cloud path goes to the next candidate as before-first-byte failures do. A network fault after the done chunk is ignored. Log lines name kind and exception class, never response text or exception text (TM-15 log hygiene, context-sensitive requests stay redacted). Ollama's own mid-stream error line stays outside the breaker. Streamed answers are not retried. No change to authentication, grants, data classes, the cloud gate or the protocol.",
+ "summary": "Router 0.73.0 (ADR-0202). Memory recall (TM-10, B5): the router read created_at/updated_at from Hindsight recall results, fields Hindsight never sends in a recall (checked read-only in hindsightai/hindsight: client model recall_result.py at 0.4.0 to 1.3.2 and main, server http.py at 0.10.1, 1.0.0, 1.3.0 and main); it now reads mentioned_at, occurred_start, occurred_end and proof_count. New data from the backend that reaches clients and models: the three dates pass only as ISO 8601 text matching an anchored, bounded pattern (at most 35 characters, digits and separators only), so no free text enters a prompt through them, and they also pass the content filter (a rejected one drops the fact, as rejected provenance does); proof_count passes only as an int (bool refused) from 0 to 1,000,000. Traced consumers: MemoryService.recall feeds REST recall items, the model-context data message, managed sessions, the MCP tool memory_recall and the Hindsight-compatible gateway (memory_gateway.gateway_recall), all after grants and scope checks that this change does not touch; every field counts toward recall_max_bytes. The untrusted-memory notice now says facts, their dates and counts may be wrong; the MCP tool description says the same. document_id, chunk_id, context, tags, entities and attachments are deliberately not passed on. The curator listing (listed_fact: date, updated_at) is unchanged and matches Hindsight's MemoryUnitListItem. No change to authentication, grants, scopes, review, retention, the cloud path or the protocol.",
  "findings": [
   {
-   "id": "TM-15",
-   "evidence": "A cut stream was logged and journaled as a success, so operators and metrics could not see nodes or providers that stop mid-answer, and a managed session stored a cut answer as complete.",
-   "resolution": "Cut streams are errors with a stream_cut journal event and a breaker failure; the managed-turn test in test/selftest_context.py fails against the old code.",
+   "id": "TM-10",
+   "evidence": "Recalled facts reached clients and models without any date with a real Hindsight (created_at/updated_at were only in the synthetic test fixtures), so a model could not tell stale from fresh memory, and the fixtures hid it.",
+   "resolution": "The adapter reads Hindsight's real fields; fixtures use the full RecallResult field set; test/integration_live_memory.py asserts mentioned_at against a real Hindsight.",
+   "disposition": "fixed"
+  },
+  {
+   "id": "TM-10",
+   "evidence": "New backend-controlled fields in the model's context could carry text or instructions if passed unchecked.",
+   "resolution": "Dates only as anchored ISO 8601 (bounded length, no letters but T/Z), plus the content filter; proof_count only as a bounded int; tests cover a non-ISO date, a date hitting a deny term, a bool and out-of-range counts.",
    "disposition": "fixed"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_stream_truncation.py; python test/selftest_context.py",
+   "command": "python test/selftest_memory.py; python test/selftest_memory_backend.py; python test/selftest_memory_mcp.py",
    "result": "passed",
-   "evidence": "21 tests: read boundary incl. a broken tunnel stream; generators with and without end markers; router app against a fake Ollama upstream: missing done and a dropped connection give the error event in Ollama, OpenAI, Anthropic and Responses shapes with outcome error and one breaker failure; complete streams end cleanly; Ollama's error line stays one error; cloud cuts before and after the first byte; managed turn not committed. Against the old proxy.py/cloud.py the managed and end-of-stream tests fail and the drop tests hang."
+   "evidence": "REST recall and model context carry exactly mentioned_at, occurred_start, occurred_end and proof_count from a realistic Hindsight answer; byte-for-byte gateway and REST expectations; adapter type checks; policy cases. They fail against the former code (no dates; KeyError mentioned_at in the MCP test; unknown keyword in the typed-Fact tests)."
   },
   {
    "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
    "result": "passed",
-   "evidence": "128 workflow commands before merging main: only check_adr_index.py (gap ADR-0200, since merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283: the stream, context, storage and problems self-tests, check_adr_index.py, check_control_flow.py, ruff and the config check pass."
+   "evidence": "128 workflow commands before merging main: only check_adr_index.py (gap ADR-0200/0201, since merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283 and #284: the memory, memory backend, memory MCP, stream, storage and context self-tests, check_adr_index.py, check_control_flow.py, ruff and the config check pass."
   },
   {
    "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
@@ -61,11 +66,17 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
+  },
+  {
+   "command": "python test/integration_live_memory.py against a real Hindsight",
+   "result": "not_run",
+   "evidence": "needs a running Hindsight and a model key (live-memory.yml, dispatched by the maintainer); the new mentioned_at assertion first runs there."
   }
  ],
  "limitations": [
-  "A stream that a server ends with finish_reason but without [DONE] counts as complete (some servers never send [DONE]).",
-  "A cut counts against the node's breaker; a flaky network can take a node out of rotation for the breaker's cool-down, as faults before the first byte already do.",
-  "check_adr_index.py fails on this branch alone until ADR-0200 of the parallel pull request is merged; resolved by merging main after psewar/skirnir#283."
+  "Not checked against a running Hindsight in this session; the field names come from Hindsight's published models and server code.",
+  "Each fact takes up to about 150 bytes more of recall_max_bytes, so the default cap holds fewer facts.",
+  "check_adr_index.py failed on this branch alone until ADR-0200 and ADR-0201 were merged; resolved by merging main after psewar/skirnir#283 and psewar/skirnir#284.",
+  "Accepted by design, not a register risk acceptance: A model may read proof_count as evidence, although it counts facts in the same memory, possibly from the same writer. Notice, MCP description and documentation say it is the memory's own count, not proof; weighing it is the model's and the operator's matter (ADR-0202 consequence)."
  ]
 }
