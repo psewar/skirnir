@@ -1,5 +1,15 @@
 # Changelog
 
+## Signed Hindsight image in the live memory smoke (unreleased; router and agent unchanged)
+
+- The manual workflow *Opt-in real Hindsight memory smoke* accepts Hindsight's documented image name
+  `images.hindsight.ai/hindsight` (now the default) as well as `ghcr.io/vectorize-io/hindsight`, where Hindsight
+  publishes it. Because the container receives the test model key, the workflow resolves a tag to its digest,
+  verifies that digest's cosign signature from Hindsight's release workflow at a version tag (cosign v3.1.6, which
+  fixes four advisories in `cosign verify`) and starts exactly that digest (ADR-0197, proposed; TM-16). Images
+  signed before Hindsight's repository moved, and release candidates, are refused. New self-test
+  `test/selftest_live_memory_image.py` (in CI).
+
 ## The neutral check outside the router image (unreleased; router and agent unchanged)
 
 - CI's job *Router container image* failed on `main` since the neutral check came in (psewar/skirnir#258): its step
