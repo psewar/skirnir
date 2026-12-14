@@ -71,6 +71,7 @@ PUBLIC = (
     "semver.org",
     "signpath.org",
     "support.microsoft.com",
+    "token.actions.githubusercontent.com",  # GitHub Actions' OIDC issuer, which cosign checks (ADR-0197)
 )
 PLACEHOLDER_SUFFIXES = (".example", ".invalid", ".test", ".localhost", "example.org", "example.com", "example.net")
 # Site terms that are not site information in this repository. A word here is allowed wherever it appears; the reason

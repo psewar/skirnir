@@ -56,7 +56,8 @@ The official REST reference and retain/recall/Hermes guides were read on 2026-10
 - https://hindsight.vectorize.io/api-reference
 - https://hindsight.vectorize.io/developer/api/recall
 - https://hindsight.vectorize.io/developer/api/retain
-- https://github.com/vectorize-io/hindsight/blob/main/hindsight-docs/docs-integrations/hermes.md
+- https://github.com/hindsightai/hindsight/blob/main/hindsight-docs/docs-integrations/hermes.md (the repository
+  was `vectorize-io/hindsight` then; GitHub redirects the old path)
 
 The adapter uses these paths relative to the configured service URL:
 

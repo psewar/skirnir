@@ -2,93 +2,81 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "e3d7e87d06483bf999f45cb3057955181c65efa9",
- "change_digest": "e238614262061c203fbf06cf2131946000e35cb78d2a0c46d80fa66cc7d7daa9",
+ "base_sha": "b583dd59184bdcdbc01940c822ee7e186ef5aa7f",
+ "change_digest": "5f40536250bdc962e58c353f4a05d9f9e9e4df35ea07cfb10c06730550759070",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
+  ".github/workflows/live-memory.yml",
   "CHANGELOG.md",
-  "agent/README.md",
-  "agent/config.example.yaml",
-  "docs/adr/0196-each-proxy-node-has-its-own-router-token.md",
+  "design/hindsight-memory.md",
+  "design/memory-reliability.de.md",
+  "design/memory-reliability.md",
+  "design/shared-memory-interoperability.md",
+  "docs/adr/0197-the-live-memory-smoke-runs-only-a-signed-hindsight-image.md",
   "docs/adr/README.md",
-  "docs/install-agent.de.md",
-  "docs/install-agent.md",
   "docs/security/reviews/current.json",
   "docs/security/risk-register.json",
   "docs/security/threat-model.de.md",
   "docs/security/threat-model.md",
-  "router/config.example.yaml",
-  "router/skirnir_router/auth.py",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/config.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/poll.py",
-  "router/skirnir_router/posture.py",
-  "test/selftest_node_proxy_token.py"
+  "test/selftest_live_memory_image.py",
+  "tools/check_neutral.py"
  ],
  "risk_ids": [
-  "TM-07",
-  "TM-11"
+  "TM-16"
  ],
  "boundaries": [
-  "B3",
   "B9"
  ],
- "summary": "Router 0.69.0 (ADR-0196): a node reached over its agent's TLS proxy can have its own router token. Before, nreq sent router.heartbeat_token to every https node as X-Router-Token and the same value opened POST /v1/heartbeat/<node> for every node, so one agent's router.token opened every other node's proxy and the heartbeat injection (in auto TLS mode also a certificate fingerprint) for any node (TM-07, compromised approved agent; TM-11, direct backend access outside the router's grants). Traced: config.py validates nodes.<name>.proxy_token_env at load (name in capitals ending in _PROXY_TOKEN, only on an https ollama URL, one variable per node) and refuses otherwise; Node.__init__ takes the name, Node.proxy_token reads the variable at request time; nreq (the sole HTTP path to a node, the tunnel path unchanged) sends that token only to that node over the pinned TLS connection and raises its existing NodeNotReady (callers handle it as a ClientError at the network boundary) when the variable is unset or empty, never falling back to the shared token; a node without the key keeps heartbeat_token as before (no breaking change). The registry merges a static node's spec into a registered node of the same name as before; agents cannot set the key (configuration only, not EDITABLE). Node.snapshot reports proxy_token as own/missing/shared/none/null on the admin-only /admin/state; admin.py's config view shows the variable's name, never its value. posture.py reads only presence, length and the example hashes of the variable and prints no value (node_proxy_token_shared/missing/weak, medium, TM-07). handle_heartbeat now compares with auth.token_matches (constant time over SHA-256 digests, an empty configured token matches nothing, text UTF-8 cannot encode does not raise) and opens only with heartbeat_token. The agent, the tunnel protocol and its schemas are unchanged. The posture CLI run outside the service environment reports node_proxy_token_missing for every own token, like the session store DSN check.",
+ "summary": "CI only (ADR-0197): the manual workflow live-memory.yml hands the repository secret SKIRNIR_LIVE_TEST_LLM_KEY to a Hindsight container, and it trusted the image by name alone (ghcr.io/vectorize-io/hindsight). Hindsight's repository moved to hindsightai/hindsight and documents images.hindsight.ai/hindsight; checked: that host is a registry front for GHCR (WWW-Authenticate service=ghcr.io) and returns the same digest as ghcr.io/vectorize-io/hindsight for 1.3.2 and latest (sha256:ca6b4698...), GHCR still receives tags, Hindsight's release.yml says images are published to ghcr.io/vectorize-io and served as images.hindsight.ai, and the 1.3.2 image carries a cosign .sig whose Fulcio certificate names https://github.com/hindsightai/hindsight/.github/workflows/release.yml@refs/tags/v1.3.2 (issuer GitHub Actions). The workflow now accepts both names by an anchored regex (tag or sha256 digest), resolves a tag to its digest with docker buildx imagetools inspect, runs cosign verify on name@digest with that issuer and an anchored identity regex for release.yml at a vX.Y.Z tag, passes name@digest through a step output and starts the container only from it (the start step refuses a reference without a digest); inputs.image is read only in the verify step and only through an environment variable, never interpolated into the script. cosign comes from sigstore/cosign-installer pinned to a commit (v4.1.4) with cosign-release v3.1.6, which fixes four advisories in cosign verify; read in cosign v3.1.6's source that verify falls back to the legacy .sig format when no bundle is attached. The job keeps permissions contents: read; keyless verification needs no id-token. The trigger stays workflow_dispatch only, so only users with write access can run it; nothing runs on pull requests. Router, agent, protocol and the PR CI path are unchanged apart from the new self-test. Checker change, flagged for maintainer review: tools/check_neutral.py PUBLIC gains token.actions.githubusercontent.com (GitHub Actions' OIDC issuer, which cosign must be given); no other rule changes.",
  "findings": [
   {
-   "id": "TM-07",
-   "evidence": "The first draft accepted any capital name ending in _TOKEN and the same variable on several nodes: an operator could name another router secret (SKIRNIR_HINDSIGHT_TOKEN, a waker's token) and send it to a node, or give two nodes one variable and so one shared token again.",
-   "resolution": "The name must end in _PROXY_TOKEN and each node names its own variable; config.py refuses a borrowed name and a second node on the same variable, and test/selftest_node_proxy_token.py covers both refusals.",
+   "id": "TM-16",
+   "evidence": "Before this change any image under the allowed name ran with the test model key; the name says nothing about who built the image, and a tag can move between pull and run.",
+   "resolution": "The workflow verifies the cosign signature of Hindsight's release workflow for the resolved digest and runs that digest; test/selftest_live_memory_image.py rejects thirteen weakened variants.",
    "disposition": "fixed"
   },
   {
-   "id": "TM-07",
-   "evidence": "A proxy node without proxy_token_env still gets the router-wide heartbeat_token, as every proxy node did before this change; it is kept so existing configurations work without edits.",
-   "resolution": "Pre-existing, not introduced here. The posture report names every such node (node_proxy_token_shared, medium) with the next step, and the risk register's next action names it.",
+   "id": "TM-16",
+   "evidence": "The postgres:16 service image in live-memory.yml (and in ci.yml) is referenced by tag, not digest; test/check_pinned_references.py does not cover workflow service images.",
+   "resolution": "Pre-existing and not introduced here; the database gets only test-only credentials and no model key. Left for a separate change so this one stays on the Hindsight image.",
    "disposition": "baseline"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_node_proxy_token.py",
+   "command": "python test/selftest_live_memory_image.py",
    "result": "passed",
-   "evidence": "12 tests: configuration refusals (lowercase, foreign or borrowed name, token value as name, non-string, http and tunnel-only node, two nodes on one variable), own token sent, unset or empty variable refuses the node with nothing sent, shared token without the key, state field, posture findings without values, heartbeat injection refuses a node's own token, missing, empty, prefix, longer and non-ASCII tokens, accepts heartbeat_token, 410 without it."
+   "evidence": "14/14: thirteen rejected variants (no installer, installer by tag, cosign v3.1.5, no cosign version, no verify step, verify after start, start from inputs.image, start without digest check, identity of any repository, unanchored identity, verify the tag but run the digest, any registry, unanchored name check) and the shipped workflow."
   },
   {
-   "command": "test/selftest_node_proxy_token.py against the router of origin/main",
+   "command": "selftest findings() against origin/main's live-memory.yml",
    "result": "passed",
-   "evidence": "all 12 tests fail against router 0.68.2 (9 failures, 3 errors), so they detect the old behaviour."
+   "evidence": "reports 'no sigstore/cosign-installer step pinned to a commit' and 'no verify step with id image', so the test detects the old workflow."
   },
   {
-   "command": "python test/selftest_posture.py; python test/selftest_heartbeat_plausibility.py; python test/selftest_security.py; python test/selftest_poll_answers.py; python test/selftest_poll_node_faults.py",
+   "command": "bash name_check.sh (the workflow's name_re under bash [[ =~ ]])",
    "result": "passed",
-   "evidence": "all OK after the change."
+   "evidence": "accepts the two official names with tag or digest; refuses docker.io, hindsight-api, no tag, an injected '; echo', a tag starting with '-', a path segment, a look-alike host, a prefixed registry, an upper-case or short digest, tag plus digest and a trailing newline."
   },
   {
-   "command": "full local run of every workflow command (scratchpad full_check.sh)",
+   "command": "registry and signature inspection (curl against ghcr.io and images.hindsight.ai, gh api)",
    "result": "passed",
-   "evidence": "125 commands; only restore_coverage.py and trusted_gate.py fail locally because they need GitHub environment variables; the chained checks and integrations (control flow, pinned references, training data, locks, session/context/deletion/interoperability/live-memory integrations, neutral self-test) exit 0."
+   "evidence": "same digest for 1.3.2 and latest under both names, 225 tags each; the .sig certificate of 1.3.2 names hindsightai/hindsight release.yml at refs/tags/v1.3.2; the identity regex matches it and not sign-images.yml, a branch ref, the old vectorize-io identity or an rc tag."
   },
   {
-   "command": "python test/run_tests.py",
+   "command": "full local run of every workflow command except the end-to-end suite (scratchpad full_check.sh)",
    "result": "passed",
-   "evidence": "end-to-end suite: 346 PASS, 0 failures."
+   "evidence": "126 commands; the chained checks and integrations exit 0; only restore_coverage.py and trusted_gate.py fail locally because they need GitHub environment variables."
   },
   {
-   "command": "ruff check .; python router/router.py --check router/config.example.yaml --pure; python test/check_adr_index.py",
+   "command": "python test/check_pinned_references.py; ruff check .; python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "clean; configuration ok; 196 ADRs."
+   "evidence": "0 findings; clean; 197 ADRs."
   },
   {
-   "command": "python test/check_public_changes.py",
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py",
    "result": "passed",
-   "evidence": "run after staging this record."
-  },
-  {
-   "command": "python tools/check_neutral.py",
-   "result": "passed",
-   "evidence": "files and branch commits, with the private site term lists; run after committing."
+   "evidence": "run after staging this record and after committing."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -96,14 +84,19 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "a proxy node with its own token against a real agent's ollama_proxy",
+   "command": "cosign verify of the Hindsight image (local or by dispatching live-memory.yml)",
    "result": "not_run",
-   "evidence": "no agent with ollama_proxy runs in the test environment; the agent side is unchanged and its constant-time check of router.token is covered by agent/proxy_test.go."
+   "evidence": "building cosign locally was not permitted in this session, and dispatching the workflow would use the maintainer's test model key and provider; the verify step first runs when the maintainer dispatches the workflow."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "not_run",
+   "evidence": "CI-only change with no router code; a parallel session holds the loopback ports for its own run."
   }
  ],
  "limitations": [
-  "Whoever holds heartbeat_token (now only the router's own configuration once every proxy node has its own token) can still inject a certificate fingerprint for a node in auto TLS mode and, with a position on the network path, intercept that node's proxy traffic and token; a fixed ollama_tls_fingerprint or removing heartbeat_token avoids it. Unchanged by this PR.",
-  "The token is read from the router's environment at request time; rotating it needs the new value in the environment (a restart through render-env.sh) and in the agent's router.token at about the same time.",
-  "The posture CLI run outside the service environment cannot see the variables and reports node_proxy_token_missing."
+  "The signature check and the digest resolution run only on a manual dispatch; a mistake there shows on the first dispatch, before the key reaches any container (the start step refuses a reference without a verified digest).",
+  "The check depends on Sigstore's public services and trusts Hindsight's release workflow; a compromise of that workflow or of the hindsightai organisation would still produce a valid signature.",
+  "Images signed before Hindsight's repository moved, release candidates and re-signed old versions are refused."
  ]
 }
