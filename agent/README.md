@@ -161,7 +161,8 @@ Der Router (0.14.0) nimmt den Knoten beim Einschlafen sofort aus dem Routing und
 
 `ollama_proxy` startet einen HTTPS-Reverse-Proxy vor dem lokalen Ollama (Standard 0.0.0.0:11443 → 127.0.0.1:11434).
 Selbstsigniertes ECDSA-Zertifikat in `cert_dir` (beim ersten Start erzeugt), Fingerprint im `/health` und im Heartbeat
-(`ollama_tls_sha256`), Token-Pflicht (`X-Router-Token` = Router-Token, in konstanter Zeit verglichen, sonst 401), Streaming
+(`ollama_tls_sha256`), Token-Pflicht (`X-Router-Token` = `router.token`, in konstanter Zeit verglichen, sonst 401; seit
+Router 0.69.0 das eigene Token dieses Knotens aus `nodes.<name>.proxy_token_env` am Router, ADR-0196), Streaming
 ohne Pufferung. Seit 0.44.1 (ADR-0190) reicht er wie der Tunnel nur die Durchreich-Liste für Ollama durch (`passthrough.go`,
 ohne die Modellaufrufe von llama-server), alles andere bekommt 403; die `routes:` des Tunnels gelten hier nicht. Firewall-Regel
 in `install.firewall` mit `remote: [192.0.2.10]`. MQTT über TLS: `mqtt.tls: true`, Host per Name (Zertifikat), Port 8883.

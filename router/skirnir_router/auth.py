@@ -354,6 +354,16 @@ def hash_password(password, iterations=200_000, salt=None):
 PASSWORD_HASH = re.compile(r"pbkdf2:([1-9][0-9]{0,8}):((?:[0-9a-fA-F]{2})+):((?:[0-9a-fA-F]{2})+)")
 
 
+def _token_digest(token):
+    return hashlib.sha256(str(token).encode("utf-8", errors="backslashreplace")).digest()
+
+
+def token_matches(got, want):
+    """A presented token against a configured one in constant time (ADR-0196). Both are hashed first, so a token of another
+    length, or with a character UTF-8 cannot encode, takes the same path. An empty configured token matches nothing."""
+    return bool(want) and hmac.compare_digest(_token_digest(got), _token_digest(want))
+
+
 def verify_password(password, stored):
     """Password against 'pbkdf2:<rounds>:<salt-hex>:<hash-hex>' (hash_password); False also for an unreadable entry."""
     m = PASSWORD_HASH.fullmatch(str(stored or ""))

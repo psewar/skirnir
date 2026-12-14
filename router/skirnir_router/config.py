@@ -189,7 +189,9 @@ SCHEMA = {
                      "max_parallel": None}},
     "nodes": {"*": {"ollama": None, "vram_total_gib": None, "wol": None, "weight": None, "mac": None, "foreign_vram_baseline_gib": None,
                     "gpu": None, "ollama_tls_fingerprint": None, "ollama_tls_cert": None, "max_inflight": None,
-                    "waker": None}},
+                    "waker": None,
+                    # router 0.69.0 (ADR-0196): environment variable with this node's own token for its ollama_proxy
+                    "proxy_token_env": None}},
     "roles": {"*": {"exposed_as": None, "tiers": [_TIER], "latency_first": None, "priority": None, "canary": _CANARY, "shadow": _CANARY,
                     "options": dict.fromkeys(ROLE_OPTIONS), "system_append": None, "context_fit": None,
                     "answer_retry": None, "prefix_affinity": None}},
@@ -426,8 +428,11 @@ class Config:
         bad_fp = [n for n, spec in c["nodes"].items() if spec.get("ollama_tls_fingerprint") and not tls_fingerprint(spec["ollama_tls_fingerprint"])]
         if bad_fp:
             return invalid(f"nodes.{bad_fp[0]}.ollama_tls_fingerprint: SHA-256 expected (64 hex digits, colons allowed)")
+        proxy_token_envs = {}
         for name, spec in c["nodes"].items():
             if failed(problem := check_waker_choice((spec or {}).get("waker"), self.wakers, f"nodes.{name}.waker")):
+                return problem
+            if failed(problem := check_proxy_token_env(name, spec or {}, proxy_token_envs)):
                 return problem
         self.nodes = c["nodes"]
         if failed(problem := self._parse_roles(c["roles"])):
@@ -1148,6 +1153,34 @@ def unreadable_files(cfg):
     so root reads only what its owner and mode allow; checked before loading instead of catching the PermissionError."""
     files = [("control_tls.cert", cfg.control_tls[0]), ("control_tls.key", cfg.control_tls[1])] if cfg.control_tls else []
     return [(setting, path) for setting, path in files if not os.access(path, os.R_OK)]
+
+
+# ADR-0196: the variable that holds a node's own proxy token. render-env.sh renders secrets.env only with names in capitals
+# that end in _KEY or _TOKEN (ADR-0080), so EXTRA_SECRET_KEYS can carry this one. It ends in _PROXY_TOKEN, so no other
+# secret of the router (SKIRNIR_HINDSIGHT_TOKEN, a waker's token) can be named by mistake and sent to a node.
+PROXY_TOKEN_ENV = re.compile(r"[A-Z][A-Z0-9_]{0,51}_PROXY_TOKEN")
+
+
+def check_proxy_token_env(name, spec, seen):
+    """ADR-0196: nodes.<name>.proxy_token_env names the environment variable with the token the router sends to this node's
+    ollama_proxy (X-Router-Token) instead of the router-wide heartbeat_token. Only a node reached over that proxy (an
+    https:// ollama URL) has one; on any other node the key would protect nothing, so it is refused rather than ignored.
+    `seen` maps the variables of the nodes checked so far to their node: two nodes on one variable would share a token
+    again, so the second is refused."""
+    env = spec.get("proxy_token_env")
+    if env is None:
+        return None
+    where = f"nodes.{name}.proxy_token_env"
+    if not isinstance(env, str) or not PROXY_TOKEN_ENV.fullmatch(env):
+        return invalid(f"{where}: name of an environment variable in capitals ending in _PROXY_TOKEN expected, "
+                       "e.g. SKIRNIR_NODE_A_PROXY_TOKEN")
+    if not str(spec.get("ollama") or "").startswith("https://"):
+        return invalid(f"{where}: only for a node reached over the agent's ollama_proxy (ollama: https://...); "
+                       "a node behind the tunnel needs no token")
+    if env in seen:
+        return invalid(f"{where}: {env} is already the token of node {seen[env]}; each node needs its own variable")
+    seen[env] = name
+    return None
 
 
 def cert_fingerprint(pem_path):

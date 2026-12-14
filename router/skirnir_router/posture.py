@@ -3,7 +3,7 @@
 `router.py --posture <config.yaml>` and the start of the router report what the configuration allows that the threat
 model calls risky: an API port that serves unknown callers, a client policy changeable from the UI, clients recognised
 only by their source address or sharing one token, a control port open without login or whose admin part answers every
-network (ADR-0143), plaintext transport to a node's
+network (ADR-0143), a node proxy that gets the router-wide token (ADR-0196), plaintext transport to a node's
 Ollama, the session store, or an API port without TLS. Each finding names its code, severity, the risk it maps to and
 the next step; no secret, token, hash or connection string is printed. The check reads the configuration and, for the
 session store, the sslmode of the DSN in the environment (never the DSN itself), or for a SQLite URL the file's location
@@ -153,6 +153,8 @@ def findings(cfg, environ=None, view=None):
         if url.scheme == "http" and not _loopback(url.hostname or "") and not spec.get("ollama_tls_fingerprint"):
             out.append(Finding("node_plain_http", MEDIUM, "TM-11", f"static node {name} is reached over plain HTTP.",
                                "use an agent (tunnel) or HTTPS with ollama_tls_fingerprint"))
+        if url.scheme == "https":
+            out.extend(_proxy_token(name, spec, getattr(cfg, "heartbeat_token", ""), environ))
     # TM-10, ADR-0188: through the MCP endpoint a writer's agent writes into a shared scope by a model's decision; with
     # review the write waits for a reviewer before any other client recalls it (ADR-0145)
     hindsight_cfg = getattr(cfg, "hindsight", None)
@@ -198,6 +200,38 @@ def findings(cfg, environ=None, view=None):
                                "finished memory jobs keep their content in the outbox indefinitely.",
                                "set hindsight.outbox_retention_days to drop it after that many days (the job id stays)"))
     return out
+
+
+PROXY_TOKEN_MIN_LEN = 32   # ADR-0196: a node's own proxy token shorter than this is reported as weak
+
+
+def _proxy_token(name, spec, heartbeat_token, environ):
+    """ADR-0196 (TM-07): which token the agent's ollama_proxy of a static https node gets. The router-wide heartbeat_token
+    lets whoever reads it on one node call every other node's proxy and inject heartbeats, TLS fingerprints included, for
+    any node; a node's own token (proxy_token_env) opens only that node's proxy. Only the variable's presence and length
+    are read here, never its value in a finding."""
+    env = spec.get("proxy_token_env")
+    if not env:
+        if not heartbeat_token:
+            return []
+        return [Finding("node_proxy_token_shared", MEDIUM, "TM-07",
+                        f"static node {name} gets the router-wide heartbeat_token for its ollama_proxy: whoever reads it on "
+                        "one node can call every other node's proxy and inject heartbeats for any node.",
+                        f"give the node its own token: nodes.{name}.proxy_token_env naming a *_PROXY_TOKEN variable of the router "
+                        "with the value of router.token in that agent's configuration (ADR-0196)")]
+    value = environ.get(env, "")
+    if not value:
+        return [Finding("node_proxy_token_missing", MEDIUM, "TM-07",
+                        f"static node {name} names proxy_token_env {env}, which is not set here: the router does not "
+                        "reach the node over its proxy.",
+                        f"set {env} in the router's environment (render-env.sh: EXTRA_SECRET_KEYS), or run the posture "
+                        "check where the service environment is loaded")]
+    if len(value) < PROXY_TOKEN_MIN_LEN or hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest() in EXAMPLE_TOKEN_HASHES:
+        return [Finding("node_proxy_token_weak", MEDIUM, "TM-07",
+                        f"the proxy token of static node {name} ({env}) is shorter than {PROXY_TOKEN_MIN_LEN} characters "
+                        "or an example value.",
+                        "use a random token, e.g. openssl rand -hex 32, on the router and as router.token on the node")]
+    return []
 
 
 LARGE_CONTEXT_TOKENS = 32768   # a role tier with at least this num_ctx has a large KV cache (ADR-0162)

@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import os
 import time
 from collections import Counter
 
@@ -51,10 +52,14 @@ def nreq(node, method, path, **kw):
         if node.ssl is None:
             # exception-ok: nreq stands in for SESSION.request; callers handle an unreachable node as a ClientError at their network boundary
             raise NodeNotReady(f"{node.name}: TLS fingerprint unknown, waiting for a heartbeat")
+        token = node.proxy_token()
+        if token is None:
+            # exception-ok: nreq stands in for SESSION.request; callers handle an unreachable node as a ClientError at their network boundary
+            raise NodeNotReady(f"{node.name}: proxy token {node.proxy_token_env} is not set")
         kw["ssl"] = node.ssl
         h = dict(kw.get("headers") or {})
-        if state.CFG.heartbeat_token:   # Router token for the agent's TLS front-end (ollama_proxy, router.token)
-            h["X-Router-Token"] = state.CFG.heartbeat_token
+        if token:   # the agent's TLS front-end (ollama_proxy) compares it with its router.token
+            h["X-Router-Token"] = token
         kw["headers"] = h
     return state.SESSION.request(method, node.url + path, **kw)
 
@@ -134,6 +139,8 @@ class Node(Breaker):
         # TLS node (agent front-end before Ollama): certificate pinned via SHA-256 fingerprint, no CA.
         # "auto": agent reports its certificate fingerprint in heartbeat (secured by token + LE-TLS).
         self.tls = self.url.startswith("https://")
+        # Router 0.69.0 (ADR-0196): environment variable with this node's own X-Router-Token; empty = heartbeat_token
+        self.proxy_token_env = spec.get("proxy_token_env") or ""
         self.ssl = None
         self.tls_fp = ""
         self.tls_mode = "auto"
@@ -464,6 +471,24 @@ class Node(Breaker):
         learned["samples"] = learned.get("samples", 0) + 1
         state.REG.dirty = True
 
+    def proxy_token(self):
+        """X-Router-Token for the agent's ollama_proxy (ADR-0196): this node's own token from the environment variable
+        proxy_token_env, else the router-wide heartbeat_token (every TLS node got that one before router 0.69.0; "" = send
+        none). None when the node names a variable that is not set: the node is then not reached over its proxy, and never
+        with the shared token instead."""
+        if self.proxy_token_env:
+            return os.environ.get(self.proxy_token_env) or None
+        return state.CFG.heartbeat_token
+
+    def proxy_token_state(self):
+        """Which token this node's proxy gets, as a fact for /admin/state (ADR-0196): "own", "missing" (its variable is not
+        set), "shared" (heartbeat_token) or "none"; None for a node not reached over an ollama_proxy."""
+        if not self.tls:
+            return None
+        if self.proxy_token_env:
+            return "own" if os.environ.get(self.proxy_token_env) else "missing"
+        return "shared" if state.CFG.heartbeat_token else "none"
+
     def apply_spec(self, spec):
         """Adopt facts/policy of a registered node (registration or policy change in the UI)."""
         if spec.get("vram_total_gib"):
@@ -707,7 +732,7 @@ class Node(Breaker):
             "gpu_util": self.gpu_util, "implausible_fields": list(self.implausible_fields) + list(self.implausible_ps), "report_mismatch": {k: dict(v) for k, v in self.report_mismatch.items()}, "vram_free_gib": self.vram_free_gib,
             "vram_used_gib": self.vram_used_gib, "vram_total_gib": self.vram_total_gib, "foreign_vram_gib": round(self.foreign_vram_gib(), 2), "children_vram_gib": round(self.children_vram_gib, 2),
             "heartbeat_age_s": round(now - self.hb_ts, 1) if self.hb_ts else None,
-            "wol": self.wol, "waker": self.waker, "tunnel": self.tunnel is not None, "tls": self.tls, "fingerprint": self.fp[:16] if self.fp else None, "baseline_gib": round(self.baseline_gib(), 2), "weight": self.weight, "tls_fingerprint": self.tls_fp[:16] if self.tls_fp else None, "last_wake_age_s": round(now - self.last_wake, 1) if self.last_wake else None,
+            "wol": self.wol, "waker": self.waker, "tunnel": self.tunnel is not None, "tls": self.tls, "proxy_token": self.proxy_token_state(), "fingerprint": self.fp[:16] if self.fp else None, "baseline_gib": round(self.baseline_gib(), 2), "weight": self.weight, "tls_fingerprint": self.tls_fp[:16] if self.tls_fp else None, "last_wake_age_s": round(now - self.last_wake, 1) if self.last_wake else None,
             "gpu": self.gpu, "sensors": self.sensors, "gpu_guard": self.guard_view(now), "loaded_names_by_digest": sorted(m for m in self.models if self.is_loaded(m)),
             "breaker": self.breaker, "max_inflight": self.effective_max_inflight(), "draining": now < self.draining_until, "ollama_source": "push" if self.ollama_push_active(now) else "poll",
             "game": self.game, "memory": self.memory, "memory_pressure": self.mem_pressure,   # Agent >= 0.17.0
