@@ -4,8 +4,8 @@
 model calls risky: an API port that serves unknown callers, a client policy changeable from the UI, clients recognised
 only by their source address or sharing one token, a control port open without login or whose admin part answers every
 network (ADR-0143), a node proxy that gets the router-wide token (ADR-0196), plaintext transport to a node's
-Ollama, the session store, or an API port without TLS. Each finding names its code, severity, the risk it maps to and
-the next step; no secret, token, hash or connection string is printed. The check reads the configuration and, for the
+Ollama, the session store, or an API port without TLS, and an audit log the router does not rotate (ADR-0205). Each
+finding names its code, severity, the risk it maps to and the next step; no secret, token, hash or connection string is printed. The check reads the configuration and, for the
 session store, the sslmode of the DSN in the environment (never the DSN itself), or for a SQLite URL the file's location
 and mode (ADR-0114). At start the router also passes its own
 view of the file system (process_view.py, ADR-0083) and reports TLS files it could change; the CLI runs outside the
@@ -95,6 +95,16 @@ def findings(cfg, environ=None, view=None):
         if spec.get("token_sha256") in EXAMPLE_TOKEN_HASHES:
             out.append(Finding("client_example_token", HIGH, "TM-01", f"client {name} still has a well-known example token.",
                                f"give {name} its own token (router.py --init, or the Clients tab)"))
+    # TM-15, ADR-0205: without audit_log_max_mib the router never rotates the audit log (ADR-0132), and nothing the
+    # installation ships bounds it. A tool outside the router may (logrotate); the router cannot see that, so the fact is
+    # information and stays visible like every accepted finding.
+    if ca.get("audit_log") and not ca.get("audit_log_max_mib"):
+        out.append(Finding("audit_log_unrotated", INFO, "TM-15",
+                           f"the router does not rotate the audit log {ca['audit_log']} (client_auth.audit_log_max_mib is 0 "
+                           "or unset): unless a tool outside the router bounds it, it grows until its disk is full, and the "
+                           "router cannot see whether one does.",
+                           "set router.client_auth.audit_log_max_mib (e.g. 64) and audit_log_keep, or bound the file with "
+                           "logrotate or another external tool instead (ADR-0132)"))
     if not getattr(cfg, "control_users", None):
         out.append(Finding("control_without_users", HIGH, "TM-03", "control_auth has no users: the control port answers 503.",
                            "add router.control_auth.users (router.py --hash, or router.py --init)"))

@@ -209,7 +209,7 @@ decision engine.
 | `router.py --help` | List the commands |
 | `router.py --init <dir> [--public-url URL] [--user NAME] [--client NAME] [--cert PEM] [--key PEM]` | Write a first, safe configuration (see above) |
 | `router.py --check <config> [--pure] [--files]` | Validate a configuration; unknown keys are reported with a suggestion. `--files`: the files it names are readable. Exit code 0 = ok, 2 = invalid |
-| `router.py --posture <config> [--pure]` | What the configuration allows that the threat model calls risky (observe mode, unlocked policy, shared or example tokens, address-only clients, control port without login or TLS or with an admin part open to every network, API port without TLS, plaintext backends …), each with severity and next step ([ADR-0064](adr/0064-report-the-security-posture-as-facts.md)). Exit code 0 also with findings. The start log additionally reports TLS files the running router could change or replace (`tls_files_changeable`, [ADR-0083](adr/0083-router-reports-tls-files-it-could-change.md)); the command runs outside the unit and cannot see that. While it runs, the router also reports per node `ollama_parallel_large_context` (info) from its agents' heartbeats, logged once per change ([ADR-0162](adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)); the command has no agent reports and cannot show it either |
+| `router.py --posture <config> [--pure]` | What the configuration allows that the threat model calls risky (observe mode, unlocked policy, shared or example tokens, address-only clients, control port without login or TLS or with an admin part open to every network, API port without TLS, plaintext backends, an audit log the router does not rotate (`audit_log_unrotated`, info, [ADR-0205](adr/0205-the-posture-report-names-an-audit-log-the-router-does-not-rotate.md)) …), each with severity and next step ([ADR-0064](adr/0064-report-the-security-posture-as-facts.md)). Exit code 0 also with findings. The start log additionally reports TLS files the running router could change or replace (`tls_files_changeable`, [ADR-0083](adr/0083-router-reports-tls-files-it-could-change.md)); the command runs outside the unit and cannot see that. While it runs, the router also reports per node `ollama_parallel_large_context` (info) from its agents' heartbeats, logged once per change ([ADR-0162](adr/0162-the-agent-reports-an-allowlist-of-its-ollama-childs-runtime-settings.md)); the command has no agent reports and cannot show it either |
 | `router.py --hash` | PBKDF2 hash for `control_auth.users`; asks without echo |
 
 `--pure` ignores an adjacent `roles.yaml` (changes made in the web UI). Run the commands with the venv's Python
@@ -414,6 +414,8 @@ The router then needs a service manager of its own, for example a scheduled task
 - `control_tls` set and `api_tls: true`.
 - Certificate and key in `/etc/skirnir-router/certs`, `/etc/skirnir-router/tls` or outside the router's writable
   folders; the start log reports `tls_files_changeable` otherwise.
+- Audit log bounded: `client_auth.audit_log_max_mib` set (`--init` writes 64) or an external tool such as logrotate;
+  `--posture` reports `audit_log_unrotated` while the router does not rotate it.
 - Port 11435 firewalled to GPU nodes and admin machines.
 - Ollama on every node bound to loopback.
 - Fingerprint compared with `skirnir-agent identity` before approving a node.
