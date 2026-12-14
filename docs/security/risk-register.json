@@ -346,6 +346,26 @@
         ".github/workflows/release-provenance.yml"
       ],
       "validation_gap": "V14: a refresh is still a manual pull request, but a weekly run fails when one is overdue (ADR-0144); entries only the router or container lock has are not compared; distribution packages follow the distribution's updates; provenance covers the agent binaries, the router is released as source."
+    },
+    {
+      "id": "TM-17",
+      "title": "Unauthenticated speech listener",
+      "boundaries": [
+        "B1",
+        "B3"
+      ],
+      "priority": "P2",
+      "status": "open",
+      "scenario": "A host inside a speech service's allow list (or a broad allow) uses the Wyoming listener: it sends audio for transcription or text to speak and occupies sessions; audio and text cross the network unencrypted; a client that stops reading or loops connect/close tries to hold sessions or flood the log.",
+      "controls": "No listener without router.services; allow is required and checked on the peer address before any read (an empty list refuses everyone); bounded lines, data, payload, audio length, text length and sessions; idle bound on reads and, since router 0.64.2, on writes, with the close bounded as well; refusals are logged at most once per service, source and reason in 300 s and 120 lines a minute overall; nested JSON from a client or node is a refusal or a failed node, not an exception; the posture report names a listener on a network address (speech_listener_on_network) and an allow list wider than a /24 or /64 (speech_allow_broad).",
+      "next_action": "Keep the listener on a trusted network with allow on the Home Assistant host(s); resolve or accept speech_allow_broad before a rollout.",
+      "owner_role": "maintainer and operator",
+      "test_refs": [
+        "test/selftest_speech.py",
+        "test/selftest_speech_hardening.py",
+        "test/selftest_posture.py"
+      ],
+      "validation_gap": "Wyoming has no authentication or TLS by design; the address check trusts the network's addressing (no spoofing protection beyond TCP). Throughput limits per source are not enforced."
     }
   ]
 }

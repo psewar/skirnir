@@ -21,12 +21,15 @@ Agent- und Ollama-Updates, die Gedächtnis-Outbox), die Knotenkarten und die let
 
 Zehn Bereiche in der Kopfleiste, mit einem Zähler, wo etwas Aufmerksamkeit braucht:
 
-- **Knoten** (`#nodes`, `#node/<name>`, `#updates`): Laufzeitzustand, GPU, VRAM aufgeteilt in Modelle, fremde Nutzung
-  und frei, geladene Modelle (mit ihrer Aufteilung auf VRAM und RAM, wenn ein Teil im Arbeitsspeicher liegt), die
-  Einstellungen des Ollama-Kindprozesses und Hinweise dazu; registrierte Agenten mit Fakten, Freigabe, Policy je Knoten (WOL, Gewicht,
-  Busy-Schwellen, GPU-Schutz, MQTT, Auto-Update), Widerrufen und Löschen; *Updates*: hinterlegte Agent-Version,
-  Ollama-Versionsprüfung und Rollout je Knoten.
-- **Rollen** (`#roles`, `#role/<name>`, `#try`): Stufen-Editor mit Priorität, Canary, Shadow; **Ausprobieren** (Rolle oder
+- **Knoten** (`#nodes`, `#node/<name>`, `#updates`): eine Tabelle zum Vergleichen der Knoten (Zustand, GPU und VRAM,
+  geladene Modelle, Anfragen, Agent), darüber die Agenten, die auf Freigabe warten; die Ansicht eines Knotens zeigt
+  seinen Laufzeitzustand, VRAM aufgeteilt in Modelle, fremde Nutzung und frei, geladene Modelle (mit ihrer Aufteilung
+  auf VRAM und RAM, wenn ein Teil im Arbeitsspeicher liegt), die Einstellungen des Ollama-Kindprozesses und Hinweise
+  dazu, die Fakten des Agenten, die Policy je Knoten (WOL, Gewicht, Busy-Schwellen, GPU-Schutz, MQTT, Auto-Update),
+  Widerrufen und Löschen; *Updates*: hinterlegte Agent-Version, Ollama-Versionsprüfung und Rollout je Knoten.
+- **Rollen** (`#roles`, `#role/<name>`, `#try`): eine Tabelle der Rollen (Stufen, welche Stufe jetzt bedienen würde,
+  Priorität, warm zuerst, Experimente); die Ansicht einer Rolle hält den Stufen-Editor mit Priorität, Canary, Shadow
+  ([ADR-0186](adr/0186-the-node-role-and-model-lists-are-tables-and-an-object-is-edited-in-its-view.md)); **Ausprobieren** (Rolle oder
   Modell, num_ctx, execution, Datenklasse, Priorität, think) mit Knoten, Stufe, Grund, übersprungenen Stufen, Dauer
   aufgeteilt in Warteschlange / Modell / Router; **Lasttest** (n Anfragen mit Parallelität c, dazu Sonden mit
   `interactive`).
@@ -34,8 +37,9 @@ Zehn Bereiche in der Kopfleiste, mit einem Zähler, wo etwas Aufmerksamkeit brau
   Cloud, Grenzen, Anfragen, zuletzt gesehen); in der Ansicht eines Clients wird sein Secret erzeugt und rotiert,
   und seine Quell-IPs, Rollen und Grenzen werden dort bearbeitet
   ([ADR-0178](adr/0178-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md)).
-- **Modelle** (`#models`, `#model/<name>`): Katalog mit Gewichten, Kontext-Kosten, VRAM-Bedarf, Tempo, Fähigkeiten,
-  Messen und Benchmark; Cloud-Modelle mit Preisen.
+- **Modelle** (`#models`, `#model/<name>`): eine Katalogtabelle nur zum Lesen mit Gewichten, Kontext-Kosten,
+  VRAM-Bedarf, Quelle, Tempo, Fähigkeiten, Knoten und Rollen; die Ansicht eines Modells zeigt, wo es läuft, und bietet
+  Messen und Benchmark, für ein Cloud-Modell seine Preise und seinen Kontext.
 - **Cloud** (`#cloud`): Anbieter, Ausgaben gegen Budget, Breaker, Obergrenzen der Datenklassen.
 - **Verkehr** (`#traffic`): **Live-Grafiken** (Canvas aus `/metrics` und `/admin/usage`): Anfragen/min, Tokens/s, GPU und
   VRAM je Knoten, Tage-Verlauf, Latenz-Histogramm, Anteile nach Knoten/Rolle/Client, effektiv genutzte Modelle.

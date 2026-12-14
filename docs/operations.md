@@ -19,18 +19,23 @@ against the budget, open and failed agent and Ollama updates, the memory outbox)
 
 Ten areas in the top bar, with a counter where something needs attention:
 
-- **Nodes** (`#nodes`, `#node/<name>`, `#updates`): runtime state, GPU, VRAM split into models, foreign use and free,
-  loaded models (with their VRAM/RAM split when part of a model is in system RAM), the Ollama child's settings and
-  notes on them; registered agents with facts, approval, per-node policy (WOL, weight, busy thresholds, GPU guard,
-  MQTT, auto-update), revoke and delete; *Updates*: staged agent version, Ollama version check and rollout per node.
-- **Roles** (`#roles`, `#role/<name>`, `#try`): tier editor with priority, canary, shadow; **Try it** (role or model,
+- **Nodes** (`#nodes`, `#node/<name>`, `#updates`): a table to compare the nodes (state, GPU and VRAM, loaded models,
+  requests, agent), agents waiting for approval above it; a node's own view shows its runtime state, VRAM split into
+  models, foreign use and free, loaded models (with their VRAM/RAM split when part of a model is in system RAM), the
+  Ollama child's settings and notes on them, the agent's facts, per-node policy (WOL, weight, busy thresholds, GPU
+  guard, MQTT, auto-update), revoke and delete; *Updates*: staged agent version, Ollama version check and rollout per
+  node.
+- **Roles** (`#roles`, `#role/<name>`, `#try`): a table of the roles (tiers, which tier would serve now, priority,
+  warm first, experiments); a role's own view holds the tier editor with priority, canary, shadow ([ADR-0186](adr/0186-the-node-role-and-model-lists-are-tables-and-an-object-is-edited-in-its-view.md));
+  **Try it** (role or model,
   num_ctx, execution, data class, priority, think) with node, tier, reason, skipped tiers, duration split into queue /
   model / router; **load test** (n requests with concurrency c, plus probes with `interactive`).
 - **Clients** (`#clients`, `#client/<name>`): a table to compare the clients (identity, roles, data class, cloud,
   limits, requests, last seen); a client's own view generates and rotates its secret and edits its source IPs,
   roles and limits ([ADR-0178](adr/0178-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md)).
-- **Models** (`#models`, `#model/<name>`): catalogue with weights, context cost, VRAM need, speed, capabilities,
-  measure and benchmark; cloud models with prices.
+- **Models** (`#models`, `#model/<name>`): a read-only catalogue table with weights, context cost, VRAM need, source,
+  speed, capabilities, nodes and roles; a model's own view shows where it runs and offers measure and benchmark, for a
+  cloud model its prices and context.
 - **Cloud** (`#cloud`): providers, spend against budget, breaker, data class ceilings.
 - **Traffic** (`#traffic`): **live charts** (canvas from `/metrics` and `/admin/usage`): requests/min, tokens/s, GPU and
   VRAM per node, daily history, latency histogram, shares by node/role/client, effectively used models.

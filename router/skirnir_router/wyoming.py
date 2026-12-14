@@ -60,7 +60,7 @@ async def read_event(reader, limits, idle_s):
         return closed("eof")
     try:
         header = json.loads(line)
-    except ValueError:  # exception-ok: parsing untrusted JSON; whether it is JSON shows only the parse
+    except (ValueError, RecursionError):  # exception-ok: parsing untrusted JSON; validity (and a nesting deeper than the parser follows) shows only the parse
         return closed("invalid")
     if not isinstance(header, dict) or not isinstance(header.get("type"), str) \
             or not 0 < len(header["type"]) <= MAX_TYPE_CHARS:
@@ -88,7 +88,7 @@ async def read_event(reader, limits, idle_s):
     if extra:
         try:
             more = json.loads(extra)
-        except ValueError:  # exception-ok: parsing untrusted JSON; whether it is JSON shows only the parse
+        except (ValueError, RecursionError):  # exception-ok: parsing untrusted JSON; validity (and a nesting deeper than the parser follows) shows only the parse
             return closed("invalid")
         if not isinstance(more, dict):
             return closed("invalid")
@@ -107,13 +107,17 @@ def encode(event_type, data=None, payload=b""):
     return json.dumps(header, separators=(",", ":")).encode() + b"\n" + body + payload
 
 
-async def write_event(writer, event_type, data=None, payload=b""):
-    """Send one event; False when the peer is gone (the caller ends the session)."""
+async def write_event(writer, timeout_s, event_type, data=None, payload=b""):
+    """Send one event; False when the peer is gone or has not taken it within timeout_s (the caller ends the session).
+    The bound matters for a client that stops reading: once the socket buffer is full, drain() would wait forever and
+    hold the session slot and the node's stream (the idle bound covers reads only)."""
     if writer.is_closing():
         return False
     try:
         writer.write(encode(event_type, data, payload))
-        await writer.drain()
-    except ConnectionError:  # exception-ok: network boundary, the peer closed while the router was writing
+        await asyncio.wait_for(writer.drain(), timeout_s)
+    except TimeoutError:  # exception-ok: network boundary, the peer did not take the bytes within the bound
+        return False
+    except OSError:  # exception-ok: network boundary, the peer reset or the connection timed out while writing
         return False
     return True

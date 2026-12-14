@@ -14,6 +14,30 @@ if (LANG !== 'de' && LANG !== 'en') LANG = String(navigator.language || 'de').to
 document.documentElement.lang = LANG;
 const LOCALE = LANG === 'de' ? 'de-CH' : 'en-GB';
 const I18N_EN = {   // German source -> English; 'tag>Text' = only for text nodes in that element
+  "Alle Modelle →": "All models →",
+  "Alle Rollen →": "All roles →",
+  "Einstellungen und Aktionen: Knoten anklicken": "Settings and actions: open the node",
+  "Entscheidungen zu diesem Modell →": "Decisions for this model →",
+  "Entscheidungen zu dieser Rolle →": "Decisions for this role →",
+  "Experimente": "Experiments",
+  "GPU {u} %": "GPU {u} %",
+  "Messen, Benchmark und Preise: Modell anklicken": "Measure, benchmark and prices: open the model",
+  "Noch keine Rolle. Lege unten eine an.": "No role yet. Add one below.",
+  "Preis je 1 Mio. Tokens": "Price per 1M tokens",
+  "Preise und Kontext": "Prices and context",
+  "Stufe {n}": "Tier {n}",
+  "Stufen": "Tiers",
+  "VRAM-Bedarf": "VRAM need",
+  "Wo es läuft": "Where it runs",
+  "global ({v})": "global ({v})",
+  "jetzt bereit": "ready now",
+  "kein Knoten": "no node",
+  "nach Umschalten (Stufe {n})": "after switching (tier {n})",
+  "ohne Agent (statisch)": "no agent (static)",
+  "{f} frei von {t} · fremd {o}": "{f} free of {t} · foreign {o}",
+  "{i} / {m}": "{i} / {m}",
+  "{i} / {o} je 1 Mio. Tokens": "{i} / {o} per 1M tokens",
+  "Ändern: Rolle anklicken": "To change one, open the role",
   "noch nie": "never",
   "vor {n} s": "{n} s ago",
   "vor {n} min": "{n} min ago",
@@ -117,7 +141,6 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "Jeder Agent meldet sich mit seinem Schlüssel; neue warten auf Freigabe. Fakten (GPU, VRAM, MAC) kommen vom Agenten, die Policy setzt du in der Ansicht des Knotens.": "Every agent registers with its key; new ones wait for approval. Facts (GPU, VRAM, MAC) come from the agent; you set the policy in the node's view.",
   "Warten auf Freigabe": "Waiting for approval",
   "Im Betrieb": "In service",
-  "Agent {v}": "Agent {v}",
   "verbunden": "connected",
   "nicht verbunden": "not connected",
   "Noch kein Knoten. Ein Agent meldet sich nach der Installation selbst an (docs/install-agent.md) und wartet hier auf Freigabe.": "No node yet. An agent registers itself after installation (docs/install-agent.md) and waits here for approval.",
@@ -923,13 +946,12 @@ function nodeCard(name, n, extra) {
   const loaded = Object.entries(n.loaded || {});
   const spill = n.ram_spill_gib || {};
   const waiting = ((D.state.admission || {}).by_node || {})[name] || 0;
-  const total = n.vram_total_gib || 0, used = loaded.reduce((a, [, g]) => a + (Number(g) || 0), 0);
+  const total = n.vram_total_gib || 0;
   const cls = n.state === 'offline' ? 'attn-bad' : (n.breaker === 'open' || (n.gpu_guard || {}).problem) ? 'attn-warn' : '';
   return h('article', { class: ['card', 'node', cls], sec: 'node:' + name },
     h('header', null, h('h3', null, h('a', { class: 'stretch', route: ['node', name] }, name)), stateBadge(n), nodeFlags(n)),
     h('div', { class: 'sub' }, [n.gpu, n.busy_reason ? tv(n.busy_reason) : '', n.wol ? 'WOL' : ''].filter(Boolean).join(' · ') || ' '),
-    n.gpu_known && total ? h('div', { class: 'meter', role: 'img', 'aria-label': t('VRAM: {l} GiB Modelle, {f} GiB fremd, {r} GiB frei von {t} GiB', { l: used.toFixed(1), f: (n.foreign_vram_gib || 0).toFixed(1), r: (n.vram_free_gib ?? 0).toFixed(1), t: total.toFixed(1) }) },
-      h('i', { class: 'loaded', pct: 100 * used / total }), h('i', { class: 'foreign', pct: 100 * (n.foreign_vram_gib || 0) / total })) : null,
+    vramMeter(n),
     h('div', { class: 'sub' }, n.gpu_known
       ? t('GPU {u} % · {f} frei von {t} · fremd {o}', { u: n.gpu_util ?? '–', f: gib(n.vram_free_gib), t: gib(total), o: gib(n.foreign_vram_gib) })
       : n.gpu_present === false ? t('keine GPU') : t('keine GPU-Werte (kein Agent)')),
@@ -1074,15 +1096,48 @@ function viewNodes() {
     viewHead(t('Knoten'), { sub: nodeSub(), intro: t('Jeder Agent meldet sich mit seinem Schlüssel; neue warten auf Freigabe. Fakten (GPU, VRAM, MAC) kommen vom Agenten, die Policy setzt du in der Ansicht des Knotens.') }),
     ERR.nodes ? sec('err', null, null, errLine('nodes')) : null,
     pend.length ? sec('pending', t('Warten auf Freigabe'), null, h('div', { class: 'grid wide' }, pend.map(agentPendingCard))) : null,
-    sec('list', t('Im Betrieb'), null, names.length ? h('div', { class: 'grid' }, names.map(n => nodeCard(n, st.nodes[n],
-      (byName[n] || []).filter(r => r.state === 'approved').map(r => h('div', { class: 'sub' }, t('Agent {v}', { v: (r.facts || {}).agent_version || '?' }),
-        r.connected ? ' · ' + t('verbunden') : h('span', { class: 'warn' }, ' · ' + t('nicht verbunden')))))))
+    sec('list', t('Im Betrieb'), names.length ? h('span', { class: 'muted small' }, t('Einstellungen und Aktionen: Knoten anklicken')) : null,
+      names.length ? card(null, h('div', { class: 'scroll-x' }, h('table', { class: 'ctable' },
+        h('thead', null, h('tr', null, NODE_COLS().map(c => h('th', { scope: 'col' }, c)))),
+        h('tbody', null, names.map(n => nodeRow(n, st.nodes[n], byName[n] || []))))))
       : empty(t('Noch kein Knoten. Ein Agent meldet sich nach der Installation selbst an (docs/install-agent.md) und wartet hier auf Freigabe.'))),
     revoked.length ? sec('revoked', t('Gesperrt'), null, card(null, h('ul', { class: 'plain lines' }, revoked.map(r => h('li', { sec: 'rv:' + r.fp },
       link(['node', r.name], r.name), h('span', { class: 'muted small mono' }, r.fp.slice(0, 16) + '…'),
       h('button', { class: 'small', click: ['nodeApprove', r.fp, r.name], fk: 'ra:' + r.fp }, t('wieder freigeben')),
       h('button', { class: 'small', click: ['nodeDel', r.fp, r.name], fk: 'rd:' + r.fp }, t('löschen'))))))) : null,
   ];
+}
+// The node list is a table to compare nodes at a glance (ADR-0186, as the client table of ADR-0178): one row per node in
+// the order of its name, every value as text as well; policy, actions and facts live in the node's view.
+const NODE_COLS = () => [t('Knoten'), 'GPU & VRAM', t('Geladen'), t('Anfragen'), 'Agent'];
+function vramMeter(n) {
+  const total = n.vram_total_gib || 0, used = Object.values(n.loaded || {}).reduce((a, g) => a + (Number(g) || 0), 0);
+  if (!n.gpu_known || !total) return null;
+  return h('div', { class: 'meter', role: 'img', 'aria-label': t('VRAM: {l} GiB Modelle, {f} GiB fremd, {r} GiB frei von {t} GiB', { l: used.toFixed(1), f: (n.foreign_vram_gib || 0).toFixed(1), r: (n.vram_free_gib ?? 0).toFixed(1), t: total.toFixed(1) }) },
+    h('i', { class: 'loaded', pct: 100 * used / total }), h('i', { class: 'foreign', pct: 100 * (n.foreign_vram_gib || 0) / total }));
+}
+function nodeRow(name, n, regs) {
+  const [L1, L2, L3, L4, L5] = NODE_COLS();
+  const loaded = Object.entries(n.loaded || {}), spill = n.ram_spill_gib || {};
+  const waiting = ((D.state.admission || {}).by_node || {})[name] || 0;
+  const agents = regs.filter(r => r.state === 'approved');
+  const flags = nodeFlags(n);
+  return h('tr', { sec: 'n:' + name, class: n.state === 'offline' ? 'row-bad' : (n.breaker === 'open' || (n.gpu_guard || {}).problem) ? 'row-warn' : null },
+    td(L1, h('span', { class: 'nowrap' }, link(['node', name], h('b', null, name)), ' ', stateBadge(n)),
+      flags.length ? h('div', null, flags) : null,
+      h('div', { class: 'muted' }, [n.gpu, n.busy_reason ? tv(n.busy_reason) : '', n.wol ? 'WOL' : ''].filter(Boolean).join(' · ') || null)),
+    td(L2, n.gpu_known
+      ? [t('GPU {u} %', { u: n.gpu_util ?? '–' }), vramMeter(n), h('div', { class: 'muted' }, t('{f} frei von {t} · fremd {o}', { f: gib(n.vram_free_gib), t: gib(n.vram_total_gib), o: gib(n.foreign_vram_gib) }))]
+      : h('span', { class: 'muted' }, n.gpu_present === false ? t('keine GPU') : t('keine GPU-Werte (kein Agent)'))),
+    td(L3, loaded.length ? h('ul', { class: 'models-loaded' }, loaded.map(([m, g]) => h('li', null,
+      link(['model', m], m), h('span', { class: 'muted' }, gib(g)),
+      Object.hasOwn(spill, m) ? badge('bad', t('{g} GiB im RAM', { g: Number(spill[m]).toFixed(1) }), t('ein Teil liegt im Arbeitsspeicher und läuft auf der CPU: jede Anfrage ist viel langsamer')) : null)))
+      : h('span', { class: 'muted' }, t('nichts geladen'))),
+    td(L4, t('{i} / {m}', { i: n.inflight ?? 0, m: n.max_inflight ?? '?' }), waiting ? h('div', { class: 'warn' }, t('{n} wartend', { n: waiting })) : null),
+    td(L5, agents.length ? agents.map(r => h('div', null, (r.facts || {}).agent_version || '?',
+      r.connected ? h('span', { class: 'muted' }, ' · ' + t('verbunden')) : h('span', { class: 'warn' }, ' · ' + t('nicht verbunden')),
+      (r.update || {}).pending ? [' ', badge('warn', '→ ' + r.update.available)] : null))
+      : h('span', { class: 'muted' }, t('ohne Agent (statisch)'))));
 }
 function agentPendingCard(r) {
   const f = r.facts || {};
@@ -1267,25 +1322,60 @@ const modelTitle = m => ({ now: null, switch: t('erst nach Umschalten: der Route
                            none: t('kein Knoten kann dieses Modell gerade bedienen') })[modelReach(m)];
 const modelOptions = sel => allModels().map(m => h('option', { value: m, title: modelTitle(m), selected: m === sel }, modelLabel(m)));
 const roleSub = () => [[['roles'], t('Rollen')], [['try'], t('Ausprobieren')]];
-function viewRoles(target) {
+// The role list is a table to compare roles (ADR-0186): its tiers in order, which tier can serve now, priority, warm
+// first and experiments; a role is edited in its own view (#role/<name>), whose changes feed the one save bar.
+const ROLE_COLS = () => [t('Rolle'), t('Stufen'), t('jetzt bereit'), t('Priorität'), t('warm zuerst'), t('Experimente')];
+const roleChanged = rname => !CFG0 || JSON.stringify(CFG0.roles[rname]) !== JSON.stringify(CFG.roles[rname]);
+function roleReady(r) {   // the first tier a node or a cloud provider can serve now, by the same reach as the editor's marks
+  const i = r.tiers.findIndex(tr => modelReach(tr.model) === 'now');
+  if (i >= 0) return [t('Stufe {n}', { n: i + 1 }), h('div', { class: 'muted' }, modelLabel(r.tiers[i].model))];
+  const sw = r.tiers.findIndex(tr => modelReach(tr.model) === 'switch');
+  if (sw >= 0) return h('span', { class: 'warn', title: modelTitle(r.tiers[sw].model) }, t('nach Umschalten (Stufe {n})', { n: sw + 1 }));
+  return h('span', { class: 'bad' }, t('kein Knoten'));
+}
+function roleRow(rname, r) {
+  const [L1, L2, L3, L4, L5, L6] = ROLE_COLS();
+  const lf = r.latency_first, exps = ['canary', 'shadow'].filter(k => r[k]);
+  return h('tr', { sec: 'r:' + rname },
+    td(L1, h('span', { class: 'nowrap' }, link(['role', rname], h('code', null, rname + ':latest')),
+      roleChanged(rname) ? h('span', { class: 'warn', title: t('ungespeicherte Änderungen') }, ' ●') : null)),
+    td(L2, h('ol', { class: 'tiers' }, r.tiers.map(tr => h('li', { title: modelTitle(tr.model) }, link(['model', tr.model], modelLabel(tr.model)),
+      h('span', { class: 'muted' }, ' @' + Math.round((tr.num_ctx || 0) / 1024) + 'k' + (tr.busy_ok ? ' · busy_ok' : '')))))),
+    td(L3, roleReady(r)),
+    td(L4, r.priority || 'normal'),
+    td(L5, lf == null ? h('span', { class: 'muted' }, t('global ({v})', { v: t(CFG.warm_first ? 'an' : 'aus') })) : t(lf ? 'an' : 'aus')),
+    td(L6, exps.length ? exps.map(k => h('div', null, (k === 'canary' ? '🐤 ' : '🌒 ') + r[k].model + ' · ' + r[k].percent + ' %'))
+      : h('span', { class: 'muted' }, '–')));
+}
+function viewRoles() {
   if (!CFG) return [viewHead(t('Rollen')), sec('l', null, null, errLine('config') || empty(t('Lädt …')))];
   const names = Object.keys(CFG.roles);
   return [
     viewHead(t('Rollen'), { sub: roleSub(), intro: t('Clients sehen jede Rolle als <rolle>:latest. Die Rangliste gilt für Kaltstarts und als Qualitätsobergrenze; ein geladenes Modell der Liste gewinnt (warm zuerst), Rang 1 wird nach einer Spielphase wieder vorgeladen; busy_ok darf auf einem Spiel-Rechner laufen; ☁ = Cloud-Stufe, ↻ = erst nach Umschalten, ✕ = gerade kein Knoten.') }),
-    target && !Object.hasOwn(CFG.roles, target) ? sec('nf', null, null, empty(t('Die Rolle {r} gibt es nicht (mehr).', { r: target }))) : null,
-    sec('list', null, null, h('div', { class: 'stack' }, names.map(r => roleCard(r, CFG.roles[r], r === target)))),
+    sec('list', null, names.length ? h('span', { class: 'muted small' }, t('Ändern: Rolle anklicken')) : null,
+      names.length ? card(null, h('div', { class: 'scroll-x' }, h('table', { class: 'ctable' },
+        h('thead', null, h('tr', null, ROLE_COLS().map(c => h('th', { scope: 'col' }, c)))),
+        h('tbody', null, names.map(r => roleRow(r, CFG.roles[r]))))))
+        : empty(t('Noch keine Rolle. Lege unten eine an.'))),
     sec('add', null, null, card(null, h('div', { class: 'row' },
       h('input', { type: 'text', class: 'w-200', placeholder: t('neue Rolle, z. B. vision'), value: FORMS.role.name, input: ['field', 'role', 'name', 'text'], fk: 'newrole', 'aria-label': t('neue Rolle') }),
       h('button', { click: ['addRole'], fk: 'addrole' }, t('+ Rolle')),
       h('label', { class: 'ml-auto' }, h('input', { type: 'checkbox', checked: !!CFG.expose_concrete_models, change: ['exposeConcrete'], fk: 'expose' }), ' ' + t('konkrete Modellnamen auch an Clients anbieten'))))),
   ];
 }
+function viewRole(name) {
+  name = name.replace(/:latest$/, '');  // clients name a role standard:latest; the link may carry it
+  const head = viewHead(name + ':latest', { crumbs: link(['roles'], t('Rollen')), sub: roleSub() });
+  if (!CFG) return [head, sec('l', null, null, errLine('config') || empty(t('Lädt …')))];
+  if (!Object.hasOwn(CFG.roles, name)) return [head, sec('nf', null, null, empty(t('Die Rolle {r} gibt es nicht (mehr).', { r: name })), link(['roles'], t('Alle Rollen →')))];
+  return [head, sec('edit', null, link(['decisions', { q: name }], t('Entscheidungen zu dieser Rolle →')), roleCard(name, CFG.roles[name], false))];
+}
 function roleCard(rname, r, isTarget) {
   const capsEff = D.state.capabilities_effective || {};
   const caps = r.tiers.map(tr => capsEff[tr.model] || (D.state.capabilities || {})[tr.model]);
   const cloudTiers = r.tiers.filter(tr => isCloud(tr.model)).length;
   const lf = r.latency_first, prio = r.priority || 'normal';
-  const changed = !CFG0 || JSON.stringify(CFG0.roles[rname]) !== JSON.stringify(r);
+  const changed = roleChanged(rname);
   return h('div', { class: ['card', 'role', isTarget ? 'target' : ''], sec: 'role:' + rname, id: 'role-' + rname.replace(/[^\w-]/g, '_') },
     h('header', null, h('h3', null, h('code', null, rname + ':latest')), changed ? badge('acc', CFG0 && CFG0.roles[rname] ? t('geändert') : t('neu')) : null,
       h('select', { class: 'w-auto', title: t('leer = globale Einstellung (warm_first={v})', { v: CFG.warm_first }), change: ['roleField', rname, 'latency_first', 'flagOrNull'], fk: 'lf:' + rname, 'aria-label': t('warm zuerst') },
@@ -1453,57 +1543,68 @@ function viewClient(name) {
 }
 
 // ---- models ----
-function viewModels(target) {
+// The model list is a table that only shows (ADR-0186): memory need, source, speed, capabilities, nodes and roles. The
+// prices and context of a cloud model, measuring and the benchmark live in the model's view (#model/<name>).
+const MODEL_COLS = () => [t('Modell'), t('Gewichte'), t('Kontext-Kosten'), 'VRAM @8k / @32k / @64k', t('Quelle'), t('Tempo (warm)'), 'Capabilities', t('Knoten'), t('Rollen')];
+const MODEL_TIPS = () => [null, t('Speicher des Modells ohne Kontext'), t('Zuwachs pro 1000 Token Kontext (KV-Cache)'),
+  t('Gewichte + Kontext + Reserve; bei Cloud: Preis in / out'), null,
+  t('Benchmark: gen tok/s · prompt tok/s · TTFT | passiv: EWMA der letzten Anfragen · Fehlerrate'), null, null, null];
+const modelNodes = m => Object.entries((D.state && D.state.nodes) || {}).filter(([, n]) => (n.models || []).includes(m)).map(([k]) => k).sort((a, b) => a.localeCompare(b));
+const modelRoles = m => Object.entries((CFG && CFG.roles) || {}).map(([r, x]) => [r, x.tiers.map((tr, i) => tr.model === m ? i + 1 : 0).filter(Boolean)]).filter(([, ns]) => ns.length);
+function modelInfo(m) {   // what the list and the view both show about a model, computed once per render
+  const st = D.state, ovh = st.fit_overhead_gib ?? 0.8;
+  const c = (st.catalog_effective || {})[m] || CFG.models[m] || {};
+  const caps = ((st.capabilities_effective || {})[m] || (st.capabilities || {})[m] || []).filter(x => x !== 'completion');
+  const perf = Object.values(st.perf || {}).filter(p => p.model === m).sort((a, b) => a.node.localeCompare(b.node));
+  const known = c.weights_gib != null;
+  const need = k => known ? (c.weights_gib + (c.kv_gib_per_1k || 0) * k + ovh).toFixed(1) : '?';
+  return { c, caps, perf, known, need, ovh, cloud: isCloud(m) };
+}
+function modelSource(c, known) {
+  return !known ? h('span', { class: 'warn' }, t('unbekannt → Dateigröße +20 %'))
+    : (c.source || '').startsWith('measured') ? [h('span', { class: 'ok' }, t('gemessen')), h('span', { class: 'muted' }, ' ' + (c.measured_at || '') + (c.measured_on ? ' ' + t('auf {n}', { n: c.measured_on }) : '')), c.partial_offload ? h('span', { class: 'bad' }, ' ⚠ partial offload') : null]
+    : (c.source || '').startsWith('Alias') ? h('span', { class: 'muted' }, c.source) : h('span', { class: 'warn' }, t('geschätzt'));
+}
+const kvCost = c => (c.kv_gib_per_1k || 0) * 1000 < 10 ? '≈ 0' : (c.kv_gib_per_1k * 1024).toFixed(0) + ' MiB';
+function perfLine(p, withNode) {   // one node's speed: benchmark, else EWMA; the passive average and error share below
+  const b = p.bench, a = p.passive, e = p.ewma, o = p.outcomes || {};
+  const n = (o.recent || []).length, err = n ? Math.round(100 * (o.recent || []).filter(x => x !== 'ok').length / n) : 0;
+  return h('div', { title: p.node + (b ? ', Benchmark ' + b.at + ' @' + b.num_ctx : '') }, withNode ? h('span', { class: 'muted' }, p.node + ': ') : null,
+    b ? [h('b', null, String(b.gen_tps)), ` tok/s · ${b.prompt_tps ?? '–'} prompt · ${b.ttft_ms} ms`] : e ? [h('b', null, String(e.gen_tps)), ' tok/s ', h('span', { class: 'muted' }, '(EWMA)')] : h('span', { class: 'muted' }, t('kein Benchmark')),
+    a ? h('div', { class: 'muted' }, `∅ ${a.n}: ${a.gen_tps} tok/s · ${a.prompt_tps || '–'} prompt · ${a.ttft_ms} ms`, n ? h('span', { class: err ? 'warn' : '' }, ` · ${err} % ` + t('Fehler')) : null) : null);
+}
+const capBadges = caps => caps.length ? caps.map(x => badge('cap', x)) : h('span', { class: 'muted' }, '?');
+const nodeLinks = ns => ns.length ? ns.map((n, i) => [i ? ', ' : '', link(['node', n], n)]) : h('span', { class: 'muted' }, '–');
+const roleLinks = rs => rs.length ? rs.map(([r, ns], k) => [k ? ', ' : '', link(['role', r], r), h('span', { class: 'muted' }, ' ' + t('Stufe {n}', { n: ns.join('/') }))]) : h('span', { class: 'muted' }, '–');
+function modelRow(m) {
+  const [L1, L2, L3, L4, L5, L6, L7, L8, L9] = MODEL_COLS(), x = modelInfo(m), c = x.c;
+  const pending = Object.hasOwn(MODEL_CHANGES, m) ? h('span', { class: 'warn', title: t('ungespeicherte Änderungen') }, ' ●') : null;
+  const none = () => h('span', { class: 'muted' }, '–');
+  const busy = (D.state.measuring || {})[m] || (D.state.benching || {})[m];
+  const name = td(L1, h('span', { class: 'nowrap' }, x.cloud ? h('span', { class: 'cloudc' }, '☁ ') : null, link(['model', m], m), pending),
+    x.cloud && c.provider_model ? h('div', { class: 'muted' }, c.provider_model) : null,
+    busy ? h('div', { class: 'warn' }, tv(busy.step)) : null);
+  if (x.cloud) {
+    const pr = c.price_per_m || c.price_chf_per_m || {};   // price_chf_per_m: the old name (ADR-0105)
+    return h('tr', { sec: 'm:' + m }, name, td(L2, none()), td(L3, none()),
+      td(L4, h('span', { class: 'cloudc' }, t('{i} / {o} je 1 Mio. Tokens', { i: pr.input ?? '–', o: pr.output ?? '–' })), c.context_tokens ? h('div', { class: 'muted' }, t('Kontext') + ' ' + c.context_tokens) : null),
+      td(L5, h('span', { class: 'muted' }, t('Katalog'))), td(L6, x.perf.length ? x.perf.map(p => perfLine(p, x.perf.length > 1)) : none()),
+      td(L7, capBadges(x.caps)), td(L8, h('span', { class: 'cloudc' }, 'cloud:' + c.cloud)), td(L9, roleLinks(modelRoles(m))));
+  }
+  return h('tr', { sec: 'm:' + m }, name, td(L2, x.known ? c.weights_gib + ' GiB' : '–'),
+    td(L3, x.known ? kvCost(c) + ' / 1k ' + t('Token') : '–'), td(L4, `${x.need(8)} / ${x.need(32)} / ${x.need(64)} GiB`),
+    td(L5, modelSource(c, x.known)), td(L6, x.perf.length ? x.perf.map(p => perfLine(p, x.perf.length > 1)) : none()),
+    td(L7, capBadges(x.caps)), td(L8, nodeLinks(modelNodes(m))), td(L9, roleLinks(modelRoles(m))));
+}
+function viewModels() {
   if (!CFG) return [viewHead(t('Modelle')), sec('l', null, null, errLine('config') || empty(t('Lädt …')))];
   const st = D.state, ovh = st.fit_overhead_gib ?? 0.8, M = FORMS.nm;
   if (!M.prov && (CFG.cloud_providers || []).length) M.prov = CFG.cloud_providers[0];
-  const measuring = st.measuring || {}, benching = st.benching || {};
-  const busyAny = Object.keys(measuring).length || Object.keys(benching).length;
-  const capsEff = st.capabilities_effective || {};
-  const onNodes = m => Object.entries(st.nodes).filter(([, n]) => (n.models || []).includes(m)).map(([k]) => k);
-  const rows = allModels().map(m => {
-    const c = (st.catalog_effective || {})[m] || CFG.models[m] || {};
-    const caps = (capsEff[m] || (st.capabilities || {})[m] || []).filter(x => x !== 'completion');
-    const perf = Object.values(st.perf || {}).filter(p => p.model === m);
-    const tempo = perf.length ? perf.map(p => {
-      const b = p.bench, a = p.passive, e = p.ewma, o = p.outcomes || {};
-      const n = (o.recent || []).length, err = n ? Math.round(100 * (o.recent || []).filter(x => x !== 'ok').length / n) : 0;
-      return h('div', { title: p.node + (b ? ', Benchmark ' + b.at + ' @' + b.num_ctx : '') }, perf.length > 1 ? h('span', { class: 'muted' }, p.node + ': ') : null,
-        b ? [h('b', null, String(b.gen_tps)), ` tok/s · ${b.prompt_tps ?? '–'} prompt · ${b.ttft_ms} ms`] : e ? [h('b', null, String(e.gen_tps)), ' tok/s ', h('span', { class: 'muted' }, '(EWMA)')] : h('span', { class: 'muted' }, t('kein Benchmark')),
-        a ? h('div', { class: 'muted' }, `∅ ${a.n}: ${a.gen_tps} tok/s · ${a.prompt_tps || '–'} prompt · ${a.ttft_ms} ms`, n ? h('span', { class: err ? 'warn' : '' }, ` · ${err} % ` + t('Fehler')) : null) : null);
-    }) : h('span', { class: 'muted' }, '–');
-    const capCell = caps.length ? caps.map(x => badge('cap', x)) : h('span', { class: 'muted' }, '?');
-    const nodesCell = onNodes(m).length ? onNodes(m).map((n, i) => [i ? ', ' : '', link(['node', n], n)]) : h('span', { class: 'muted' }, '–');
-    const rowCls = m === target ? 'target-row target' : '';
-    if (isCloud(m)) {
-      const pr = c.price_per_m || c.price_chf_per_m || {};   // price_chf_per_m: the old name (ADR-0105)
-      const uiModel = (CFG.ui_models || []).includes(m), pend = MODEL_CHANGES[m] || {};
-      const prices = pend.price_per_m || pr;
-      const ed = (k, v, ph) => h('input', { class: 'inl', type: 'number', step: 0.01, min: 0, value: v ?? '', placeholder: ph, title: t('{ph} je 1 Mio. Tokens', { ph }), change: ['modelField', m, k], fk: `mf:${m}:${k}`, 'aria-label': t('{ph} je 1 Mio. Tokens', { ph }) });
-      return h('tr', { class: rowCls, sec: 'm:' + m }, h('td', null, h('span', { class: 'cloudc' }, '☁ '), m, c.provider_model ? h('div', { class: 'muted' }, c.provider_model) : null, uiModel ? h('div', { class: 'muted' }, t('aus der UI')) : null),
-        h('td', { class: 'muted' }, '–'), h('td', { class: 'muted' }, '–'),
-        h('td', null, h('span', { class: 'cloudc' }, ed('input', prices.input, 'in'), ' / ', ed('output', prices.output, 'out')),
-          h('div', { class: 'muted' }, t('Kontext') + ' ', h('input', { class: 'inl', type: 'number', step: 1000, min: 1000, value: (pend.context_tokens ?? c.context_tokens) ?? '', change: ['modelField', m, 'context_tokens'], fk: `mf:${m}:ctx`, 'aria-label': t('Kontext') }))),
-        h('td', { class: 'muted' }, t('Katalog')), h('td', null, tempo), h('td', null, capCell), h('td', { class: 'cloudc' }, 'cloud:' + c.cloud),
-        h('td', null, uiModel ? h('button', { class: 'small', title: t('aus dem Katalog entfernen (nur Einträge aus der UI)'), click: ['delCloudModel', m], fk: 'dm:' + m, 'aria-label': t('aus dem Katalog entfernen (nur Einträge aus der UI)') }, '✕') : null));
-    }
-    const known = c.weights_gib != null;
-    const need = k => known ? (c.weights_gib + (c.kv_gib_per_1k || 0) * k + ovh).toFixed(1) : '?';
-    const src = !known ? h('span', { class: 'warn' }, t('unbekannt → Dateigröße +20 %'))
-      : (c.source || '').startsWith('measured') ? [h('span', { class: 'ok' }, t('gemessen')), h('span', { class: 'muted' }, ' ' + (c.measured_at || '') + (c.measured_on ? ' ' + t('auf {n}', { n: c.measured_on }) : '')), c.partial_offload ? h('span', { class: 'bad' }, ' ⚠ partial offload') : null]
-      : (c.source || '').startsWith('Alias') ? h('span', { class: 'muted' }, c.source) : h('span', { class: 'warn' }, t('geschätzt'));
-    const mst = measuring[m], bst = benching[m];
-    const btn = mst ? h('span', { class: 'warn' }, tv(mst.step), mst.error ? ': ' + mst.error : '')
-      : bst ? h('span', { class: 'warn' }, 'Benchmark: ', tv(bst.step), bst.error ? ': ' + bst.error : '')
-      : [h('button', { class: 'small', click: ['measure', m], fk: 'me:' + m, disabled: !!busyAny, title: t('lädt das Modell bei 8k und 32k Kontext auf einem freien Knoten (~1 Min.)') }, t((c.source || '').startsWith('measured') ? 'neu messen' : 'Messen')), ' ',
-         h('button', { class: 'small', click: ['bench', m], fk: 'be:' + m, disabled: !!busyAny, title: t('standardisierter Warm-Benchmark (~30 s)') }, 'Benchmark')];
-    return h('tr', { class: rowCls, sec: 'm:' + m }, h('td', null, m), h('td', null, known ? c.weights_gib + ' GiB' : '–'),
-      h('td', null, known ? ((c.kv_gib_per_1k || 0) * 1000 < 10 ? '≈ 0' : (c.kv_gib_per_1k * 1024).toFixed(0) + ' MiB') + ' / 1k ' + t('Token') : '–'),
-      h('td', null, `${need(8)} / ${need(32)} / ${need(64)} GiB`), h('td', null, src), h('td', null, tempo), h('td', null, capCell), h('td', null, nodesCell), h('td', null, btn));
-  });
   return [
     viewHead(t('Modelle'), { intro: t('VRAM-Bedarf = Gewichte + Kontext-Kosten × Kontextgröße + {o} GiB Reserve; gemessen wird bei 8k und 32k Kontext auf einem freien Knoten. Cloud-Modelle (☁) brauchen kein VRAM; ihre Preise (je 1 Mio. Tokens) speisen Budget und Usage.', { o: ovh }) }),
-    target && !allModels().includes(target) ? sec('nf', null, null, empty(t('Das Modell {m} kennt der Router nicht (mehr).', { m: target }))) : null,
+    sec('table', null, h('span', { class: 'muted small' }, t('Messen, Benchmark und Preise: Modell anklicken')), card(null, h('div', { class: 'scroll-x' }, h('table', { class: 'ctable' },
+      h('thead', { sec: 'h' }, h('tr', null, MODEL_COLS().map((x, i) => h('th', { scope: 'col', title: MODEL_TIPS()[i] }, x)))),
+      h('tbody', { sec: 'b' }, allModels().map(modelRow)))))),
     sec('new', t('Neues Cloud-Modell'), null, card(null, h('div', { class: 'formgrid', title: t('Cloud-Modell in den Katalog aufnehmen: Name im Router (z. B. openai:gpt-5.4), Anbieter, Name beim Anbieter (leer = Teil nach dem Doppelpunkt), Preise je 1 Mio. Tokens, Kontext') },
       h('input', { type: 'text', placeholder: t('☁ neues Cloud-Modell, z. B. openai:gpt-5.4'), value: M.name, input: ['field', 'nm', 'name', 'text'], fk: 'nm:name', 'aria-label': t('Name im Router'), class: 'wide2' }),
       h('select', { change: ['field', 'nm', 'prov', 'text'], fk: 'nm:prov', 'aria-label': t('Anbieter') }, (CFG.cloud_providers || []).map(p => h('option', { value: p, selected: p === M.prov }, p))),
@@ -1513,13 +1614,45 @@ function viewModels(target) {
       h('input', { type: 'number', placeholder: t('Kontext'), step: 1000, min: 1000, value: M.ctx, input: ['field', 'nm', 'ctx', 'text'], fk: 'nm:ctx', 'aria-label': t('Kontext') }),
       h('label', { class: 'muted', title: 'think: false -> reasoning_effort minimal' }, h('input', { type: 'checkbox', checked: M.reason, change: ['field', 'nm', 'reason', 'checked'], fk: 'nm:reason' }), ' reasoning'),
       h('button', { click: ['addCloudModel'], fk: 'nm:add' }, t('+ aufnehmen'))))),
-    sec('table', null, null, card(null, h('div', { class: 'scroll-x' }, h('table', null,
-      h('thead', { sec: 'h' }, h('tr', null,
-        h('th', null, t('Modell')), h('th', { title: t('Speicher des Modells ohne Kontext') }, t('Gewichte')), h('th', { title: t('Zuwachs pro 1000 Token Kontext (KV-Cache)') }, t('Kontext-Kosten')),
-        h('th', { title: t('Gewichte + Kontext + Reserve; bei Cloud: Preis in / out') }, 'VRAM @8k / @32k / @64k'), h('th', null, t('Quelle')),
-        h('th', { title: t('Benchmark: gen tok/s · prompt tok/s · TTFT | passiv: EWMA der letzten Anfragen · Fehlerrate') }, t('Tempo (warm)')), h('th', null, 'Capabilities'), h('th', null, t('Knoten')), h('th'))),
-      h('tbody', { sec: 'b' }, rows))))),
   ];
+}
+function viewModel(m) {
+  const head = badges => viewHead(m, { crumbs: link(['models'], t('Modelle')), badges });
+  if (!CFG) return [head(null), sec('l', null, null, errLine('config') || empty(t('Lädt …')))];
+  if (!allModels().includes(m)) return [head(null), sec('nf', null, null, empty(t('Das Modell {m} kennt der Router nicht (mehr).', { m })), link(['models'], t('Alle Modelle →')))];
+  const st = D.state, x = modelInfo(m), c = x.c;
+  const measuring = st.measuring || {}, benching = st.benching || {}, busyAny = Object.keys(measuring).length || Object.keys(benching).length;
+  const where = sec('where', t('Wo es läuft'), link(['decisions', { q: m }], t('Entscheidungen zu diesem Modell →')), card(null, kv([
+    x.cloud ? [t('Anbieter'), h('span', { class: 'cloudc' }, 'cloud:' + c.cloud + (c.provider_model ? ' · ' + c.provider_model : ''))]
+      : [t('Knoten'), nodeLinks(modelNodes(m))],
+    x.cloud ? null : [t('Geladen'), nodeLinks(modelNodes(m).filter(n => Object.hasOwn(st.nodes[n].loaded || {}, m)))],
+    [t('Rollen'), roleLinks(modelRoles(m))],
+    ['Capabilities', capBadges(x.caps)],
+    [t('Tempo (warm)'), x.perf.length ? x.perf.map(p => perfLine(p, true)) : h('span', { class: 'muted' }, t('kein Benchmark'))],
+  ])));
+  if (x.cloud) {
+    const pr = c.price_per_m || c.price_chf_per_m || {}, uiModel = (CFG.ui_models || []).includes(m), pend = MODEL_CHANGES[m] || {};
+    const prices = pend.price_per_m || pr;
+    const ed = (k, v, ph) => h('input', { class: 'inl', type: 'number', step: 0.01, min: 0, value: v ?? '', placeholder: ph, title: t('{ph} je 1 Mio. Tokens', { ph }), change: ['modelField', m, k], fk: `mf:${m}:${k}`, 'aria-label': t('{ph} je 1 Mio. Tokens', { ph }) });
+    return [head([badge('cloud', '☁ Cloud'), uiModel ? badge('', t('aus der UI')) : null]), where,
+      sec('price', t('Preise und Kontext'), null, card(null, kv([
+        [t('Preis je 1 Mio. Tokens'), h('span', { class: 'cloudc' }, ed('input', prices.input, 'in'), ' / ', ed('output', prices.output, 'out'))],
+        [t('Kontext'), h('input', { class: 'inl', type: 'number', step: 1000, min: 1000, value: (pend.context_tokens ?? c.context_tokens) ?? '', change: ['modelField', m, 'context_tokens'], fk: `mf:${m}:ctx`, 'aria-label': t('Kontext') })],
+      ]), h('p', { class: 'muted small' }, t('Wirksam erst mit „Speichern & live schalten“.')),
+      uiModel ? h('div', { class: 'row mt-10' }, h('button', { class: 'danger', click: ['delCloudModel', m], fk: 'dm:' + m }, t('aus dem Katalog entfernen (nur Einträge aus der UI)'))) : null))];
+  }
+  const mst = measuring[m], bst = benching[m];
+  return [head(null), where,
+    sec('need', t('VRAM-Bedarf'), null, card(null, kv([
+      [t('Gewichte'), x.known ? c.weights_gib + ' GiB' : '–'],
+      [t('Kontext-Kosten'), x.known ? kvCost(c) + ' / 1k ' + t('Token') : '–'],
+      ['VRAM @8k / @32k / @64k', `${x.need(8)} / ${x.need(32)} / ${x.need(64)} GiB`],
+      [t('Quelle'), modelSource(c, x.known)],
+    ]), mst ? h('p', { class: 'warn' }, tv(mst.step), mst.error ? ': ' + mst.error : '')
+      : bst ? h('p', { class: 'warn' }, 'Benchmark: ', tv(bst.step), bst.error ? ': ' + bst.error : '') : null,
+    h('div', { class: 'row mt-10' },
+      h('button', { click: ['measure', m], fk: 'me:' + m, disabled: !!busyAny, title: t('lädt das Modell bei 8k und 32k Kontext auf einem freien Knoten (~1 Min.)') }, t((c.source || '').startsWith('measured') ? 'neu messen' : 'Messen')),
+      h('button', { click: ['bench', m], fk: 'be:' + m, disabled: !!busyAny, title: t('standardisierter Warm-Benchmark (~30 s)') }, 'Benchmark'))))];
 }
 
 // ---- cloud ----
@@ -1745,8 +1878,8 @@ function viewProblems(code) {
   ];
 }
 const VIEW_FN = {
-  overview: viewOverview, nodes: viewNodes, node: viewNode, updates: viewUpdates, roles: viewRoles, role: viewRoles, try: viewTry,
-  clients: viewClients, client: viewClient, models: viewModels, model: viewModels, cloud: viewCloud, traffic: viewTraffic,
+  overview: viewOverview, nodes: viewNodes, node: viewNode, updates: viewUpdates, roles: viewRoles, role: viewRole, try: viewTry,
+  clients: viewClients, client: viewClient, models: viewModels, model: viewModel, cloud: viewCloud, traffic: viewTraffic,
   decisions: viewDecisions, settings: viewSettings, system: viewSystem, problems: viewProblems, problem: viewProblems,
 };
 

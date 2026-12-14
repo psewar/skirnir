@@ -144,10 +144,23 @@ The router closes a connection at once, without an answer, when:
 * the service already has `max_sessions` connections;
 * no node can serve at `transcribe`/`audio-start` or at the start of a synthesis (`refused_<reason>`, the reason of the
   preferred node);
-* an event line, an event's data or payload exceeds its bound, an event is not valid Wyoming, the client is silent for
-  `idle_s`, an utterance exceeds `stt.max_audio_s` or a text `tts.max_chars`.
+* an event line, an event's data or payload exceeds its bound, an event is not valid Wyoming (also JSON nested deeper
+  than the parser follows), the client is silent for `idle_s`, an utterance exceeds `stt.max_audio_s` or a text
+  `tts.max_chars`;
+* the client does not take an event within `idle_s` (router 0.64.2): a client that stops reading would otherwise hold
+  its session and the node's stream once the socket buffer is full. The close waits `idle_s` for the client to take
+  what is still buffered (the last `audio-stop`) and then drops it.
 
-Each refusal is logged with its reason and counted.
+Each refusal is counted (`skirnir_speech_refused_total`) and logged with its reason, throttled since router 0.64.2 like
+unauthenticated API requests (ADR-0057): one line per service, source and reason in 300 s and at most 120 lines a
+minute over all, the next line naming how many were withheld, so a host looping connect/close cannot flood the
+journal. A node answering JSON nested too deeply is a failed node (failover), as is a node whose tunnel dropped
+between the choice and the request.
+
+Wyoming has no authentication or TLS (TM-17): the allow list is the only access control, and audio and text cross the
+network in the clear. The posture report (`router.py --posture <config>` and the start log) names a listener on a network
+address (`speech_listener_on_network`, information) and an allow list wider than a /24 or /64 (`speech_allow_broad`,
+medium).
 
 ## Availability
 

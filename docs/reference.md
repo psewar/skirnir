@@ -154,7 +154,9 @@ inbound firewall rule. The router chooses the first usable node per utterance or
 over to the next node with the same `compat`: STT replays the buffered utterance, TTS repeats at most the sentence that
 broke (nothing with `tts.sentence: hold`) and can also ask a second node when the first is slow (`tts.hedge_after_ms`).
 When no node can serve, the router closes the connection at once, and the Home Assistant entity "<name> verfügbar" is
-OFF, so the client's fallback starts at once. Each listener accepts only the networks in `allow` and bounds every size.
+OFF, so the client's fallback starts at once. Each listener accepts only the networks in `allow` and bounds every size, the time a client may take to read included;
+Wyoming has no authentication or TLS, so the posture report names a listener on a network address and an allow list
+wider than a /24 (`speech_listener_on_network`, `speech_allow_broad`).
 Engines: `skirnir-stt` (a small HTTP contract a node's STT service implements) and `zonos3`. See
 [configuration, engines and failover](../design/speech-services.md).
 

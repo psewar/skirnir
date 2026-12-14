@@ -149,7 +149,9 @@ Knoten, weckt nie einen Knoten und weicht auf den nächsten Knoten mit gleichem 
 Äußerung erneut ab, TTS wiederholt höchstens den abgebrochenen Satz (mit `tts.sentence: hold` nichts) und kann einen
 zweiten Knoten mitfragen, wenn der erste langsam ist (`tts.hedge_after_ms`). Kann kein Knoten bedienen, schließt der
 Router die Verbindung sofort, und die Home-Assistant-Entität „<Name> verfügbar“ ist AUS, sodass der Ausweichweg des
-Clients sofort greift. Jeder Listener nimmt nur die Netze aus `allow` an und begrenzt jede Größe. Engines: `skirnir-stt`
+Clients sofort greift. Jeder Listener nimmt nur die Netze aus `allow` an und begrenzt jede Größe, auch die Zeit, die ein Client zum Lesen
+braucht; Wyoming hat weder Authentifizierung noch TLS, darum meldet der Lagebericht einen Listener auf einer
+Netzadresse und ein `allow`, das weiter als ein /24 reicht (`speech_listener_on_network`, `speech_allow_broad`). Engines: `skirnir-stt`
 (ein kleiner HTTP-Vertrag, den der STT-Dienst eines Knotens umsetzt) und `zonos3`. Siehe
 [Konfiguration, Engines und Ausweichen (Englisch)](../design/speech-services.md).
 
