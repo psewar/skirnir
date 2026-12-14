@@ -2,26 +2,53 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "dc28c63a36a185e5efbae02d7d5d295e360f9734",
- "change_digest": "00fe55fbbe5d2bbfcfabda07adf4a9d823ab557bc60e5f4a435e5736749cd141",
+ "base_sha": "8986a74e897bf36762577d331cc54ef89955419e",
+ "change_digest": "693f3d3787d1e8b7f291e7e04c9bed4c3247080b9b7479c6fd20f3e953591e65",
  "reviewed_paths": [
+  "AGENTS.md",
   "CHANGELOG.md",
+  "agent/config.example.yaml",
+  "agent/config_example_defaults_test.go",
+  "agent/config_example_test.go",
+  "docs/adr/0207-the-agents-example-configuration-shows-each-switchs-default.md",
+  "docs/adr/README.md",
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
   "docs/security/reviews/current.json"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.74.0 / agent 0.44.2 (tag v0.80.0): the changelog row v0.80.0 takes the table's link form. It is the only unreleased row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added line names only the public release URL of this repository.",
+ "risk_ids": [
+  "TM-13"
+ ],
+ "boundaries": [
+  "B8"
+ ],
+ "summary": "No router or agent behaviour change and no version change (ADR-0207, extends ADR-0206). agent/config.example.yaml: eight commented switch lines now show the agent's default with the meaning of the other value (game, gpuz, update, ollama_update, mqtt and children[] enabled: true; update.allow_downgrade and ollama_proxy.enabled: false). Defaults were traced in code: GameCfg.on (Windows-only detection, game_other.go never scans), GPUZCfg.on, UpdateCfg.on and Updater.verifyOrder, OllamaUpdateCfg.on, MQTTCfg.on and app.go, ChildSpec.on, ProxyCfg.on/requireToken, GuardCfg.on; plain bool keys are false. The parsed example is unchanged (yaml.safe_load of origin/main and the branch are equal). Security effect is an improvement: uncommenting the update block as a whole used to set allow_downgrade: true (older signed versions accepted, TM-13, ADR-0054) and enabled: false, and uncommenting the ollama_proxy block used to start a listener on 0.0.0.0:11443; both now yield the defaults (no downgrade, proxy off until enabled: true). New agent/config_example_defaults_test.go (test only, not in the binary) compares every commented true/false line of a boolean key with the default: false for plain bool, and for each *bool key a table entry that calls the agent's own method on a zero value; a *bool key without an entry, or a stale entry, fails. config_example_test.go: the walk records each leaf's declared type and the comment scanner returns the shown value (lineValue strips a trailing comment); existing tests unchanged and passing. AGENTS.md (rule text and check comment), docs/install-agent EN/DE and the changelog name the test. AGENTS.md is a rules file: the change only adds a check, it weakens nothing. B8 because agent/ changes (test files and example comments); no shipped agent binary changes.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/check_public_changes.py",
+   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./...",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "gofmt prints nothing, vet passes for host and windows, go test ./... passes on Windows with Go 1.27.5; the config tests (ConfigExample|ConfigKeyWalk) also pass as a Linux test binary under WSL."
   },
   {
-   "command": "python tools/check_neutral.py",
+   "command": "failure check of TestConfigExampleShowsSwitchDefaults against the old example",
    "result": "passed",
-   "evidence": "files and branch commits, with the private site term lists; run after committing."
+   "evidence": "with origin/main's agent/config.example.yaml the test fails and names exactly the eight lines; with the corrected example it passes. TestConfigExampleSwitchDefaultsCheck covers a wrong sample (also inside a commented list item), a *bool key without a table entry, a stale entry, non-boolean keys and values that are not compared, and lineValue."
+  },
+  {
+   "command": "python yaml.safe_load of agent/config.example.yaml at origin/main and on the branch",
+   "result": "passed",
+   "evidence": "equal: only comments changed."
+  },
+  {
+   "command": "full local run of every workflow command (scratchpad full_check.sh, NO_E2E: router unchanged)",
+   "result": "passed",
+   "evidence": "130 workflow commands without the end-to-end suite (router unchanged): only restore_coverage.py and trusted_gate.py fail locally (they need GitHub environment variables); the chained checks, the router's check_config_example and the four SQLite store integrations exit 0; in agent/ gofmt, go vet (host and windows) and go test ./... pass."
+  },
+  {
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
+   "result": "passed",
+   "evidence": "run after staging this record and after committing; files, commits and the PR text."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -30,6 +57,8 @@
   }
  ],
  "limitations": [
-  "Scope is the first cell of one row of CHANGELOG.md; nothing else was reviewed for this change."
+  "Only boolean values are compared; numbers, strings and paths in the example are still reviewed by hand (ADR-0207, option 5).",
+  "game.enabled is compared with the Windows default on every platform; the test explains why (detection exists only on Windows).",
+  "The router's example (ADR-0203) is not compared for values."
  ]
 }
