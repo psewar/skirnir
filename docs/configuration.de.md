@@ -18,6 +18,13 @@ Messwerte) als Einheit, andere Felder aus der `config.yaml` wie `max_parallel` o
 Nach jeder Änderung: `python3 router.py --check /etc/skirnir-router/config.yaml` (unbekannte Schlüssel kommen mit Vorschlag;
 `--pure` ignoriert die `roles.yaml`) und `python3 router.py --posture /etc/skirnir-router/config.yaml`.
 
+`router/config.example.yaml` nennt jeden Schlüssel, den das Schema kennt. Ein Schlüssel, den das Beispiel nicht setzt,
+steht als auskommentierte Zeile mit seiner Vorgabe und seiner Wirkung da (`# key: value   # ...`), im Abschnitt, zu dem
+er gehört; Schlüssel, die sonst nirgends erklärt sind, stehen unter
+[Schlüssel ohne eigenen Abschnitt](#schlüssel-ohne-eigenen-abschnitt). Die CI prüft das mit
+`test/check_config_example.py` ([ADR-0203](adr/0203-the-example-configuration-lists-every-key-checked-in-ci.md)); bewusst
+aus lässt sie nur die alten Namen `budget_month_chf` und `price_chf_per_m` (ADR-0105).
+
 Jede Zahl wird vor dem Gebrauch auf ihre Art geprüft (Router 0.63.0, ADR-0177): Text, der keine Zahl ist, `true`/`false`,
 `null`, `.inf`, `.nan`, eine ganze Zahl jenseits des Gleitkommabereichs und bei einer Anzahl wie `offline_after_misses`
 oder dem `max_parallel` eines Modells ein Bruch werden mit dem Namen des Schlüssels abgelehnt. Zahlentext (`"30"`) lädt
@@ -697,3 +704,19 @@ router:
 - `/admin/state` und die Cloud-Tabelle der Web-UI zeigen für jeden Anbieter `trust` und die wirksame Grenze (`ceiling`).
 - Den HTTPS-Endpunkt der Organisation verwenden. Eine HTTP-Adresse in ihrem Netz wird abgelehnt wie bei jedem
   Anbieter.
+
+## Schlüssel ohne eigenen Abschnitt
+
+Jeder andere Schlüssel ist in seinem Abschnitt oben erklärt, in den verlinkten Design-Dokumenten oder im Kommentar neben
+ihm in [router/config.example.yaml](../router/config.example.yaml). Diese sind nur hier erklärt:
+
+| Schlüssel | Vorgabe | Bedeutung |
+|---|---|---|
+| `router.idempotency_ttl_s` | `600` | So lange behält der Router die Antwort (Status 200) einer nicht gestreamten Anfrage mit dem Header `Idempotency-Key` oder `routing.idempotency_key` ([clients.de.md](clients.de.md#der-routing-block)). Eine Wiederholung mit demselben Schlüssel bekommt diese Antwort noch einmal, mit `X-Skirnir-Idempotent-Replay: 1`; eine gleichzeitige Wiederholung wartet auf die erste. Nur im Speicher (höchstens 500 Antworten bis je 1 MiB, nach einem Neustart weg); `0` wiederholt keine fertige Antwort. In der Web-UI änderbar. |
+| `router.hindsight.allow_http_loopback` | `false` | `true` nimmt auch einen Hindsight-Endpunkt mit einfachem `http://` auf einer Loopback-Adresse an (`127.x.x.x`, `localhost`, `[::1]`), für die Entwicklung. Sonst muss der Endpunkt HTTPS sein, ohne Zugangsdaten, Query oder Fragment ([design/hindsight-memory.md](../design/hindsight-memory.md)). |
+| `router.cloud.data_classes` | `[public, internal, personal, secret]` | Die Datenklassen, die niedrigste zuerst. `default_data_class`, `max_cloud_data_class`, die `max_data_class` eines Anbieters, die `data_class` eines Clients und die Klasse jedes Memory-Projekts und Scopes müssen eine davon sein. Die höchste verlässt das Haus nie, auch nicht zu einem [institutionellen Anbieter](#institutionelle-anbieter). |
+| `nodes.<name>.vram_total_gib`, `gpu`, `foreign_vram_baseline_gib` | `0`, leer, `0` | Fakten eines statischen Knotens ohne Agent: der Grafikspeicher der Karte in GiB, ihr Name für die Web-UI und das VRAM des Desktops, das für die Busy-Erkennung nicht als fremd zählt. Die ersten beiden meldet ein Agent selbst; für die Baseline gilt der kleinere Wert aus diesem und dem, den der Router gelernt hat. |
+| `nodes.<name>.ollama_tls_fingerprint`, `ollama_tls_cert` | – | Pinnt das Zertifikat eines Knotens, der unter einer `https://`-Adresse erreicht wird: sein SHA-256 (64 Hex-Ziffern, Doppelpunkte erlaubt) oder die Zertifikatsdatei, die vor dem Fingerabdruck gilt. Ohne beides nimmt der Router den Fingerabdruck, den der Agent des Knotens im Heartbeat meldet. |
+| `models.<m>.source`, `note`, `measured_at`, `measured_on`, `real`, `vram_real_gib`, `vram_ps_gib`, `vram_gib_8k`, `vram_gib_32k`, `partial_offload` | – | Der Datensatz, den eine Messung zusammen mit Gewichten und KV in die `roles.yaml` schreibt ([reference.de.md](reference.de.md#schnittstellen), Messung). `source` und `note` sind freier Text für den Katalog und dürfen auch von Hand gesetzt werden. Mit `real: true` sind Gewichte und KV der echte Verbrauch der Karte (nvidia-smi), und `modes.fit_overhead_gib` kommt nicht dazu; `partial_offload` nennt die Kontexte, bei denen ein Teil des Modells in den Arbeitsspeicher ausgewichen ist. |
+| `router.client_auth.clients.<c>.created`, `token_rotated` | – | Zeitpunkte, die die Web-UI in die `roles.yaml` schreibt, wenn sie einen Client anlegt oder sein Token erneuert. In der Client-Liste angezeigt, nicht von Hand gesetzt. |
+| `decision_engine.calibration_path` | – | Eine JSON-Datei mit einer Temperatur je Engine, wie sie `decision-eval/run_eval.py` schreibt. Die Decision Engine skaliert damit die Wahrscheinlichkeiten jeder Engine um, bevor ihre Unsicherheitsregel entscheidet. Fehlt sie oder ist sie unlesbar = unkalibriert. |

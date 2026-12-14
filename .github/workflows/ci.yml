@@ -22,6 +22,8 @@ jobs:
       - run: pip install --require-hashes -r requirements-ci-lock.txt   # hash-locked (ADR-0074)
       - run: ruff check .
       - run: python router/router.py --check router/config.example.yaml --pure
+      - name: The example configuration lists every schema key (ADR-0203)
+        run: python test/selftest_check_config_example.py && python test/check_config_example.py
       - name: ADR index (docs/adr, ADR-0001)
         run: python test/check_adr_index.py
       - name: Explicit control flow (AGENTS.md)
