@@ -26,7 +26,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 
-from . import answer_check, cloud, nodes, reasoning, state
+from . import answer_check, cloud, nodes, reasoning, state, values
 from .managed import parse as parse_session_request
 from .memory_config import parse_memory_request
 from .outcome import failed, invalid
@@ -276,11 +276,36 @@ def parse(body, path, headers=None):
             del body["think"]
         else:
             body["think"] = think
+    opts = _check_options(body)
+    if failed(opts):
+        return opts
     r.require |= implicit_caps(body, path)
     if not r.request_id:
         hdr = (headers or {}).get("X-Request-Id") if headers is not None else None
         r.request_id = str(hdr)[:MAX_ID_LEN] if hdr else new_request_id()
     return r
+
+
+def _check_options(body):
+    """Ollama's `options` must be an object, and its `num_ctx` and `num_predict` whole numbers (`num_ctx` not negative;
+    `num_predict` -1/-2 mean "until the context is full"). Numeric text and 4096.0 become ints, so every reader further on
+    (context fit, answer check, cloud adapters, the node) gets the same number. Returns None or a Problem 400. Until
+    router 0.64.1 a non-numeric `num_ctx` ended in a 500, and `options` as a list or text in a 500 for every reader."""
+    opts = body.get("options")
+    if opts is None:
+        return None
+    if not isinstance(opts, dict):
+        return invalid("options must be an object")
+    for key in ("num_ctx", "num_predict"):
+        if opts.get(key) is None:
+            continue
+        n = values.number(opts[key], f"options.{key}", integer=True)
+        if failed(n):
+            return n
+        if key == "num_ctx" and n < 0:
+            return invalid("options.num_ctx must not be negative")
+        opts[key] = n
+    return None
 
 
 def check_limits(body):

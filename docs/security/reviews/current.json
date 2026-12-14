@@ -2,8 +2,8 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
-  "change_digest": "237a29712e39eb24be9c74505e9d201078c3a80403baf39d8ace17847968dc6f",
+  "base_sha": "dd756fb63c86276cdb697abb4567e3d7d22747a2",
+  "change_digest": "786cf71d3c0e4493c73629bd849f780c696d757cf0ae2e3200df2e5a95a5b55b",
   "reviewed_paths": [
     "CHANGELOG.md",
     "docs/security/reviews/current.json",
@@ -20,7 +20,7 @@
     "B1",
     "B5"
   ],
-  "summary": "Router 0.64.3: lone surrogates in memory text (B1 client input, B5 backend answers). JSON allows \\ud800-style escapes, which Python decodes to characters str.encode() refuses with UnicodeEncodeError; /memory/retain and /memory/list answered 500 for them (the unexpected-error middleware withholds the message, TM-15, so no data leaked, but an authenticated client could provoke error-level log lines and 500s). memory.py now refuses retention content and list queries carrying a surrogate with a fixed 400 Problem, replaces it in recall queries (also the automatic recall built from a chat message), and counts all UTF-8 sizes with surrogatepass, so a fact from the backend or a model answer with such a character cannot raise in the recall packer or the response collector. Valid text is encoded exactly as before (surrogatepass only differs for surrogates), so budgets, event ids and hashes of existing content are unchanged. Content filters (rejected_content) still run after the checks; no permission check moved.",
+  "summary": "Router 0.64.3: lone surrogates in memory text (B1 client input, B5 backend answers). JSON allows \\ud800-style escapes, which Python decodes to characters str.encode() refuses with UnicodeEncodeError; /memory/retain and /memory/list answered 500 for them (the unexpected-error middleware withholds the message, TM-15, so no data leaked, but an authenticated client could provoke error-level log lines and 500s). memory.py now refuses retention content and list queries carrying a surrogate with a fixed 400 Problem, replaces it in recall queries (also the automatic recall built from a chat message), and counts all UTF-8 sizes with surrogatepass, so a fact from the backend or a model answer with such a character cannot raise in the recall packer or the response collector. Valid text is encoded exactly as before (surrogatepass only differs for surrogates), so budgets, event ids and hashes of existing content are unchanged. Content filters (rejected_content) still run after the checks; no permission check moved. After merging origin/main (psewar/skirnir#270 agent go.mod, psewar/skirnir#267 request.py option checks, psewar/skirnir#269 speech hardening; none touches memory.py or the memory store) the changelog row is v0.70.4 and the record is re-bound.",
   "findings": [],
   "tests": [
     {

@@ -132,6 +132,21 @@ def findings(cfg, environ=None, view=None):
     elif not getattr(cfg, "api_tls", False):
         out.append(Finding("api_without_tls", MEDIUM, "TM-01", "API port serves plain HTTP: tokens cross the network unencrypted.",
                            "set router.api_tls: true with control_tls certificates"))
+    # TM-17: a speech listener (ADR-0184) has no authentication and no TLS; only its allow list keeps hosts out
+    for name, svc in sorted((getattr(cfg, "services", None) or {}).items()):
+        if _loopback(svc.listen.rpartition(":")[0]):
+            continue
+        broad = [str(n) for n in svc.allow if n.prefixlen < (24 if n.version == 4 else 64)]
+        if broad:
+            out.append(Finding("speech_allow_broad", MEDIUM, "TM-17",
+                               f"speech service {name} listens on {svc.listen} and allows {', '.join(broad)}: every host "
+                               "there can use it without authentication, and audio and text cross the network unencrypted.",
+                               f"narrow services.{name}.allow to the Home Assistant host(s), e.g. 192.0.2.10/32"))
+        else:
+            out.append(Finding("speech_listener_on_network", INFO, "TM-17",
+                               f"speech service {name} listens on {svc.listen}: Wyoming carries audio and text without "
+                               "authentication or TLS; only the allow list keeps other hosts out.",
+                               "keep the listener on a trusted network and allow single hosts only"))
     # TM-11: transport to the backends the router talks to directly
     for name, spec in sorted((getattr(cfg, "nodes", None) or {}).items()):
         url = urlsplit(str(spec.get("ollama") or ""))
