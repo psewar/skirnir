@@ -2,17 +2,36 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "5db7ccce8d018d2fa4390923c478deb5fe43aeb1",
- "change_digest": "909bf4a96e6cc3b89ebed9def9e57168d9451b68290dfd9a55e498383550ce29",
+ "base_sha": "ade29e2c13d6be75b267bc52dd61a6a16ed9906c",
+ "change_digest": "58be1585bbc00f2d08f6f1bd7926d70d62e5a3af9e791cc856b8f770e131e99b",
  "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "docs/security/reviews/current.json",
+  "monitoring/compose.yaml"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.68.2 / agent 0.44.2 (tag v0.74.3): the changelog row v0.74.3 takes the table's link form, and the ten rows v0.70.1 to v0.74.2 written as 'vX (unreleased)' say they are included in v0.74.3 and not released on their own, like row v0.69.1 for v0.70.0. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only the public release URL of this repository.",
+ "risk_ids": [
+  "TM-16"
+ ],
+ "boundaries": [
+  "B9"
+ ],
+ "summary": "Dependabot update of the optional monitoring stack, not the router or the agent: the Grafana image in monitoring/compose.yaml moves from 13.3.2 to 13.4.0 and stays pinned by digest (ADR-0055). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2 equals the one Docker Hub reports for grafana/grafana:13.4.0 (tag active, pushed 2026-12-08; amd64, arm, arm64), so the pin names the official image of that release. Nothing else in the service changes: non-root user, admin password from a file secret, read-only provisioning, dashboard, secret and certificate mounts, restart policy, memory limit and health check stay; no new port, volume or environment variable. Grafana's release notes for 13.4.0 list one breaking change (the annotations API drops the alertId query parameter), which the provisioned dashboards and the stack do not use; two removed feature flags (foldersAppPlatformAPI, provisioningFolderMetadata) are not set here; a schema migration adds a column and an index to the annotation table of Grafana's own database; the release fixes CVE-2026-88965 (no details published). 13.4.0 adds the Grafana Assistant Onboarding app to the apps Grafana preinstalls from its plugin catalog; the stack does not disable plugin preinstallation, so this is one more download from grafana.com at start, outside the router's trust boundaries. The branch merges origin/main so CI runs on the current base (the old base failed go-security on an x/net advisory fixed on main since).",
  "findings": [],
  "tests": [
+  {
+   "command": "Docker Hub registry lookup of grafana/grafana:13.4.0",
+   "result": "passed",
+   "evidence": "hub.docker.com tag API: digest sha256:0dcf4655... equals the pinned digest; tag_status active."
+  },
+  {
+   "command": "Grafana v13.4.0 release notes (GitHub release API)",
+   "result": "passed",
+   "evidence": "published 2026-12-08; breaking changes, removals and the preinstalled app read and checked against monitoring/compose.yaml and its provisioning."
+  },
+  {
+   "command": "python test/check_pinned_references.py",
+   "result": "passed",
+   "evidence": "run after staging this record."
+  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
@@ -27,9 +46,15 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
+  },
+  {
+   "command": "start of the monitoring stack with the new image",
+   "result": "not_run",
+   "evidence": "the monitoring stack runs only in the operator's deployment; CI does not start it."
   }
  ],
  "limitations": [
-  "Scope is the first cell of eleven rows of CHANGELOG.md; nothing else was reviewed for this change."
+  "The new Grafana image was not started; its behaviour with the provisioned dashboards and the annotation migration are confirmed only by the next deployment of the monitoring stack.",
+  "CVE-2026-88965 has no published details, so its relevance to this stack was not assessed."
  ]
 }
