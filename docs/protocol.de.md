@@ -39,6 +39,10 @@ des Knotens, Steuernachrichten und alle Inferenz-Anfragen als gemultiplexte Stre
 - Der Router pingt alle 20 s; der Agent antwortet mit Pong und hält 90 s ohne jeden Rahmen für eine tote Verbindung.
 - Größen: Das Hello hat höchstens 32 KiB; der Router nimmt Rahmen bis 2 MiB an (der Go-Agent schickt Antwortkörper in
   Stücken von höchstens 32 KiB); der Go-Agent nimmt Rahmen bis 64 MiB an (ein Anfragekörper kommt in einem REQ-Rahmen).
+  Seit Agent 0.44.2 (ADR-0191) trägt der Go-Agent höchstens 128 Anfragen zugleich, deren REQ-Rahmen zusammen höchstens
+  256 MiB belegen (`agent_max_requests`, `agent_max_held_request_bytes` in [`index.json`](protocol/index.json)).
+- Die Router-URL ist `https://`; seit Agent 0.44.2 (ADR-0192) nimmt der Go-Agent `http://` (einen unverschlüsselten
+  `ws://`-Tunnel) nur an, wenn seine Einstellung `router.allow_plain_http` den Grund nennt.
 - Neuverbindung: Der Go-Agent versucht es nach 1, 2, 5, 10, dann alle 30 s, nach `revoked` alle 5 Minuten.
 
 ## Anmeldung
@@ -53,7 +57,10 @@ des Knotens, Steuernachrichten und alle Inferenz-Anfragen als gemultiplexte Stre
    ([ADR-0009](adr/0009-agent-identity-by-key-and-operator-approval.md)).
 3. Der Router antwortet mit `{"t":"status","state":"pending"|"approved"|"revoked",...}`
    ([status](protocol/status.schema.json)). Mit `approved` kommt das [Konfigurationspaket](protocol/config-bundle.schema.json)
-   (Heartbeat-Intervall, Knotenname, MQTT-Zugang, falls eingerichtet).
+   (Heartbeat-Intervall, Knotenname, MQTT-Zugang, falls eingerichtet). Seit Agent 0.44.1 (ADR-0190) liest der Agent genau
+   die Felder dieses Schemas: ein Heartbeat-Intervall nur von 1 bis 60 s, einen MQTT-Block nur mit Host und einem Port von 1
+   bis 65535, und die MQTT-Einstellungen, die zum Knoten gehören (Intervall, Ollama-URL, Discovery-Präfix, Alias-Modell,
+   STT-Kind und -Port, Sprache der Entitäten), nie vom Router.
 
 Ablehnungen: Ein fehlerhaftes Hello oder eine falsche Signatur schließt die Verbindung mit Code 4001, ohne Status. Eine
 neue Identität jenseits der Registrierungsgrenzen (32 wartende Identitäten, 6 neue je Adresse in 5 Minuten, ADR-0041)
@@ -114,8 +121,18 @@ anderes nutzen kann (ADR-0073):
 - Jede andere Anfrage geht nur an den Upstream, wenn Methode und Pfad (exakt, ohne Query, ohne Groß-/Kleinschreibung
   anzugleichen) auf der Durchreich-Liste in [`index.json`](protocol/index.json) stehen: Inferenz, Embeddings,
   Modellliste und Versionen. Alles andere, vor allem die Modellverwaltung, bekommt `403`.
+- Mit `tunnel.upstream_api: llama-server` (Agent 0.44.0, ADR-0187) reicht der Agent zusätzlich `POST /models/load` und
+  `POST /models/unload` weiter (`passthrough_llama_server` in `index.json`; eine Query wie `?wait=1` wird nicht
+  verglichen). Im Router-Modus lädt und entlädt llama-server damit einzelne Modelle. `/models` selbst (Herunterladen,
+  Löschen) bleibt mit jeder Methode abgelehnt, und bei `ollama` und `openai` sind beide Pfade ebenfalls abgelehnt.
 
-Eigene Ablehnungen des Agenten sind ein RESP mit `403` oder `405`, ein DATA-Rahmen mit
+- Ein REQ, das die Anfragegrenze des Agenten (oben) überschreiten würde, bekommt `503` mit dem Grund
+  `request_limit_on_node` (Agent 0.44.2, ADR-0191), ohne den Upstream zu erreichen. Der Router behandelt das wie jedes
+  `5xx` vor dem ersten Byte und versucht den nächsten Kandidaten. Der Agent beantwortet es, bevor er den nächsten Rahmen
+  liest. Fragt der Router die Modellliste des Knotens ab und bekommt diese `503`, behält er den letzten Zustand des
+  Knotens und zählt keinen Fehlversuch (Router 0.68.2, ADR-0195).
+
+Eigene Ablehnungen des Agenten sind ein RESP mit `403`, `405` oder `503`, ein DATA-Rahmen mit
 [`{"error":{"reason":...}}`](protocol/node-refusal.schema.json) und END.
 
 ### Heartbeat
@@ -180,6 +197,14 @@ Zahlen von 0 bis 4 TiB, `size_vram` nur bis 256 MiB über `size`, `context_lengt
 und `digest` nur als Zeichenkette, dieselben Regeln wie beim Heartbeat (ADR-0137); ein Wert außerhalb ist unbekannt, der
 Rest der Meldung gilt, und die Knotenansicht nennt ihn als `ps.<feld>` in `implausible_fields`.
 
+`model_load_api` (Agent 0.44.0, Router 0.66.0, ADR-0187) sagt, dass der antwortende Upstream einzelne Modelle auf Anfrage
+lädt und entlädt, und mit welcher Schnittstelle. Der einzige Wert ist `llama-server`: `POST /models/load` und
+`POST /models/unload` mit `{"model": id}`. Der Agent schickt ihn bei `tunnel.upstream_api: llama-server`, solange der Server
+antwortet und jedes Modell mit einem Status nennt, also im Router-Modus von llama-server; die Fakten sagen weiter
+`upstream_api: "openai"`, die Chat-Schnittstelle. Er fehlt im Einzelmodell-Modus und solange der Server angehalten, im
+Start, nicht erreichbar oder durch das Bereitschafts-Ollama ersetzt ist. Mit ihm entlädt der Router die Modelle, die sich
+die Karte nicht mit einem Spiel teilen dürfen, einzeln, statt den Server anzuhalten, und wärmt mit `/models/load` vor.
+
 ### Energie
 
 POWER meldet `suspending` (der Router nimmt den Knoten sofort aus dem Routing) oder `resumed`. Der Agent wiederholt seine
@@ -222,7 +247,8 @@ Schritt.
 - Der Router behandelt jede Agent-Nachricht als nicht vertrauenswürdige Eingabe: Größengrenzen, Typprüfungen, und ein
   fehlerhafter Heartbeat oder Bericht wird beantwortet oder verworfen, ohne den Tunnel zu beenden.
 - Der Agent behandelt den Router bei dem, was er ausführt, als nicht vertrauenswürdig: Durchreich-Liste, signierte
-  Agent-Updates, Ollama-Archive aus der eigenen Quelle des Agenten, abgelehnte Downgrades.
+  Agent-Updates, Ollama-Archive aus der eigenen Quelle des Agenten, abgelehnte Downgrades und nur die dokumentierten Felder
+  des Konfigurationspakets in ihren Bereichen (ADR-0190).
 - Konfigurationspaket und Update-Token sind Geheimnisse: Agenten dürfen sie nicht loggen.
 
 ## Einen Agenten prüfen

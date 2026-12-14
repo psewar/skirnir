@@ -54,10 +54,23 @@ const (
 // ollamaResync: how often the Ollama state is sent fully even without changes (Router keeps it fresh for 45 s).
 const ollamaResync = 30 * time.Second
 
+// tunnelMaxRequests and tunnelMaxHeldBytes (agent 0.44.2, ADR-0191, TM-14): every REQ frame used to start its own
+// goroutine, holding the whole frame (up to the 64 MiB read limit) until the upstream answered, so a router could make the
+// node hold any number of requests and any amount of memory. The agent now carries at most tunnelMaxRequests requests at a
+// time whose frames hold at most tunnelMaxHeldBytes together; another REQ gets 503 request_limit_on_node, which the
+// router treats like any 5xx before the first byte: the next candidate. Both lie far above what the router's admission
+// sends a node (max_inflight, default 2) plus its polls; docs/protocol/index.json lists them.
+const (
+	tunnelMaxRequests   = 128
+	tunnelMaxHeldBytes  = 256 << 20
+	tunnelMaxFrameBytes = 64 << 20 // read limit of one frame: a request body travels in one REQ frame
+)
+
 type Tunnel struct {
 	url            string
 	tls            *tls.Config // router.ca_file (ADR-0070); nil = system trust store
 	upstream       string
+	upstreamAPI    string // tunnel.upstream_api: llama-server widens the passthrough allowlist (passthrough.go, ADR-0187)
 	log            *Logger
 	http           *http.Client
 	id             *Identity
@@ -87,6 +100,13 @@ type Tunnel struct {
 	wmu     sync.Mutex // gorilla allows only one writer at a time
 	smu     sync.Mutex
 	streams map[uint32]context.CancelFunc
+
+	// Request limit (ADR-0191), under smu: requests carried, bytes their frames hold, requests refused at the limit.
+	maxRequests  int
+	maxHeldBytes int64
+	carried      int
+	heldBytes    int64
+	refused      int
 }
 
 func newTunnel(routerURL, upstream string, id *Identity, hb *Heartbeat, facts func(context.Context) Facts, log *Logger) *Tunnel {
@@ -97,7 +117,30 @@ func newTunnel(routerURL, upstream string, id *Identity, hb *Heartbeat, facts fu
 		http: &http.Client{Timeout: 0, Transport: &http.Transport{
 			MaxIdleConns: 64, MaxIdleConnsPerHost: 32, IdleConnTimeout: 90 * time.Second, // Streams run parallel to Ollama; Default keeps only 2 idle connections
 			DisableCompression: true, ForceAttemptHTTP2: false, ResponseHeaderTimeout: 0}},
-		streams: map[uint32]context.CancelFunc{}, state: "connecting", hbEvery: 3 * time.Second, ollamaKick: make(chan struct{}, 1)}
+		streams: map[uint32]context.CancelFunc{}, state: "connecting", hbEvery: 3 * time.Second, ollamaKick: make(chan struct{}, 1),
+		maxRequests: tunnelMaxRequests, maxHeldBytes: tunnelMaxHeldBytes}
+}
+
+// admit reserves room for a request whose frame holds size bytes: false when the tunnel already carries maxRequests
+// requests or their frames together would hold more than maxHeldBytes (ADR-0191).
+func (t *Tunnel) admit(size int) bool {
+	t.smu.Lock()
+	defer t.smu.Unlock()
+	if t.carried >= t.maxRequests || t.heldBytes+int64(size) > t.maxHeldBytes {
+		t.refused++
+		return false
+	}
+	t.carried++
+	t.heldBytes += int64(size)
+	return true
+}
+
+// release returns the room admit reserved, once the request's handler has returned.
+func (t *Tunnel) release(size int) {
+	t.smu.Lock()
+	t.carried--
+	t.heldBytes -= int64(size)
+	t.smu.Unlock()
 }
 
 func (t *Tunnel) SetHeartbeatInterval(d time.Duration) {
@@ -131,7 +174,8 @@ func (t *Tunnel) Run(ctx context.Context) {
 		t.mu.Lock()
 		t.lastErr = err.Error()
 		t.mu.Unlock()
-		t.log.Warnf("tunnel: %v, retrying in %s", err, d)
+		// quoted: the error can carry the router's text (a close reason, a revocation message); the backoff bounds the rate
+		t.log.Warnf("tunnel: %q, retrying in %s", peerText(err.Error()), d)
 		select {
 		case <-ctx.Done():
 			return
@@ -179,7 +223,7 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 		case <-done:
 		}
 	}()
-	conn.SetReadLimit(64 << 20)
+	conn.SetReadLimit(tunnelMaxFrameBytes)
 
 	// --- Anmeldung: Challenge lesen, signieren, Status abwarten
 	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
@@ -207,12 +251,13 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 	}
 	t.applyStatus(st)
 	if st.State == "revoked" {
-		return time.Since(start), fmt.Errorf("blocked by the router (%s)", st.Message)
+		return time.Since(start), fmt.Errorf("blocked by the router (%q)", peerText(st.Message))
 	}
 	t.mu.Lock()
 	t.conn, t.connected, t.since, t.lastErr = conn, true, time.Now(), ""
 	t.mu.Unlock()
-	t.log.Infof("tunnel: connected to %s, status %s (node %s, fingerprint %s)", t.url, st.State, t.getNode(), t.id.Fingerprint()[:16])
+	defer t.endSession() // every way out from here: read error, revocation, shutdown
+	t.log.Infof("tunnel: connected to %s, status %q (node %q, fingerprint %s)", t.url, peerText(st.State), peerText(t.getNode()), t.id.Fingerprint()[:16])
 
 	// Heartbeat through the Tunnel
 	hbCtx, hbCancel := context.WithCancel(ctx)
@@ -229,10 +274,6 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 	for {
 		mt, data, err := conn.ReadMessage()
 		if err != nil {
-			t.mu.Lock()
-			t.connected, t.conn = false, nil
-			t.mu.Unlock()
-			t.cancelAll()
 			return time.Since(start), fmt.Errorf("connection: %w", err)
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
@@ -241,7 +282,7 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 			if json.Unmarshal(data, &m) == nil {
 				t.applyStatus(m)
 				if m.State == "revoked" {
-					return time.Since(start), fmt.Errorf("blocked by the router (%s)", m.Message)
+					return time.Since(start), fmt.Errorf("blocked by the router (%q)", peerText(m.Message))
 				}
 			}
 			continue
@@ -252,7 +293,17 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 		typ, sid, payload := data[0], binary.BigEndian.Uint32(data[1:5]), data[5:]
 		switch typ {
 		case tunReq:
-			go t.handle(ctx, conn, sid, payload)
+			if !t.admit(len(payload)) {
+				// Answered here, in the read loop: while the router does not take the refusal, it cannot send more frames.
+				t.log.PeerWarnf("request_limit", "tunnel: request refused - %d requests or %d MiB of request frames in flight (ADR-0191)",
+					t.maxRequests, t.maxHeldBytes>>20)
+				t.refuse(conn, sid, http.StatusServiceUnavailable, refusalRequestLimit, nil)
+				continue
+			}
+			go func() {
+				defer t.release(len(payload))
+				t.handle(ctx, conn, sid, payload)
+			}()
 		case tunCancel:
 			t.cancelStream(sid)
 		case tunHBAck:
@@ -295,10 +346,9 @@ func (t *Tunnel) applyStatus(m ctlMsg) {
 	}
 	var p *Provision
 	if len(m.Config) > 0 {
-		p = &Provision{}
-		if err := json.Unmarshal(m.Config, p); err != nil {
-			t.log.Warnf("tunnel: configuration package unreadable: %v", err)
-			p = nil
+		var err error
+		if p, err = decodeProvision(m.Config, t.log, "router"); err != nil {
+			t.log.PeerWarnf("bundle_unreadable", "tunnel: configuration package unreadable: %q", peerText(err.Error()))
 		}
 	}
 	t.mu.Lock()
@@ -308,7 +358,7 @@ func (t *Tunnel) applyStatus(m ctlMsg) {
 	if m.Node != "" {
 		t.nodeName = m.Node
 	}
-	if p != nil && p.HeartbeatIntervalS > 0 {
+	if p != nil && p.HeartbeatIntervalS > 0 { // decodeProvision kept it only within 1-60 s
 		t.hbEvery = time.Duration(p.HeartbeatIntervalS * float64(time.Second))
 		t.hb.SetInterval(t.hbEvery)
 	}
@@ -321,7 +371,11 @@ func (t *Tunnel) applyStatus(m ctlMsg) {
 		}
 	}
 	if m.State != "" {
-		t.log.Infof("tunnel: Status %s%s", st, map[bool]string{true: " (" + m.Message + ")", false: ""}[m.Message != ""])
+		why := ""
+		if m.Message != "" {
+			why = fmt.Sprintf(" (%q)", peerText(m.Message))
+		}
+		t.log.PeerInfof("status", "tunnel: status %q%s", peerText(st), why)
 	}
 	if t.onStatus != nil {
 		t.onStatus(st, nd, p)
@@ -419,7 +473,7 @@ func (t *Tunnel) handle(ctx context.Context, conn *websocket.Conn, sid uint32, p
 		}
 		target = rc.Upstream
 	} else {
-		if !passthroughAllows(head.Method, head.Path) {
+		if !passthroughAllows(t.upstreamAPI, head.Method, head.Path) {
 			t.pathNotAllowed(conn, sid, head.Method, head.Path)
 			return
 		}
@@ -475,16 +529,7 @@ func (t *Tunnel) handle(ctx context.Context, conn *websocket.Conn, sid uint32, p
 // methodNotAllowed answers a request to a routed path with an unlisted method itself: 405 with Allow,
 // without calling the service or Ollama.
 func (t *Tunnel) methodNotAllowed(conn *websocket.Conn, sid uint32, rc RouteCfg) {
-	hb, _ := json.Marshal(map[string]any{"status": http.StatusMethodNotAllowed,
-		"headers": map[string]string{"Allow": strings.Join(rc.Methods, ", "), "Content-Type": "application/json"}})
-	if t.write(conn, tunResp, sid, hb) != nil {
-		return
-	}
-	b, _ := json.Marshal(map[string]any{"error": map[string]string{"reason": "method_not_allowed"}})
-	if t.write(conn, tunData, sid, b) != nil {
-		return
-	}
-	_ = t.write(conn, tunEnd, sid, nil)
+	t.refuse(conn, sid, http.StatusMethodNotAllowed, refusalMethodNotAllowed, map[string]string{"Allow": strings.Join(rc.Methods, ", ")})
 }
 
 func (t *Tunnel) write(conn *websocket.Conn, typ byte, sid uint32, payload []byte) error {
@@ -511,6 +556,15 @@ func (t *Tunnel) cancelStream(sid uint32) {
 	}
 }
 
+// endSession: the one cleanup for a connected session, however it ends: the tunnel no longer counts as connected and every
+// request it carried is cancelled, so no upstream call keeps running for a router that is gone or has revoked the node.
+func (t *Tunnel) endSession() {
+	t.mu.Lock()
+	t.connected, t.conn = false, nil
+	t.mu.Unlock()
+	t.cancelAll()
+}
+
 func (t *Tunnel) cancelAll() {
 	t.smu.Lock()
 	defer t.smu.Unlock()
@@ -530,13 +584,19 @@ type TunnelStatus struct {
 	Node      string `json:"node,omitempty"`
 	Since     string `json:"since,omitempty"`
 	Requests  int    `json:"requests"`
-	LastError string `json:"last_error,omitempty"`
+	// RefusedAtLimit: requests answered 503 request_limit_on_node since the start (ADR-0191); the log limits its lines.
+	RefusedAtLimit int    `json:"refused_at_limit"`
+	LastError      string `json:"last_error,omitempty"`
 }
 
 func (t *Tunnel) Status() TunnelStatus {
+	t.smu.Lock()
+	refused := t.refused
+	t.smu.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	s := TunnelStatus{URL: t.url, Connected: t.connected, State: t.state, Node: t.nodeName, Requests: t.requests, LastError: t.lastErr}
+	s := TunnelStatus{URL: t.url, Connected: t.connected, State: t.state, Node: t.nodeName, Requests: t.requests,
+		RefusedAtLimit: refused, LastError: t.lastErr}
 	if t.connected {
 		s.Since = t.since.Format(time.RFC3339)
 	}

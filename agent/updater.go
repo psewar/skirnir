@@ -201,7 +201,7 @@ func (u *Updater) Handle(o UpdateOrder) {
 	u.mu.Lock()
 	if u.busy {
 		u.mu.Unlock()
-		u.log.Warnf("update: order for %s dropped, one is already running", o.Version)
+		u.log.PeerWarnf("update_dropped", "update: order for %q dropped, one is already running", peerText(o.Version))
 		return
 	}
 	u.busy = true
@@ -212,10 +212,10 @@ func (u *Updater) Handle(o UpdateOrder) {
 			u.busy = false
 			u.mu.Unlock()
 		}()
-		u.log.Infof("update: order for %s (%s, %d bytes)", o.Version, o.File, o.Size)
+		u.log.PeerInfof("update_order", "update: order for %q (%q, %d bytes)", peerText(o.Version), peerText(o.File), o.Size)
 		if err := u.run(o); err != nil {
 			u.set("failed", o.Version, err.Error(), updateKind(err))
-			u.log.Warnf("update: failed: %v", err)
+			u.log.PeerWarnf("update_failed", "update: failed: %q", peerText(err.Error()))
 		}
 	}()
 }

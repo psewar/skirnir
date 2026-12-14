@@ -21,12 +21,15 @@ Agent- und Ollama-Updates, die Gedächtnis-Outbox), die Knotenkarten und die let
 
 Zehn Bereiche in der Kopfleiste, mit einem Zähler, wo etwas Aufmerksamkeit braucht:
 
-- **Knoten** (`#nodes`, `#node/<name>`, `#updates`): Laufzeitzustand, GPU, VRAM aufgeteilt in Modelle, fremde Nutzung
-  und frei, geladene Modelle (mit ihrer Aufteilung auf VRAM und RAM, wenn ein Teil im Arbeitsspeicher liegt), die
-  Einstellungen des Ollama-Kindprozesses und Hinweise dazu; registrierte Agenten mit Fakten, Freigabe, Policy je Knoten (WOL, Gewicht,
-  Busy-Schwellen, GPU-Schutz, MQTT, Auto-Update), Widerrufen und Löschen; *Updates*: hinterlegte Agent-Version,
-  Ollama-Versionsprüfung und Rollout je Knoten.
-- **Rollen** (`#roles`, `#role/<name>`, `#try`): Stufen-Editor mit Priorität, Canary, Shadow; **Ausprobieren** (Rolle oder
+- **Knoten** (`#nodes`, `#node/<name>`, `#updates`): eine Tabelle zum Vergleichen der Knoten (Zustand, GPU und VRAM,
+  geladene Modelle, Anfragen, Agent), darüber die Agenten, die auf Freigabe warten; die Ansicht eines Knotens zeigt
+  seinen Laufzeitzustand, VRAM aufgeteilt in Modelle, fremde Nutzung und frei, geladene Modelle (mit ihrer Aufteilung
+  auf VRAM und RAM, wenn ein Teil im Arbeitsspeicher liegt), die Einstellungen des Ollama-Kindprozesses und Hinweise
+  dazu, die Fakten des Agenten, die Policy je Knoten (WOL, Gewicht, Busy-Schwellen, GPU-Schutz, MQTT, Auto-Update),
+  Widerrufen und Löschen; *Updates*: hinterlegte Agent-Version, Ollama-Versionsprüfung und Rollout je Knoten.
+- **Rollen** (`#roles`, `#role/<name>`, `#try`): eine Tabelle der Rollen (Stufen, welche Stufe jetzt bedienen würde,
+  Priorität, warm zuerst, Experimente); die Ansicht einer Rolle hält den Stufen-Editor mit Priorität, Canary, Shadow
+  ([ADR-0186](adr/0186-the-node-role-and-model-lists-are-tables-and-an-object-is-edited-in-its-view.md)); **Ausprobieren** (Rolle oder
   Modell, num_ctx, execution, Datenklasse, Priorität, think) mit Knoten, Stufe, Grund, übersprungenen Stufen, Dauer
   aufgeteilt in Warteschlange / Modell / Router; **Lasttest** (n Anfragen mit Parallelität c, dazu Sonden mit
   `interactive`).
@@ -34,8 +37,9 @@ Zehn Bereiche in der Kopfleiste, mit einem Zähler, wo etwas Aufmerksamkeit brau
   Cloud, Grenzen, Anfragen, zuletzt gesehen); in der Ansicht eines Clients wird sein Secret erzeugt und rotiert,
   und seine Quell-IPs, Rollen und Grenzen werden dort bearbeitet
   ([ADR-0178](adr/0178-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md)).
-- **Modelle** (`#models`, `#model/<name>`): Katalog mit Gewichten, Kontext-Kosten, VRAM-Bedarf, Tempo, Fähigkeiten,
-  Messen und Benchmark; Cloud-Modelle mit Preisen.
+- **Modelle** (`#models`, `#model/<name>`): eine Katalogtabelle nur zum Lesen mit Gewichten, Kontext-Kosten,
+  VRAM-Bedarf, Quelle, Tempo, Fähigkeiten, Knoten und Rollen; die Ansicht eines Modells zeigt, wo es läuft, und bietet
+  Messen und Benchmark, für ein Cloud-Modell seine Preise und seinen Kontext.
 - **Cloud** (`#cloud`): Anbieter, Ausgaben gegen Budget, Breaker, Obergrenzen der Datenklassen.
 - **Verkehr** (`#traffic`): **Live-Grafiken** (Canvas aus `/metrics` und `/admin/usage`): Anfragen/min, Tokens/s, GPU und
   VRAM je Knoten, Tage-Verlauf, Latenz-Histogramm, Anteile nach Knoten/Rolle/Client, effektiv genutzte Modelle.
@@ -85,9 +89,17 @@ Heartbeat mit `count` 0 ([ADR-0149](adr/0149-an-admin-unload-answers-once-the-ru
 | Antwort | Bedeutung |
 |---|---|
 | 200 `released: true` | Der Speicher ist frei; `unloaded` nennt die Modelle, `waited_s` die Dauer. |
-| 409 | Abgelehnt, bevor etwas entladen wurde: Der Knoten ist offline, sein Upstream ist kein Ollama, sein Agent meldet keine Runner (älter als 0.37.0, Linux, Ollama nicht sein Kind), ein Entladen läuft schon, oder eine Messung oder ein Benchmark läuft darauf. `error` und `next` sagen, was davon und was zu tun ist. |
+| 409 | Abgelehnt, bevor etwas entladen wurde: Der Knoten ist offline, sein Upstream ist ein OpenAI-kompatibler Server, der keine einzelnen Modelle entladen kann, sein Agent meldet keine Runner (älter als 0.37.0, Linux, Ollama nicht sein Kind), ein Entladen läuft schon, oder eine Messung oder ein Benchmark läuft darauf. `error` und `next` sagen, was davon und was zu tun ist. |
 | 503 `released: false` | `reason` ist `timeout` (zur Frist ist noch ein Modell gelistet oder ein Runner lebt; siehe `loaded` und `ollama_runners`), `not_reported` (der Agent meldet keine Runner mehr, etwa weil Ollama neu startete) oder `offline`. |
 | 502 | Ollama auf dem Knoten war nicht zu fragen. |
+
+Einen Knoten, dessen Upstream ein llama-server im Router-Modus ist (Router 0.66.0,
+[ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)), entlädt
+der Router über den Server selbst: Jedes Modell, das dieser als geladen oder schlafend führt, bekommt
+`POST /models/unload?wait=1`, das antwortet, sobald der Prozess des Modells beendet ist, und die Antwort ist 200, sobald
+der Server keines mehr laufen lässt. Es gibt keine Ollama-Runner, auf die zu warten wäre, deshalb bleibt `ollama_runners`
+`null`, und der Agent muss sie nicht melden; `timeout` heißt dann, dass noch ein Modell geführt wird, und 502, dass der
+Server nicht zu fragen war oder ein Entladen ablehnte.
 
 Die Antwort ist ein Moment: Eine Anfrage, die danach kommt, lädt wieder ein Modell. Die Messruhe hält das Vorwärmen des
 Routers an, nicht Anfragen.
@@ -274,7 +286,11 @@ meldet er *ready*; der Router nimmt den Knoten aus dem Routing, wartet, bis kein
 antwortet. Während eines Updates wärmt der Router den Knoten nicht vor, danach einmal. Der Router wählt also nur die Version,
 nie den Code, und seit Agent 0.31.0 keine ältere: Ein Auftrag unter dem installierten Ollama (oder eine Vorabversion) wird
 abgelehnt, ausser die Konfiguration des Knotens setzt `ollama_update.allow_downgrade: true` für ein bewusstes Zurückgehen
-(ADR-0073). Vorerst nur Windows-Knoten; die Linux-Archive sind tar.zst.
+(ADR-0073). Seit Agent 0.44.2 (ADR-0193) gilt dasselbe, wenn der Agent die installierte Version nicht kennt (Ollama
+antwortet nicht, und sein Programm wird nicht gefragt, weil andere es ändern können): Der Auftrag wird mit der Art
+`installed_unknown` im Bericht abgelehnt. Ollama einmal starten, seinen Ordner nur für die Administratoren beschreibbar
+machen oder `allow_downgrade` setzen. Eine installierte Vorabversion (`0.14.0-rc2`) zählt nach ihrem Release-Teil.
+Vorerst nur Windows-Knoten; die Linux-Archive sind tar.zst.
 
 **Welches Ollama, und warum nicht** (Router 0.48.0, Agent 0.38.0, ADR-0158): Auf einem Knoten, dessen Upstream ein
 OpenAI-kompatibler Server mit Standby-Ollama ist (`tunnel.upstream_fallback`), aktualisiert der Agent das Standby-Kind; der

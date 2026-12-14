@@ -15,6 +15,11 @@ router:
     retention_enabled: false
     # New features remain off. See design/shared-memory-interoperability.md (EN/DE).
     gateway_enabled: false
+    # MCP endpoint POST /v1/skirnir/mcp: memory_recall, memory_retain, memory_share as MCP tools with the client's own
+    # grants (ADR-0188, docs/clients.md#mcp-clients-memory-tools); requires enabled. Shared scopes it can write should
+    # have review: true (the posture report names those without).
+    mcp_enabled: false
+    mcp_origins: []             # browser origins allowed to call it, e.g. https://app.example.org; empty refuses any Origin
     outbox_enabled: false       # requires enabled session_store + hindsight
     outbox_attempts: 5
     outbox_backoff_s: 2
@@ -287,6 +292,8 @@ router:
     enabled: true                #   ANTHROPIC_BASE_URL=https://router.example.net:11434, Modell = Rolle wie code:latest)
     keepalive_s: 15              # SSE-Ping, solange der Knoten noch am Prompt rechnet (Prefill bei großem Kontext bis Minuten)
     think: auto                  # auto = wie der Client es verlangt (Claude Code: jeder Zug adaptiv), on/off = fest
+  responses:                     # OpenAI-Responses-API: POST /v1/responses, zustandslos (Codex CLI: wire_api = "responses",
+    enabled: false               #   base_url https://router.example.net:11434/v1); aus, bis gewollt; wirkt beim Start (ADR-0189)
   wol:                           # Wecken auf Anfrage (Knoten mit wol: true); Warten/Abkuehlen gilt fuer jeden Wecker,
                                  # broadcast_addresses nur fuer den eingebauten Wecker wol (Magic Packet)
     wait_up_s: 90

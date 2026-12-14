@@ -15,13 +15,18 @@ Otherwise it answers 503 with `released: false` and a fixed `reason`: `timeout` 
 `timeout_s`, for example because a request loaded a model again), `not_reported` (the agent stopped reporting runners,
 for example because Ollama restarted) or `offline`. The answer is the state at that moment: requests may load models
 again afterwards, and quiet (ADR-0061) stops the router's own prewarming, not requests.
+
+llama-server in router mode (router 0.66.0, ADR-0187, `Node.loads_single_models`): the same call unloads each model the
+server lists as loaded or loading with `POST /models/unload?wait=1`, which answers once that model's process has exited,
+and lists again until none is left: then 200 `released: true`. There are no Ollama runners to wait for, so the runner fact
+is not required. Another OpenAI-compatible server is still refused (409): it cannot unload a model.
 """
 import asyncio
 import time
 
 from aiohttp import web
 
-from . import perf, state, values
+from . import llama_server, perf, state, values
 from .common import log, read_json
 from .outcome import failed, invalid
 from .quiet import problem_response, target
@@ -58,10 +63,10 @@ def refusal(node, now):
     """Why this node cannot be unloaded with a release check now, as {"error", "next"}; None when it can."""
     if node.state == "offline":
         return {"error": "node is offline", "next": NEXT[OFFLINE]}
-    if node.openai_upstream:
+    if node.openai_upstream and not node.loads_single_models:
         return {"error": "the node's upstream is an OpenAI-compatible server, not Ollama",
                 "next": "free it with the upstream hold order instead"}
-    if node.runners_known(now) is None:
+    if not node.loads_single_models and node.runners_known(now) is None:
         return {"error": "the agent does not report Ollama's runner processes on this node",
                 "next": "needs agent 0.37.0 or later on Windows with Ollama started by the agent"}
     if node.name in RUNNING:
@@ -85,9 +90,42 @@ def answer(node, reason, unloaded, started, now, loaded=None):
     return body
 
 
+async def unload_single_models(node, timeout_s, clock=time.time, sleep=asyncio.sleep):
+    """llama-server in router mode (ADR-0187): unload each model the server lists as loaded or sleeping (its process still
+    runs) with /models/unload?wait=1 (answers once that process has exited), list again, and wait until none runs. A model
+    that was still loading is unloaded once it is loaded; each model once, as Ollama's path does: one a request loads
+    again ends in `timeout`. Returns the answer body, or a Problem when the server could not be asked."""
+    started = clock()
+    deadline = started + timeout_s
+    unloaded = []
+    while True:
+        holding = await llama_server.holding_models(node)
+        if failed(holding):
+            return holding
+        todo = [name for name in sorted(holding) if holding[name] != llama_server.LOADING_ST and name not in unloaded]
+        for name in todo:
+            done = await llama_server.unload(node, name)
+            if failed(done):
+                return done
+            unloaded.append(name)
+        if todo:
+            continue   # list again at once: the answer is what the server lists after the unloads, not before
+        now = clock()
+        if not holding:
+            return answer(node, RELEASED, sorted(unloaded), started, now)
+        if node.state == "offline":
+            return answer(node, OFFLINE, sorted(unloaded), started, now)
+        if now >= deadline:   # still loading, or a request loaded a model again meanwhile
+            return answer(node, TIMEOUT, sorted(unloaded), started, now, loaded=sorted(holding))
+        await sleep(WAIT_STEP_S)
+
+
 async def unload_and_wait(node, timeout_s, clock=time.time, sleep=asyncio.sleep):
     """Unload every model, wait for an empty /api/ps, then for a later heartbeat without runner processes.
-    Returns the answer body, or a Problem when Ollama could not be asked."""
+    Returns the answer body, or a Problem when Ollama could not be asked. A server that loads single models
+    (llama-server, ADR-0187) is unloaded through its own calls (unload_single_models)."""
+    if node.loads_single_models:
+        return await unload_single_models(node, timeout_s, clock, sleep)
     started = clock()
     deadline = started + timeout_s
     listed = await perf._ps_models(node)

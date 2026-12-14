@@ -2,26 +2,26 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
+ "base_sha": "5db7ccce8d018d2fa4390923c478deb5fe43aeb1",
+ "change_digest": "909bf4a96e6cc3b89ebed9def9e57168d9451b68290dfd9a55e498383550ce29",
  "reviewed_paths": [
   "CHANGELOG.md",
   "docs/security/reviews/current.json"
  ],
  "risk_ids": [],
  "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
+ "summary": "Documentation only, release preparation for router 0.68.2 / agent 0.44.2 (tag v0.74.3): the changelog row v0.74.3 takes the table's link form, and the ten rows v0.70.1 to v0.74.2 written as 'vX (unreleased)' say they are included in v0.74.3 and not released on their own, like row v0.69.1 for v0.70.0. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only the public release URL of this repository.",
  "findings": [],
  "tests": [
   {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "0 findings."
+   "evidence": "run after staging this record."
+  },
+  {
+   "command": "python tools/check_neutral.py",
+   "result": "passed",
+   "evidence": "files and branch commits, with the private site term lists; run after committing."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -30,6 +30,6 @@
   }
  ],
  "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
+  "Scope is the first cell of eleven rows of CHANGELOG.md; nothing else was reviewed for this change."
  ]
 }

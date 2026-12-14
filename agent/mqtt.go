@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -28,8 +29,8 @@ type MQTTModule struct {
 	sup           *Supervisor
 	guard         *Guard // GPU-Schutz (guard.go), nil in Tests/Verben
 	http          *http.Client
-	// OpenAI-compatible upstream (tunnel.upstream_api: openai, 0.22.0): the Ollama entities come from the watcher's
-	// report instead of /api/ps and /api/show, which such a server does not have. nil = Ollama upstream.
+	// OpenAI-compatible upstream (tunnel.upstream_api: openai, 0.22.0, or llama-server, 0.44.0): the Ollama entities come
+	// from the watcher's report instead of /api/ps and /api/show, which such a server does not have. nil = Ollama upstream.
 	upstream      *OllamaWatcher
 	upstreamChild string // tunnel.upstream_child: whose GPU memory the vram entity shows
 	// childEntities (0.43.0, ADR-0183): one binary_sensor per child with children[].ha_entity, ON while it runs healthy.
@@ -187,7 +188,10 @@ var sensorGroup = map[string]string{
 func newMQTT(cfg MQTTCfg, secretStore SecretStoreCfg, node string, log *Logger, gpu *GPU, hb *Heartbeat, sup *Supervisor, guard *Guard,
 	children []ChildSpec) *MQTTModule {
 	return &MQTTModule{cfg: cfg, secretStore: secretStore, node: node, log: log, gpu: gpu, hb: hb, sup: sup, guard: guard,
-		http:          &http.Client{Timeout: 8 * time.Second},
+		// Only the configured Ollama answers: a redirect is its answer (not 200), never a request to another address.
+		http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
 		childEntities: childEntitiesOf(children),
 		applies:       map[string]bool{},
 		announced:     map[string]bool{}}
@@ -343,7 +347,7 @@ func (m *MQTTModule) Run(ctx context.Context) {
 	if t := c.Connect(); t.WaitTimeout(15*time.Second) && t.Error() != nil {
 		m.log.Warnf("mqtt: first connect: %v (retrying)", t.Error())
 	}
-	tick := time.NewTicker(time.Duration(m.cfg.IntervalS * float64(time.Second)))
+	tick := time.NewTicker(mqttInterval(m.cfg.IntervalS))
 	defer tick.Stop()
 	var truncation <-chan Truncation
 	if m.sup != nil {
@@ -716,13 +720,17 @@ func (m *MQTTModule) publishStateOf(c paho.Client, st map[string]any) {
 }
 
 func (m *MQTTModule) ollama(ctx context.Context, path string, payload any, out any) error {
-	var req *http.Request
+	method, body := http.MethodGet, ""
 	if payload != nil {
 		b, _ := json.Marshal(payload)
-		req, _ = http.NewRequestWithContext(ctx, http.MethodPost, m.cfg.OllamaURL+path, strings.NewReader(string(b)))
+		method, body = http.MethodPost, string(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, m.cfg.OllamaURL+path, strings.NewReader(body))
+	if err != nil { // an unusable mqtt.ollama_url (check-config refuses it; this keeps a nil request from being sent)
+		return err
+	}
+	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
-	} else {
-		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.OllamaURL+path, nil)
 	}
 	resp, err := m.http.Do(req)
 	if err != nil {
@@ -732,8 +740,27 @@ func (m *MQTTModule) ollama(ctx context.Context, path string, payload any, out a
 	if resp.StatusCode != 200 {
 		return statusError{resp.StatusCode}
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(resp.Body, mqttOllamaMaxBody)).Decode(out)
 }
+
+// mqttOllamaMaxBody: the most the agent reads of an /api/show or /api/ps answer (like the watcher's limit); a longer one
+// does not decode and counts as no answer.
+const mqttOllamaMaxBody = 8 << 20
+
+// mqttInterval: the interval of the regular state. The local check allows 1 to 3600 s (0 = the default 30 s); anything
+// else - which no configuration can produce - also falls back to 30 s, so the ticker never gets a duration of 0 or less.
+func mqttInterval(s float64) time.Duration {
+	if !(s >= mqttIntervalMinS && s <= mqttIntervalMaxS) {
+		return mqttIntervalDefaultS * time.Second
+	}
+	return time.Duration(s * float64(time.Second))
+}
+
+const (
+	mqttIntervalMinS     = 1
+	mqttIntervalMaxS     = 3600
+	mqttIntervalDefaultS = 30
+)
 
 // statusError distinguishes "Ollama responded, but with an error code" from "Ollama was unreachable".
 type statusError struct{ code int }

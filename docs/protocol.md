@@ -36,7 +36,11 @@ control messages and all inference requests as multiplexed streams.
 - Binary frames carry `type (1 byte) | stream id (4 bytes, big endian) | payload`.
 - The router pings every 20 s; the agent answers pongs and treats 90 s without any frame as a dead connection.
 - Size limits: the hello is at most 32 KiB; the router accepts frames up to 2 MiB (the Go agent sends response bodies in
-  pieces of at most 32 KiB); the Go agent accepts frames up to 64 MiB (a request body travels in one REQ frame).
+  pieces of at most 32 KiB); the Go agent accepts frames up to 64 MiB (a request body travels in one REQ frame). Since
+  agent 0.44.2 (ADR-0191) the Go agent carries at most 128 requests at a time whose REQ frames hold at most 256 MiB
+  together (`agent_max_requests`, `agent_max_held_request_bytes` in [`index.json`](protocol/index.json)).
+- The router URL is `https://`; since agent 0.44.2 (ADR-0192) the Go agent accepts `http://` (an unencrypted `ws://`
+  tunnel) only when its setting `router.allow_plain_http` states the reason.
 - Reconnect: the Go agent retries after 1, 2, 5, 10, then every 30 s, and every 5 minutes after `revoked`.
 
 ## Login
@@ -50,7 +54,10 @@ control messages and all inference requests as multiplexed streams.
    a new node that the operator has to approve ([ADR-0009](adr/0009-agent-identity-by-key-and-operator-approval.md)).
 3. The router answers with `{"t":"status","state":"pending"|"approved"|"revoked",...}`
    ([status](protocol/status.schema.json)). With `approved` comes the [configuration bundle](protocol/config-bundle.schema.json)
-   (heartbeat interval, node name, MQTT access if configured).
+   (heartbeat interval, node name, MQTT access if configured). Since agent 0.44.1 (ADR-0190) the agent reads exactly the
+   fields of that schema: a heartbeat interval only within 1 to 60 s, an MQTT block only with a host and a port from 1 to
+   65535, and the MQTT settings that belong to the node (interval, Ollama URL, discovery prefix, alias model, STT child and
+   port, entity language) never from the router.
 
 Refusals: a malformed hello or a wrong signature closes the connection with code 4001 and no status. A new identity
 beyond the enrollment limits (32 pending identities, 6 new ones per address in 5 minutes, ADR-0041) gets
@@ -108,8 +115,17 @@ The agent decides itself what it forwards, so a compromised router cannot use th
 - Every other request goes to the upstream only if method and path (exact, without query, no case folding) are on the
   passthrough allowlist in [`index.json`](protocol/index.json): inference, embeddings, model listing and versions.
   Everything else, model management above all, gets `403`.
+- With `tunnel.upstream_api: llama-server` (agent 0.44.0, ADR-0187) the agent also forwards `POST /models/load` and
+  `POST /models/unload` (`passthrough_llama_server` in `index.json`; a query such as `?wait=1` is not compared). In
+  router mode llama-server loads and unloads single models on these calls. `/models` itself (download, delete) stays
+  refused with any method, and for `ollama` and `openai` both paths are refused too.
 
-The agent's own refusals are a RESP with `403` or `405`, one DATA frame with
+- A REQ that would exceed the agent's request limit (above) gets `503` with the reason `request_limit_on_node` (agent
+  0.44.2, ADR-0191), without reaching the upstream. The router treats it like any `5xx` before the first byte and tries
+  the next candidate. The agent answers it before it reads the next frame. When the router polls the node's model list
+  and gets this `503`, it keeps the node's last state and counts no miss (router 0.68.2, ADR-0195).
+
+The agent's own refusals are a RESP with `403`, `405` or `503`, one DATA frame with
 [`{"error":{"reason":...}}`](protocol/node-refusal.schema.json) and END.
 
 ### Heartbeat
@@ -171,6 +187,14 @@ only up to 256 MiB above `size`, `context_length` only as a whole number up to 1
 string, the same rules as for the heartbeat (ADR-0137); a value outside is unknown, the rest of the report applies, and
 the node view lists it as `ps.<field>` in `implausible_fields`.
 
+`model_load_api` (agent 0.44.0, router 0.66.0, ADR-0187) says that the answering upstream loads and unloads single
+models on request, and with which API. The only value is `llama-server`: `POST /models/load` and `POST /models/unload`
+with `{"model": id}`. The agent sends it for `tunnel.upstream_api: llama-server` while the server answers and lists every
+model with a status, which is llama-server's router mode; the facts still say `upstream_api: "openai"`, the chat API. It is
+absent in single-model mode and while the server is held, starting, down or replaced by the standby Ollama. With it the
+router unloads the models a game must not share the card with one by one instead of holding the server, and preloads
+with `/models/load`.
+
 ### Power
 
 POWER says `suspending` (the router takes the node out of routing at once) or `resumed`. The agent repeats its latest
@@ -211,7 +235,8 @@ A protocol version number and a capability list are not part of version 1; ADR-0
 - The router treats every agent message as untrusted input: size limits, type checks, and a malformed heartbeat or report
   is answered or dropped without ending the tunnel.
 - The agent treats the router as untrusted for what it executes: the passthrough allowlist, signed agent updates, Ollama
-  archives from the agent's own source, refused downgrades.
+  archives from the agent's own source, refused downgrades, and only the documented fields of the configuration bundle
+  within their ranges (ADR-0190).
 - The configuration bundle and the update token are secrets: agents must not log them.
 
 ## Checking an agent

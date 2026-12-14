@@ -9,9 +9,10 @@
 | **11434** | Ollama-API: `GET /api/tags`, `/api/ps`, `/api/version`, `POST /api/show`; Inferenz `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings` (Streaming wird durchgereicht, `model` in der Antwort trägt den Rollennamen). `/api/pull`, `push`, `create`, `copy`, `delete` → 403. TLS mit dem eigenen Zertifikat, wenn `api_tls: true` (Standard `false`). | Clients |
 | **11434 `/v1`** | OpenAI-kompatibel: `GET /v1/models`, `POST /v1/chat/completions` (SSE-Streaming, `tools`, `response_format`, Stufen von `reasoning_effort`), `/v1/completions`, `/v1/embeddings`. Der Router übersetzt selbst nach `/api/chat`, damit Rollen, Kontextstufen und `keep_alive` gelten – Ollamas eigenes `/v1` kennt weder `num_ctx` noch `keep_alive`. `reasoning_effort` (`none`, `minimal` … `xhigh`) erreicht das Modell als Stufe; ein anderer Wert ist 400 ([Denkstufen](clients.de.md#denkstufen), ADR-0166). | OpenAI-Clients |
 | **11434 `/v1/messages`** | Anthropic-Messages-API: `POST /v1/messages` (streamend und nicht), `POST /v1/messages/count_tokens`; `GET /v1/models` antwortet in Anthropic-Form, wenn die Anfrage `anthropic-version` trägt. Übersetzung auf `/api/chat` wie bei `/v1`, siehe [Anthropic-Clients](clients.de.md#anthropic-clients-claude-code). | Claude Code, Anthropic-SDKs |
+| **11434 `/v1/responses`** | Responses-API von OpenAI, vorgegeben aus (`router.responses.enabled`, gelesen beim Start; Router 0.68.0, [ADR-0189](adr/0189-the-router-speaks-a-stateless-subset-of-the-openai-responses-api.md)): `POST /v1/responses` (streamend und nicht), zustandslos. `previous_response_id`, `conversation`, `background: true`, gespeicherte Prompts, Eintragsverweise und jedes Werkzeug außer einer Funktion → 400 mit `error.code` und `error.param`; Pfade unter `/v1/responses/` → 404. Übersetzung auf `/api/chat` wie bei `/v1`, siehe [Clients der Responses-API](clients.de.md#clients-der-responses-api-codex-cli). | Codex CLI, OpenAI-SDKs (`responses.create`), Agenten-Frameworks |
 | **11434 `/rerank`, `/info`** | Optionales TEI-kompatibles Reranking auf einem GPU-Knoten durch den Agent-Tunnel (standardmäßig aus, Client-Recht `rerank`), siehe [Rerank-Endpunkt](#optionaler-rerank-endpunkt). | Gedächtnisdienste |
 | **`router.services.<name>.listen`** | Optionaler Wyoming-Listener je Sprachdienst (STT, TTS), bedient von Engines auf den Knoten durch den Agent-Tunnel; ohne `router.services` kein Listener, nur die Adressen aus `allow`, siehe [Sprachdienste](#optionale-sprachdienste-wyoming). | Home Assistant |
-| **11434 `/v1/skirnir/…`** | Optionale Sitzungs- und Gedächtnis-APIs, standardmäßig aus ([unten](#optionaler-persistenter-session-speicher)). | Agenten-Frameworks |
+| **11434 `/v1/skirnir/…`** | Optionale Sitzungs- und Gedächtnis-APIs, standardmäßig aus ([unten](#optionaler-persistenter-session-speicher)); das Gedächtnis als MCP-Werkzeuge unter `/v1/skirnir/mcp` ([clients.de.md](clients.de.md#mcp-clients-gedächtnis-werkzeuge), [ADR-0188](adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md)). | Agenten-Frameworks, MCP-Clients |
 | **11435** | Web-UI (`/`), `GET /admin/state`, `GET/PUT /admin/config`, `GET /admin/roles` (Rolle → Modell@Kontext, nur lesend, [ADR-0147](adr/0147-a-read-only-admin-endpoint-lists-each-role-as-model-at-context.md)), `POST /admin/try`, `/admin/loadtest`, `/admin/measure`, `/admin/bench`, `/admin/decide`, `GET /admin/decision`, `/admin/usage`, `/admin/ha`, `/admin/problems` (aktive Probleme als Einträge, [operations.de.md](operations.de.md#probleme)), `/admin/nodes` (`POST`/`DELETE /admin/nodes/{fp}/quiet`: Messruhe für einen Knoten, bis zu einer Zeit kein Entladen und kein Vorwärmen, [ADR-0061](adr/0061-quiet-a-single-node-for-a-measurement.md); `POST /admin/nodes/{fp}/unload`: alles auf einem Knoten entladen und antworten, sobald sein Agent den Speicher von Ollamas Runnern frei meldet, [operations.de.md](operations.de.md#einen-knoten-vor-einem-großen-auftrag-entladen), [ADR-0149](adr/0149-an-admin-unload-answers-once-the-runner-memory-is-released.md)), `/admin/clients` (`POST`/`DELETE /admin/clients/{name}/temporary-grant`: konkrete Modelle für einen Client bis zu einer Zeit, mit der Messruhe der gemessenen Knoten, [configuration.de.md](configuration.de.md#befristete-freigaben-für-ein-messfenster), [ADR-0173](adr/0173-a-client-gets-a-temporary-grant-of-concrete-models-with-the-measuring-quiet.md)), `GET /metrics`. Basic Auth (PBKDF2-Hashes in der Konfiguration, geprüftes Paar 10 min gecacht). Jede Nicht-GET-Anfrage an `/admin/*` braucht zusätzlich den Header `X-Skirnir-UI: 1` (CSRF-Schutz, [ADR-0042](adr/0042-admin-writes-require-a-custom-header.md); die Web-UI sendet ihn). Standard-Listener `127.0.0.1:11435`; für entfernte Agenten und Browser `control_listen` setzen ([ADR-0040](adr/0040-authentication-fails-closed-control-port-on-loopback-by-default.md)). Ohne `control_auth.users` antwortet der Port mit 503, auch über Loopback; unangemeldeter Loopback-Zugriff nur mit `control_auth.allow_unauthenticated_loopback: true` für die Entwicklung ([ADR-0053](adr/0053-control-port-requires-users-even-on-loopback.md)). TLS mit `control_tls`. Mit `router.admin_networks` erreichen nur die eingetragenen Netze diesen Teil, `/v1/` bleibt für die Agenten offen ([ADR-0143](adr/0143-the-admin-part-of-the-control-port-answers-only-configured-networks.md)). | Browser, Skripte, Prometheus |
 | **11435 `/v1/tunnel`** | WebSocket vom Agenten: Anmeldung mit Ed25519-Signatur auf eine Challenge, Heartbeat, Konfigurationspaket, alle Ollama-Aufrufe als multiplexte Streams (REQ/RESP/DATA/END/ERR/CANCEL). Spezifiziert in [protocol.de.md](protocol.de.md) mit JSON-Schemas in `docs/protocol/`. | Agent → Router |
 | MQTT 8883 | Discovery und Zustände für Home Assistant (TLS, Passwort aus `secrets.env`). | Router → Broker |
@@ -127,6 +128,8 @@ Serverseitig freigegebene Memory Scopes, eine persistente Outbox im Session-Stor
 erweitern das optionale Context Gateway. Neue Strategien, Tool-Reduktion, automatische Checkpoints und Aufbewahrungsregeln
 bleiben standardmäßig aus. Private Bank-IDs und bestehende Inferenz-Clients bleiben kompatibel. Siehe
 [Aktivierung, Hermes-Anbindung, API und Rollback](../design/shared-memory-interoperability.de.md).
+MCP-Clients erreichen Recall, Retain und Share über `/v1/skirnir/mcp` mit ihren eigenen Grants; Einträge in einen
+gemeinsamen Scope warten auf einen Prüfer, wo der Scope `review: true` hat ([clients.de.md](clients.de.md#mcp-clients-gedächtnis-werkzeuge)).
 
 Betriebliche Verbesserungen: [Memory-Zuverlässigkeit, Recovery und echte Smoke-Tests](../design/memory-reliability.de.md).
 
@@ -149,7 +152,9 @@ Knoten, weckt nie einen Knoten und weicht auf den nächsten Knoten mit gleichem 
 Äußerung erneut ab, TTS wiederholt höchstens den abgebrochenen Satz (mit `tts.sentence: hold` nichts) und kann einen
 zweiten Knoten mitfragen, wenn der erste langsam ist (`tts.hedge_after_ms`). Kann kein Knoten bedienen, schließt der
 Router die Verbindung sofort, und die Home-Assistant-Entität „<Name> verfügbar“ ist AUS, sodass der Ausweichweg des
-Clients sofort greift. Jeder Listener nimmt nur die Netze aus `allow` an und begrenzt jede Größe. Engines: `skirnir-stt`
+Clients sofort greift. Jeder Listener nimmt nur die Netze aus `allow` an und begrenzt jede Größe, auch die Zeit, die ein Client zum Lesen
+braucht; Wyoming hat weder Authentifizierung noch TLS, darum meldet der Lagebericht einen Listener auf einer
+Netzadresse und ein `allow`, das weiter als ein /24 reicht (`speech_listener_on_network`, `speech_allow_broad`). Engines: `skirnir-stt`
 (ein kleiner HTTP-Vertrag, den der STT-Dienst eines Knotens umsetzt) und `zonos3`. Siehe
 [Konfiguration, Engines und Ausweichen (Englisch)](../design/speech-services.md).
 
@@ -331,6 +336,51 @@ vorgewärmt.
 - Innerhalb des Fensters wird ein angehaltener Server freigegeben, sobald der Knoten frei ist und der Ersatz ebenso lange
   ungenutzt war, damit eine bewusste Anfrage an den Ersatz in der Nacht nicht hin und her schaltet.
 
+**llama-server im Router-Modus** (Router 0.66.0, Agent 0.44.0,
+[ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)): Der
+`llama-server` von llama.cpp, ohne Modell gestartet (kein `-m`; die Modelle kommen aus seinem Cache, `--models-dir` oder
+`--models-preset`), arbeitet als eigener Router: Er führt in `/v1/models` jedes Modell, das er kennt, mit einem Status (`unloaded`, `loading`, `loaded`,
+`sleeping`, ...) und lädt und entlädt einzelne Modelle auf Anfrage, jedes in einem eigenen Prozess. Mit
+`tunnel.upstream_api: llama-server` behandelt der Agent ihn als OpenAI-kompatiblen Server, es gilt also alles oben
+(Chat, Embeddings, Katalog, Denkstufen, Profil), und zusätzlich:
+
+- Er meldet jedes aufgeführte Modell als installiert und nur die mit dem Status `loaded` als geladen.
+- Solange der Server im Router-Modus antwortet (jedes aufgeführte Modell trägt einen Status), sagt sein OLLAMA-Frame das als
+  Fakt `model_load_api: "llama-server"` ([Protokoll](protocol.de.md)). Ein mit `-m` gestarteter, ein angehaltener oder
+  startender Server und das Ersatz-Ollama melden keinen solchen Fakt.
+- Er leitet genau `POST /models/load` und `POST /models/unload` vom Router an diesen Server weiter, nie `/models` selbst
+  (Herunterladen, Löschen), und an keine andere Art von Upstream.
+
+Einen Knoten mit dem Fakt (die UI zeigt seinen Inferenzserver als „llama-server, lädt und entlädt Modelle einzeln“)
+behandelt der Router wie einen Ollama-Knoten, statt ihn anzuhalten:
+
+- Wird er belegt, entlädt der Router jedes geladene Modell, das kein `busy_ok`-Modell ist und keine laufende Anfrage hat,
+  einzeln mit `POST /models/unload?wait=1`, das antwortet, sobald der Prozess des Modells beendet ist. Die `busy_ok`-Modelle
+  bleiben geladen und bedienen während des Spiels, ohne Ersatz-Ollama. Ein Modell mit laufender Anfrage folgt bei der
+  nächsten Prüfung (`unload_on_busy_interval_s`). Messruhe (ADR-0061) hält das an wie das Entladen bei Ollama.
+- Ist er frei, lädt das Vorwärmen die Rang-1-Modelle der Rollen mit `POST /models/load`, eines nach dem anderen, im selben
+  Budget wie auf einem Ollama-Knoten. Der Server meldet für seine Modelle die Größe 0, deshalb zählen `weights_gib` und
+  `kv_gib_per_1k` aus dem Katalog: Die Modelle des Servers gehören in den Katalog, sonst zählen sie fast nichts. Anders
+  als Ollama verdrängt der Server kein Modell, um ein anderes zu laden, deshalb zählen auch die Modelle gegen das Budget,
+  die er neben den Rang-1-Modellen geladen hält.
+- Eine Anfrage für ein nicht geladenes Modell lädt es mit `POST /models/load` und wartet, bis der Agent es als geladen
+  meldet, höchstens drei Minuten; zwei Anfragen für dasselbe Modell teilen sich ein Laden.
+- Das Admin-Entladen (`POST /admin/nodes/{fp}/unload`, [Betrieb](operations.de.md)) wirkt auf einem solchen Knoten.
+
+Ohne den Fakt (ein Agent vor 0.44.0, `upstream_api: openai`, ein mit einem Modell gestarteter Server) behandelt der Router
+den Knoten wie oben beschrieben, mit dem Anhalten. `tunnel.upstream_child` bleibt freiwillig: Damit wird ein angehaltener
+Server wie bisher freigegeben, und Umschalten auf den Ersatz und Fenster wirken weiter. `--sleep-idle-seconds` von
+llama-server und `busy_ok` arbeiten zusammen: Der Server gibt ungenutzte Modelle selbst frei, der Router entlädt bei
+Spielbeginn die großen und lässt die `busy_ok`-Modelle geladen. Ein Modell, das der Server als schlafend führt, zählt als
+nicht geladen: Das Vorwärmen lässt es schlafen, und eine Anfrage dafür geht an den Server, der es für diese Anfrage neu
+lädt. Vor einem Laden fragt der Router den Server nach dem Status des Modells, weil der Server `/models/load` für ein Modell
+ablehnt, dessen Prozess läuft (geladen, ladend oder schlafend). Läuft der Server als Agent-Kind, sind seine Modellprozesse die eigenen des Kinds: Unter Windows zählt ihr
+Grafikspeicher zu dem der Agent-Kinder (`children_vram_mib`). Unter Linux misst der Agent den Grafikspeicher je Prozess für
+kein Kind: Dort zählen die Modelle als fremder Speicher, wie bei jedem OpenAI-kompatiblen Server, und ein großes geladenes
+Modell kann den Knoten belegt machen, worauf der Router es entlädt. Bis der Agent das unter Linux misst, lässt sich die
+Belegt-Schwelle des Knotens für fremden Speicher (`busy_foreign_gib`) über das größte Modell heben, um den Preis, dass ein
+kleineres Spiel nicht auffällt. Ein Server, der kein Agent-Kind ist, zählt auf jedem System als fremder Speicher.
+
 ## Grenzen und Nicht-Ziele
 
 - Ein Router-Prozess, kein Cluster: Geteilter Zustand (Warteschlange, Breaker, Register) liegt im Speicher und in JSON-Dateien.
@@ -351,7 +401,7 @@ und die eigentliche Grenze `OLLAMA_NUM_PARALLEL` ist.
 
 | Pfad | Inhalt |
 |---|---|
-| `router/router.py`, `router/skirnir_router/` | Dienst: `app`, `config` (Schema), `proxy` (Ollama-API), `openai_api`, `anthropic_api`, `shape` (Antwortformate: nativ, OpenAI, Anthropic; ADR-0120), `request` (routing-Block), `scheduler`, `admission`, `nodes`, `poll` (Zustandsautomat, Prewarm), `registry` (Agenten-Register), `tunnel`, `auth`, `cloud`, `decision/` (Engines), `metrics`, `perf`, `ops` (Idempotency, Canary, Shadow, Manifest), `ha` (MQTT), `admin`, `settings` (UI-Allowlist), `toolcall_rescue` (Tool-Calls, die Ollamas Parser als Text verliert, werden zurückgeholt), `wol` (Magic Packet), `wakers` (offline Knoten wecken: `wol`, `http_webhook`), `posture`, `process_view` (was der laufende Router ändern könnte), `setup_init` (`--init`) |
+| `router/router.py`, `router/skirnir_router/` | Dienst: `app`, `config` (Schema), `proxy` (Ollama-API), `openai_api`, `anthropic_api`, `responses_api` (Responses-API von OpenAI, ADR-0189), `shape` (Antwortformate: nativ, OpenAI, Anthropic, Responses; ADR-0120), `request` (routing-Block), `scheduler`, `admission`, `nodes`, `poll` (Zustandsautomat, Prewarm), `registry` (Agenten-Register), `tunnel`, `auth`, `cloud`, `decision/` (Engines), `metrics`, `perf`, `ops` (Idempotency, Canary, Shadow, Manifest), `ha` (MQTT), `admin`, `settings` (UI-Allowlist), `toolcall_rescue` (Tool-Calls, die Ollamas Parser als Text verliert, werden zurückgeholt), `wol` (Magic Packet), `wakers` (offline Knoten wecken: `wol`, `http_webhook`), `posture`, `process_view` (was der laufende Router ändern könnte), `setup_init` (`--init`) |
 | `router/ui.html`, `router/ui.js`, `router/ui.css`, `router/skirnir.png`, `router/favicon.png` | Web-UI (Seite, ihr Skript und ihre Styles, ADR-0128, ADR-0130) und Logo |
 | `router/install.sh` | Router unter Debian/Ubuntu installieren oder aktualisieren |
 | `router/config.minimal.yaml`, `router/config.example.yaml` | Minimale erste Konfiguration (Vorlage für `--init`) und volle Referenz |

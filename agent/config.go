@@ -51,10 +51,14 @@ type TunnelCfg struct {
 	// UpstreamAPI: which API the upstream speaks. "ollama" (default) or "openai" for an OpenAI-compatible inference server
 	// (/v1/models, /v1/chat/completions) such as Strata. With "openai" the agent reports the server's models from
 	// /v1/models in the OLLAMA frame and tells the router in its facts, so the router sends chat requests in OpenAI form.
+	// "llama-server" (agent 0.44.0, ADR-0187) is llama.cpp's server: OpenAI-shaped like "openai" everywhere, and in its
+	// router mode (started without -m) the agent reports that it loads and unloads single models (OLLAMA model_load_api)
+	// and forwards POST /models/load and /models/unload to it, so the router frees the card model by model.
 	UpstreamAPI string `yaml:"upstream_api"`
 	// UpstreamChild: the child (children[].name) that runs an OpenAI-compatible upstream. With it the router may stop the
 	// server to free the GPU while the node is busy (a game) and start it again when the node is free (upstream_hold.go).
 	// An OpenAI server cannot unload its model the way Ollama does, so without this a busy node keeps the card full.
+	// A llama-server in router mode unloads models itself on the router's request; the router then does not stop it.
 	UpstreamChild string `yaml:"upstream_child"`
 	// UpstreamFallback (agent 0.23.0): an Ollama child that serves while the upstream is held for a game. Without it the
 	// node has nothing to offer during a game; with it the small busy_ok models (voice assistant) keep running.
@@ -81,9 +85,16 @@ const defaultMaxRAMPercent = 90
 
 // Values of tunnel.upstream_api.
 const (
-	upstreamOllama = "ollama"
-	upstreamOpenAI = "openai"
+	upstreamOllama      = "ollama"
+	upstreamOpenAI      = "openai"
+	upstreamLlamaServer = "llama-server" // ADR-0187: OpenAI-shaped; in router mode it loads and unloads single models
 )
+
+// openAICompatible: the upstream is an OpenAI-compatible server (chat as /v1/chat/completions, models from /v1/models),
+// not Ollama. True for openai and llama-server; every place that treats such a server differently from Ollama asks this.
+func openAICompatible(api string) bool {
+	return api == upstreamOpenAI || api == upstreamLlamaServer
+}
 
 // RouteCfg: a path that the tunnel routes to another local service instead of Ollama (e.g. the Reranker).
 type RouteCfg struct {
@@ -152,31 +163,57 @@ type RouterCfg struct {
 	URL    string `yaml:"url"`
 	Token  string `yaml:"token"`   // only for the TLS front-end (ollama_proxy: X-Router-Token)
 	CAFile string `yaml:"ca_file"` // PEM with a private CA the router's certificate is issued by (ADR-0070); empty = system trust store
+	// AllowPlainHTTP (agent 0.44.2, ADR-0192): why url may be http://, e.g. "router on loopback for a local test". Empty =
+	// only https:// is accepted: over http:// the tunnel carries prompts, answers and the node's login unencrypted, and
+	// anyone on the path can pose as the router.
+	AllowPlainHTTP string `yaml:"allow_plain_http"`
 }
 
-// MQTTCfg is read both locally (YAML) and provisioned by the Router (JSON).
+// validateRouterURL (ADR-0192): router.url is https:// with a host; http:// only when router.allow_plain_http states why.
+func validateRouterURL(r RouterCfg) error {
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Opaque != "" || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Errorf("router.url: %q is not an https:// URL with a host (e.g. https://router.example.net:11435)", r.URL)
+	}
+	if u.Scheme == "http" && strings.TrimSpace(r.AllowPlainHTTP) == "" {
+		return fmt.Errorf("router.url: %q is plain http: the tunnel would carry prompts, answers and the node's login unencrypted, "+
+			"and anyone on the path could pose as the router. Use https:// (router.ca_file for a private CA), or state the reason "+
+			"in router.allow_plain_http", r.URL)
+	}
+	return nil
+}
+
+// plainHTTP: router.url is http:// (accepted only with router.allow_plain_http).
+func (r RouterCfg) plainHTTP() bool {
+	u, err := url.Parse(r.URL)
+	return err == nil && u.Scheme == "http"
+}
+
+// MQTTCfg is the local mqtt block (YAML) and the configuration the MQTT module runs with. The router's bundle is not
+// decoded into it: it has its own type with only the fields the router sends (ProvisionMQTT, ADR-0190), and
+// ProvisionMQTT.mqttCfg adds the node-local settings from here.
 type MQTTCfg struct {
-	Enabled         *bool   `yaml:"enabled" json:"enabled,omitempty"`
-	Host            string  `yaml:"host" json:"host"`
-	Port            int     `yaml:"port" json:"port"`
-	TLS             bool    `yaml:"tls" json:"tls"`
-	Username        string  `yaml:"username" json:"username"`
-	Password        string  `yaml:"password" json:"password"`
-	PasswordSecret  string  `yaml:"password_secret" json:"-"` // Key in Secret-Store (local only)
-	DeviceID        string  `yaml:"device_id" json:"device_id"`
-	DeviceName      string  `yaml:"device_name" json:"device_name"`
-	Manufacturer    string  `yaml:"manufacturer" json:"manufacturer"`
-	Model           string  `yaml:"model" json:"model"`
-	DiscoveryPrefix string  `yaml:"discovery_prefix" json:"discovery_prefix"`
-	IntervalS       float64 `yaml:"interval_s" json:"interval_s"`
-	OllamaURL       string  `yaml:"ollama_url" json:"ollama_url"`
-	AliasModel      string  `yaml:"alias_model" json:"alias_model"`
-	SttChild        string  `yaml:"stt_child" json:"stt_child"`
-	SttFallbackPort int     `yaml:"stt_fallback_port" json:"stt_fallback_port"`
+	Enabled         *bool   `yaml:"enabled"`
+	Host            string  `yaml:"host"`
+	Port            int     `yaml:"port"`
+	TLS             bool    `yaml:"tls"`
+	Username        string  `yaml:"username"`
+	Password        string  `yaml:"password"`
+	PasswordSecret  string  `yaml:"password_secret"` // Key in Secret-Store (local only)
+	DeviceID        string  `yaml:"device_id"`
+	DeviceName      string  `yaml:"device_name"`
+	Manufacturer    string  `yaml:"manufacturer"`
+	Model           string  `yaml:"model"`
+	DiscoveryPrefix string  `yaml:"discovery_prefix"`  // node-local
+	IntervalS       float64 `yaml:"interval_s"`        // node-local: 1 to 3600 s, 0 = 30 s
+	OllamaURL       string  `yaml:"ollama_url"`        // node-local: http(s) URL with a host
+	AliasModel      string  `yaml:"alias_model"`       // node-local
+	SttChild        string  `yaml:"stt_child"`         // node-local
+	SttFallbackPort int     `yaml:"stt_fallback_port"` // node-local
 	// EntityLanguage: language of the Home Assistant entity names, "de" (default, the names before agent 0.36.0) or "en".
 	// Only the display names change; unique_id and entity ID stay, so history and automations keep working. Node-local:
 	// the router does not provision it.
-	EntityLanguage string `yaml:"entity_language" json:"entity_language,omitempty"`
+	EntityLanguage string `yaml:"entity_language"`
 }
 
 const (
@@ -458,8 +495,8 @@ func mqttDefaults(m *MQTTCfg, node string) {
 	if m.DiscoveryPrefix == "" {
 		m.DiscoveryPrefix = "homeassistant"
 	}
-	if m.IntervalS <= 0 {
-		m.IntervalS = 30
+	if m.IntervalS == 0 { // a negative value stays, so validate() refuses it instead of it turning silently into 30
+		m.IntervalS = mqttIntervalDefaultS
 	}
 	if m.OllamaURL == "" {
 		m.OllamaURL = "http://127.0.0.1:11434"
@@ -496,6 +533,9 @@ func (c *Config) validate() error {
 	if c.Router.URL == "" {
 		return fmt.Errorf("router.url missing")
 	}
+	if err := validateRouterURL(c.Router); err != nil {
+		return err
+	}
 	if _, err := routerTLSConfig(c.Router.CAFile); err != nil {
 		return err
 	}
@@ -513,14 +553,17 @@ func (c *Config) validate() error {
 	if c.OllamaProxy.on() && c.OllamaProxy.requireToken() && c.Router.Token == "" {
 		return fmt.Errorf("ollama_proxy.enabled needs router.token (or ollama_proxy.require_token: false) - otherwise Ollama would be open to the LAN")
 	}
-	if c.Tunnel.UpstreamAPI != upstreamOllama && c.Tunnel.UpstreamAPI != upstreamOpenAI {
-		return fmt.Errorf("tunnel.upstream_api: %q is not ollama or openai", c.Tunnel.UpstreamAPI)
+	if c.Tunnel.UpstreamAPI != upstreamOllama && !openAICompatible(c.Tunnel.UpstreamAPI) {
+		return fmt.Errorf("tunnel.upstream_api: %q is not ollama, openai or llama-server", c.Tunnel.UpstreamAPI)
 	}
 	if c.GPU.Probe != gpuProbeAuto && c.GPU.Probe != gpuProbeNvidia && c.GPU.Probe != gpuProbeNone {
 		return fmt.Errorf("gpu.probe: %q is not auto, nvidia or none", c.GPU.Probe)
 	}
 	if l := c.MQTT.EntityLanguage; l != "" && l != entityLanguageDE && l != entityLanguageEN {
 		return fmt.Errorf("mqtt.entity_language: %q is not de or en", l)
+	}
+	if err := validateMQTTNodeLocal(c.MQTT); err != nil {
+		return err
 	}
 	if err := validateChildrenDataDir(c.ChildrenDataDir, c.childDirs().data, runtime.GOOS); err != nil {
 		return err
@@ -543,8 +586,8 @@ func (c *Config) validate() error {
 		}
 	}
 	if uc := c.Tunnel.UpstreamChild; uc != "" {
-		if c.Tunnel.UpstreamAPI != upstreamOpenAI {
-			return fmt.Errorf("tunnel.upstream_child needs tunnel.upstream_api: openai (Ollama unloads models itself)")
+		if !openAICompatible(c.Tunnel.UpstreamAPI) {
+			return fmt.Errorf("tunnel.upstream_child needs tunnel.upstream_api: openai or llama-server (Ollama unloads models itself)")
 		}
 		if !seen[uc] {
 			return fmt.Errorf("tunnel.upstream_child: %q is not a child (children[].name)", uc)
@@ -557,6 +600,24 @@ func (c *Config) validate() error {
 		return err
 	}
 	return validateRoutes(c.Tunnel.Routes)
+}
+
+// validateMQTTNodeLocal (ADR-0190): the node-local MQTT settings apply with a local broker and with the one the router
+// provisions, and the router can no longer set them, so this check is their only gate - also without mqtt.host.
+func validateMQTTNodeLocal(m MQTTCfg) error {
+	if s := m.IntervalS; s != 0 && !(s >= mqttIntervalMinS && s <= mqttIntervalMaxS) {
+		return fmt.Errorf("mqtt.interval_s: %v - %d to %d seconds, or leave it out for the default %d", s, mqttIntervalMinS, mqttIntervalMaxS, mqttIntervalDefaultS)
+	}
+	if m.OllamaURL != "" && !httpURLWithHost(m.OllamaURL) {
+		return fmt.Errorf("mqtt.ollama_url: %q is not an http:// or https:// URL with a host (e.g. http://127.0.0.1:11434)", m.OllamaURL)
+	}
+	return nil
+}
+
+// httpURLWithHost: an absolute http(s) URL that names a host.
+func httpURLWithHost(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Opaque == "" && u.Hostname() != ""
 }
 
 // validateChildEntity (ADR-0183): a child's Home Assistant entity needs a display name, and two children must not map to

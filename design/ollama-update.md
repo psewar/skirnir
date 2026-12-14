@@ -4,7 +4,8 @@
 > child, updated through the router), [ADR-0073](../docs/adr/0073-close-router-paths-to-host-privileges.md) (no
 > downgrades), [ADR-0117](../docs/adr/0117-waking-nodes-and-fetching-ollama-releases-go-through-replaceable-sources.md) and
 > [ADR-0124](../docs/adr/0124-wake-webhooks-and-release-documents-follow-the-cloud-transport-rules.md) (release source), [ADR-0159](../docs/adr/0159-a-new-ram-spill-after-an-ollama-version-change-holds-the-rollout.md)
-> (spill gate), [ADR-0176](../docs/adr/0176-an-ollama-update-holds-when-the-canary-answers-its-probes-worse.md) (quality gate). Operator view: [docs/operations.md](../docs/operations.md#ollama-updates).
+> (spill gate), [ADR-0176](../docs/adr/0176-an-ollama-update-holds-when-the-canary-answers-its-probes-worse.md) (quality gate),
+> [ADR-0193](../docs/adr/0193-the-agent-refuses-an-ollama-update-when-it-does-not-know-the-installed-version.md) (unknown installed version). Operator view: [docs/operations.md](../docs/operations.md#ollama-updates).
 
 Code: `router/skirnir_router/ollamaupdate.py`; the agent side is `agent/ollamaupdate.go`.
 
@@ -14,7 +15,11 @@ Code: `router/skirnir_router/ollamaupdate.py`; the agent side is `agent/ollamaup
    it in `LATEST` (persisted as `ollama-latest.json`).
 2. **Order.** UI button or rollout loop: the node is approved, connected, free, managed (`ollama_managed`), and its
    agent can update. The router sends `ollama-update` with version and expected hash; the agent downloads from its own
-   source, checks the hash, reports `ready`, the router drains the node and releases the swap.
+   source, checks the hash, reports `ready`, the router drains the node and releases the swap. Before it downloads, the
+   agent compares the order with the installed version and refuses an older or non-release one (kind `downgrade`), and
+   since agent 0.44.2 also any order while it does not know the installed version (kind `installed_unknown`,
+   [ADR-0193](../docs/adr/0193-the-agent-refuses-an-ollama-update-when-it-does-not-know-the-installed-version.md)),
+   unless the node sets `ollama_update.allow_downgrade`. The router shows the failed report and retries after `RETRY_S`.
 3. **Done.** The version reported by heartbeat or poll equals the target (`note_version`); the router prewarms once.
 4. **Rollout loop** (every 60 s, only inside the night window, one order per round): nodes with the policy
    `ollama_auto_update` whose version is older than `LATEST`. The canary goes first; the others wait until

@@ -317,8 +317,8 @@ func TestOllamaDowngradeRefused(t *testing.T) {
 	if err := ollamaDowngradeRefusal("0.34.4", "0.35.0", false); err != nil {
 		t.Fatalf("newer version: %v", err)
 	}
-	if err := ollamaDowngradeRefusal("", "0.30.0", false); err != nil {
-		t.Fatalf("unknown installed version: %v", err)
+	if err := ollamaDowngradeRefusal("0.34.4", "0.34.0", false); ollamaUpdateKind(err) != updateKindDowngrade {
+		t.Fatalf("an older version is refused with the fixed kind downgrade: %v", err)
 	}
 	if err := ollamaDowngradeRefusal("0.34.4", "0.34.0", true); err != nil {
 		t.Fatalf("allow_downgrade: %v", err)

@@ -12,7 +12,9 @@ fragen nach einer **Rolle** wie `standard:latest`, nicht nach einem Modell.
 | Ollama-API (Home Assistant, Node-RED, Skripte) | `https://<name>:11434` | Rolle, z. B. `standard:latest` | `Authorization: Bearer <token>` |
 | OpenAI-kompatible Werkzeuge und SDKs | `https://<name>:11434/v1` | Rolle | API-Key = Token |
 | Anthropic-SDKs, Claude Code | `https://<name>:11434` | Rolle, z. B. `code:latest` | `ANTHROPIC_AUTH_TOKEN` oder `ANTHROPIC_API_KEY` = Token |
+| Clients der Responses-API (Codex CLI, `responses.create` in den OpenAI-SDKs), wenn eingeschaltet | `https://<name>:11434/v1` | Rolle | API-Key = Token |
 | Clients, die keinen Header senden können | `https://<name>:11434` | Rolle | Quell-IP (`ip:` im Client-Eintrag) |
+| MCP-Clients, nur Gedächtnis-Werkzeuge ([unten](#mcp-clients-gedächtnis-werkzeuge)) | `https://<name>:11434/v1/skirnir/mcp` | – | `Authorization: Bearer <token>` |
 
 Alle Endpunkte: [reference.de.md](reference.de.md#schnittstellen).
 
@@ -99,6 +101,81 @@ Clients, `on` und `off` setzen es fest. Claude Code verlangt bei jedem Zug adapt
 kennt (wie qwen3.8), denkt dann bei jedem Zug, auch beim bloßen Lesen einer Datei. Das Entscheidungslog führt `think` je
 Anfrage.
 
+## Clients der Responses-API (Codex CLI)
+
+Codex CLI, `client.responses.create` in den OpenAI-SDKs und Agenten-Frameworks darauf sprechen nur die Responses-API von
+OpenAI (`POST /v1/responses`). Mit `router.responses.enabled: true` (vorgegeben aus, gelesen beim Start; Router 0.68.0,
+[ADR-0189](adr/0189-the-router-speaks-a-stateless-subset-of-the-openai-responses-api.md)) übersetzt der Router sie wie die
+Anthropic-API auf `/api/chat`; Rollen und Stufen, Client-Identität und Rechte, Admission, Memory, die Cloud- und
+Datenschutzregeln, Metriken und das Entscheidungslog (`via=responses`) gelten unverändert. Der Router speichert keine
+Antworten: Jede Anfrage trägt das ganze Gespräch, wie Codex es mit `store = false` tut.
+
+Codex CLI, `~/.codex/config.toml`:
+
+```toml
+model = "code:latest"                   # eine Rolle
+model_provider = "skirnir"
+model_context_window = 65536            # der Kontext der Rolle, damit Codex rechtzeitig verdichtet
+web_search = "disabled"                 # der Router führt keine serverseitigen Werkzeuge aus
+
+[model_providers.skirnir]
+name = "Skirnir"
+base_url = "https://router.example.org:11434/v1"
+env_key = "SKIRNIR_TOKEN"               # das Client-Token, gesendet als Authorization: Bearer
+wire_api = "responses"
+```
+
+```bash
+export SKIRNIR_TOKEN='<client token>'
+curl https://router.example.org:11434/v1/responses -H "Authorization: Bearer ${SKIRNIR_TOKEN}" \
+  -H "Content-Type: application/json" -d '{"model":"code:latest","input":"Hello"}'
+```
+
+| Responses | Ollama `/api/chat` |
+|---|---|
+| `instructions` und die `system`- / `developer`-Einträge, mit denen `input` beginnt | eine `system`-Nachricht am Anfang; spätere bleiben an ihrer Stelle |
+| `input` als String, `message`-Einträge mit `input_text`-, `output_text`- oder `refusal`-Teilen | `user`-, `assistant`-, `system`-Nachrichten |
+| `input_image` als Base64-Data-URL (Nutzereingabe, Werkzeugausgabe) | `images`; eine Bild-URL oder `file_id` → 400 |
+| `function_call` / `function_call_output` | `tool_calls` der Assistenten-Nachricht davor / je Ergebnis eine `role: tool`-Nachricht, `tool_name` aus dem Aufruf mit derselben `call_id` |
+| `reasoning`-Einträge früherer Züge | fallen weg |
+| `tools` vom `type: function` | `tools` als Funktionen; jeder andere Typ → 400 |
+| `tool_choice` | `none` lässt die Werkzeuge weg; `required` und eine benannte Funktion werden zum Systemhinweis (erzwingen kann Ollama keinen Aufruf); `auto` ändert nichts |
+| `parallel_tool_calls: false` | ein Systemhinweis, ein Aufruf je Antwort (durchsetzen kann Ollama es nicht) |
+| `max_output_tokens`, `temperature`, `top_p` | `num_predict`, `temperature`, `top_p` |
+| `reasoning.effort` | `think` auf der einen Skala ([Denkstufen](#denkstufen)); fehlend → `router.openai.default_think` |
+| `text.format` `json_schema` / `json_object` | `format` (das Schema / `json`) |
+| `metadata` | in der Antwort wiederholt, nicht ans Modell |
+| `store` | angenommen; gespeichert wird nichts, die Antwort sagt `store: false` |
+| `include`, `truncation`, `service_tier`, `prompt_cache_key`, `user`, `max_tool_calls`, `top_logprobs`, `text.verbosity`, `reasoning.summary` | angenommen und übergangen |
+
+Abgelehnt mit **400**, fester Meldung, `error.code` und `error.param` (vor dem Routing, nichts erreicht einen Knoten):
+`previous_response_id`, `conversation`, `prompt`, `context_management` und `background: true` (`unsupported_parameter`),
+jedes Werkzeug außer einer Funktion, etwa `web_search`, `file_search`, `mcp`, `custom` (`unsupported_tool_type`),
+`item_reference` und andere Eintragstypen (`unsupported_input_item`), andere Inhaltsteile wie `input_file`
+(`unsupported_content`), andere `tool_choice`-Typen (`unsupported_tool_choice`), fehlerhafte Felder (`invalid_value`) und ein
+Body, der kein JSON-Objekt ist (`invalid_json`). Pfade unter `/v1/responses/` (abrufen, löschen, abbrechen, Eingabeeinträge,
+verdichten, Eingabe-Token) antworten **404** `unsupported_endpoint`. Codex schickt ein `web_search`-Werkzeug, solange nicht
+`web_search = "disabled"` gesetzt ist.
+
+Antworten tragen `id: resp_<Request-ID>` (wie `X-Skirnir-Request-Id`), die angefragte Rolle als `model`, `status`
+`completed` oder `incomplete` mit `incomplete_details.reason: max_output_tokens`, wenn die Token-Grenze die Antwort
+abgeschnitten hat, und in `output` einen `reasoning`-Eintrag mit dem Denken des Modells (`reasoning_text`), eine `message`
+mit `output_text` und je Aufruf einen `function_call` (`call_id`, `name`, `arguments` als JSON-Text). `usage` hat Eingabe-,
+Ausgabe- und Gesamt-Token; Ollama zählt das Denken in den Ausgabe-Token und meldet keinen Cache, darum sind beide Details 0.
+Stream: `response.created`, `response.in_progress`, dann je Eintrag `response.output_item.added`, bei Text und Denken
+`response.content_part.added`, die Deltas (`response.output_text.delta`, `response.reasoning_text.delta`), ihr `.done` und
+`response.content_part.done`, bei einem Aufruf ein `response.function_call_arguments.delta` mit den ganzen Argumenten und
+`.done`, dann `response.output_item.done`; am Ende `response.completed` (oder `response.incomplete`) mit den Zählern. Jedes
+Ereignis trägt `sequence_number`, gezählt ab 0. Ein Fehler im Stream und ein Stream, den der Knoten ohne seinen letzten
+Chunk beendet, enden mit einem `error`-Ereignis und `response.failed`. Keep-alive-Ereignisse gibt es nicht: Der Stream
+öffnet mit dem ersten Token des Knotens, wie bei `/v1/chat/completions`; ein Knoten, der vorher scheitert, weicht also
+noch auf den nächsten Kandidaten aus, und das eigene Warten des Clients auf das erste Byte muss einen langen Prompt
+abdecken.
+
+Fehler vor dem Stream in OpenAI-Form `{"error": {"message", "type", "param", "code"}}`; kein Platz ist 503 mit dem
+Grund-Code in `error.code` und `Retry-After`, wo Warten hilft, wie bei `/v1`. Die Modellliste ist `GET /v1/models`
+(`router.openai.enabled`).
+
 ## Denkstufen
 
 Seit Router 0.53.0 ([ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md)) kann ein Client festlegen,
@@ -113,7 +190,8 @@ wie viel ein Modell nachdenkt, nicht nur ob. Der Router kennt eine Skala und tr�
 
 Bei `/v1` nimmt das nicht standardisierte `think` die nativen Werte und hat Vorrang vor `reasoning_effort`. Alles andere
 (`max`, `High`, `"false"` als Text, eine Zahl, ein boolesches `reasoning_effort`) ist **400** mit Begründung, noch vor
-dem Routing. Die Anthropic-API bleibt bei an oder aus (`thinking`, oben); ihr `budget_tokens` ist keine Stufe.
+dem Routing. Bei `/v1/responses` nimmt `reasoning.effort` die Werte von `reasoning_effort` (Router 0.68.0). Die
+Anthropic-API bleibt bei an oder aus (`thinking`, oben); ihr `budget_tokens` ist keine Stufe.
 
 Was das Modell bekommt, hängt davon ab, wer es bedient:
 
@@ -209,3 +287,78 @@ Bei erfolgreichem projektübergreifendem Recall über REST oder das Hindsight-Ga
 Persistente Sitzungen, Langzeitgedächtnis (`routing.memory`), verwalteter Kontext und gemeinsames Gedächtnis sind optional und
 standardmäßig aus. Überblick und Links zu den Einrichtungsanleitungen:
 [reference.de.md](reference.de.md#optionaler-persistenter-session-speicher).
+
+## MCP-Clients (Gedächtnis-Werkzeuge)
+
+Agenten-Werkzeuge, die das Model Context Protocol sprechen (Coding-Agenten, Chat-Agenten, Hausautomations-Assistenten),
+erreichen das Langzeitgedächtnis über einen Endpunkt, `POST /v1/skirnir/mcp` auf dem API-Port, mit ihrem normalen
+Client-Token. Er fügt keine Berechtigung hinzu: Jeder Client sieht und nutzt nur, was seine Gedächtnis-Grants erlauben,
+genau wie bei der REST-API ([ADR-0188](adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md)).
+
+**Einschalten** im Gedächtnis-Abschnitt (standardmäßig aus; braucht `hindsight.enabled`; wie jede Einstellung des
+Gedächtnis-Backends gilt sie nach einem Neustart):
+
+```yaml
+router:
+  hindsight:
+    enabled: true
+    retention_enabled: true      # ohne nur memory_recall
+    mcp_enabled: true
+    mcp_origins: []              # Browser-Origins, die ihn aufrufen dürfen; leer lehnt jede Anfrage mit Origin-Header ab
+```
+
+Der Client braucht einen Gedächtnis-Grant mit `owner: skirnir`, oder `owner: client` mit `strategy: manual`, wie für die
+REST-API ([gemeinsames Gedächtnis](../design/shared-memory-interoperability.de.md#aktivierung-und-berechtigungen)). Eine
+Identität allein über die Quelladresse erreicht das Gedächtnis nie.
+
+**Werkzeuge.** `tools/list` nennt nur die, die der Client nutzen kann; jedes listet die erlaubten Projekte des Clients.
+
+| Werkzeug | Argumente | Was es tut |
+|---|---|---|
+| `memory_recall` | `query`, `project` (optional bei einem lesbaren Projekt oder einem `default_project`) | Recall wie `POST /v1/skirnir/memory/recall`, samt `recall_with` und demselben Byte-Budget. Eine erste Textzeile nennt den Zustand (`memory_state`, Fakten, `trimmed`, `limited_by`), eine zweite die Fakten hinter dem Hinweis auf nicht vertrauenswürdige Daten. |
+| `memory_retain` | `content`, `project` (optional bei einem) | Speichert einen Fakt in einem **privaten** Projekt, das der Client schreiben darf. |
+| `memory_share` | `content`, `project` (optional bei einem) | Schlägt eine verallgemeinerte Lehre für einen **gemeinsamen Scope** vor, der den Client als Schreiber nennt. Seine Beschreibung verlangt vom Modell, keine Person, keinen Host, keine Adresse und nichts Privates zu nennen, und sagt je Projekt, ob ein Prüfer freigibt. |
+
+Schreibzugriffe gehen über den Weg der REST-API: Inhaltsfilter, Outbox und Prüfwarteschlange. Sie werden als
+unbestätigte Assistentenausgabe gespeichert (`confirmed: false`, Quelle `mcp:<werkzeug>`); derselbe Text ist eine
+Operation. Das Ergebnis sagt `Accepted` (Operation und Zustand), `Pending review` (zurückgehalten, bis ein Prüfer des
+Scopes freigibt, `POST /v1/skirnir/memory/review`) oder `Refused` mit festem Grund, nie den Inhalt. Es gibt keine
+Prüfwerkzeuge: Die Freigabe bleibt bei einem Menschen (`tools/memory_review.py`). **Jeden gemeinsamen Scope, in den
+Agenten über MCP schreiben, auf `review: true` setzen**; der Posture-Bericht nennt einen gemeinsamen Scope mit Schreibern
+ohne Prüfung (`memory_mcp_unreviewed_scope`).
+
+**Client-Konfiguration.** Die meisten MCP-Clients nehmen einen JSON-Eintrag wie diesen (Feldnamen je nach Client; das
+Token ist das eigene des Clients, aus dem Tab *Clients*):
+
+```json
+{
+  "mcpServers": {
+    "skirnir-memory": {
+      "type": "http",
+      "url": "https://router.example.org:11434/v1/skirnir/mcp",
+      "headers": { "Authorization": "Bearer ${SKIRNIR_TOKEN}" }
+    }
+  }
+}
+```
+
+**Protokoll.** Streamable HTTP mit JSON-Antworten, Revision 2026-07-28 ohne Handshake, und die Revisionen 2025-11-25 und
+2025-06-18 mit `initialize`: `initialize` wird beantwortet, ist aber nicht nötig, `ping` und `server/discover` werden
+beantwortet. Keine Session (`Mcp-Session-Id` wird weder vergeben noch gebraucht), kein SSE-Stream: `GET` und `DELETE`
+antworten 405. Eine JSON-RPC-Nachricht je POST (ein Batch wird abgelehnt), höchstens 1 MiB,
+`Content-Type: application/json`. Eine Notification bekommt 202. Eine Anfrage in Revision 2026-07-28 sendet
+`MCP-Protocol-Version`, `Mcp-Method` und, bei `tools/call`, `Mcp-Name`; ein Header, der dem Body widerspricht, wird
+abgelehnt (400, -32020).
+
+| Antwort | Wann |
+|---|---|
+| 404 | `mcp_enabled` ist aus, oder das Gedächtnis ist aus (`memory is disabled`) |
+| 401 / 403 | keine Client-Zugangsdaten oder kein Gedächtnis-Grant: wie bei `POST /v1/skirnir/memory/recall` |
+| 405 | jede Methode außer POST |
+| 403, -32600 | die Anfrage trägt einen `Origin`-Header, der nicht in `mcp_origins` steht |
+| 415 / 413, -32600 | `Content-Type` ist nicht `application/json` / der Body ist größer als 1 MiB |
+| 400, -32700 / -32600 | kein JSON, oder nicht genau eine JSON-RPC-2.0-Anfrage oder -Notification |
+| 400, -32022 | nicht unterstützte `MCP-Protocol-Version` (die Antwort nennt die unterstützten) |
+| 404, -32601 | unbekannte Methode |
+| 200, -32602 | unbekanntes Werkzeug (auch eines, das dieser Client nicht nutzen darf), oder Argumente kein Objekt |
+| 200, `isError: true` | das Werkzeug lehnt ab: ungültige Argumente, ein Projekt, das es nicht nutzen darf, der Inhaltsfilter, Gedächtnis nicht erreichbar |

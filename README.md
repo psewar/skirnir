@@ -13,7 +13,8 @@ server. Clients do not ask for a specific model but for a **role** (`standard:la
 names are yours to choose, the example configuration uses German ones, `gross` = large). For each request the router picks
 node, model and context size based on what is loaded right now, whether the GPU is occupied by a game, how much VRAM is free,
 and how fast and how error-free a model was on a node recently. The Ollama API stays unchanged, plus there is an
-OpenAI-compatible interface under `/v1` and the Anthropic Messages API (`/v1/messages`, e.g. for Claude Code).
+OpenAI-compatible interface under `/v1`, the Anthropic Messages API (`/v1/messages`, e.g. for Claude Code) and, when enabled,
+the OpenAI Responses API (`/v1/responses`, e.g. for Codex CLI).
 
 Built for a homelab: Home Assistant, Node-RED and local agent frameworks as clients, Windows gaming PCs as GPU nodes that are
 not running around the clock and do not belong to the AI alone. The name: in Norse mythology Skirnir is Freyr's messenger, who
@@ -122,7 +123,8 @@ on IIS as a self-contained package without a Python installation ([docs/install-
   `https://<name>:11435`, the operator's update key or empty, the user allowed to control the service).
 - Linux: `chmod +x skirnir-agent-<version>-linux-amd64 && sudo ./skirnir-agent-<version>-linux-amd64 setup --router https://<name>:11435`
 
-The node must trust the router's certificate (a public one, or a private CA in `router.ca_file`). Details:
+The node must trust the router's certificate (a public one, or a private CA in `router.ca_file`); the agent accepts only an
+`https://` router address (`http://` only with a stated `router.allow_plain_http`, agent 0.44.2). Details:
 [docs/install-agent.md](docs/install-agent.md).
 
 **4. Approve the node.** It appears as pending in the web UI under *Nodes*. On the node run `skirnir-agent identity` (as
@@ -201,7 +203,7 @@ Vulnerability reports: [SECURITY.md](SECURITY.md).
 | [docs/install-router.md](docs/install-router.md) | Requirements, `install.sh`, first configuration, TLS, firewall, secrets, command reference, manual install, container (Docker, Podman), behind a reverse proxy, LXC deploy |
 | [docs/install-agent.md](docs/install-agent.md) | GPU nodes on Windows and Linux, Ollama, approval, update key |
 | [docs/configuration.md](docs/configuration.md) | Client identities, roles and tiers, scheduler and admission, auto role, cloud tiers |
-| [docs/clients.md](docs/clients.md) | Home Assistant, Node-RED, OpenAI and Anthropic clients, Claude Code, the `routing` block |
+| [docs/clients.md](docs/clients.md) | Home Assistant, Node-RED, OpenAI and Anthropic clients, Claude Code, Codex CLI (Responses API), the `routing` block |
 | [docs/operations.md](docs/operations.md) | Web UI, metrics, Home Assistant entities, agent and Ollama updates, key rotation, backup and restore, names, measurements |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Status codes, pending agents, TLS errors, logs, memory states |
 | [docs/reference.md](docs/reference.md) | Interfaces, GPU guard, optional memory and session features, rerank, speech services (Wyoming), OpenAI-compatible nodes, limits, repo layout |

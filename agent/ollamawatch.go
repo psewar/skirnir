@@ -36,7 +36,17 @@ type OllamaState struct {
 	// UpstreamBlocked (agent 0.26.0): the agent did not start the held upstream on a release order and keeps it held,
 	// with the reason and its numbers. Cleared once the reason is gone (upstream_hold.go). nil = nothing blocks it.
 	UpstreamBlocked *UpstreamBlocked `json:"upstream_blocked,omitempty"`
+	// ModelLoadAPI (agent 0.44.0, ADR-0187): the answering upstream loads and unloads single models on request, and with
+	// which API. "llama-server" = POST /models/load and POST /models/unload with {"model": id}, which the agent forwards
+	// only for tunnel.upstream_api llama-server (passthrough.go). Set while such an upstream answers and every model it
+	// lists carries a status (llama-server's router mode; single-model mode has none); empty otherwise, also while it is
+	// held, starting, down or replaced by the standby Ollama. The router frees the card model by model instead of
+	// stopping the server.
+	ModelLoadAPI string `json:"model_load_api,omitempty"`
 }
+
+// modelLoadLlamaServer: value of OllamaState.ModelLoadAPI for a llama-server in router mode.
+const modelLoadLlamaServer = upstreamLlamaServer
 
 // UpstreamBlocked: why the agent does not start the held upstream. Reason "memory": the RAM in use plus the upstream's
 // remembered need would exceed limit_percent of the RAM.
@@ -72,7 +82,7 @@ const unsetKey = "\x00unset"
 
 type OllamaWatcher struct {
 	upstream  string
-	api       string // upstreamOllama or upstreamOpenAI (tunnel.upstream_api)
+	api       string // tunnel.upstream_api: upstreamOllama, upstreamOpenAI or upstreamLlamaServer
 	log       *Logger
 	client    *http.Client
 	every     time.Duration // Interval for /api/ps (loaded models change with every request)
@@ -109,11 +119,17 @@ func newOllamaWatcher(upstream, api string, log *Logger) *OllamaWatcher {
 	w := &OllamaWatcher{upstream: strings.TrimRight(upstream, "/"), api: api, log: log, client: &http.Client{Timeout: 3 * time.Second},
 		every: time.Second, tagsEvery: 5 * time.Second, downAfter: 3, psKey: unsetKey, tagsKey: unsetKey,
 		st: OllamaState{Tags: []json.RawMessage{}, PS: []json.RawMessage{}}}
-	if api == upstreamOpenAI {
+	if openAICompatible(api) {
 		// An OpenAI-compatible server keeps its model loaded for as long as it runs, so its list changes rarely. A slower
 		// poll with a longer timeout keeps a server that is busy reading a long prompt from being reported unreachable.
 		w.every, w.client.Timeout = 5*time.Second, 10*time.Second
 		w.startEnd = time.Now().Add(upstreamStartGrace) // it starts with the agent and needs a while to load
+	}
+	if api == upstreamLlamaServer {
+		// In router mode the router loads and unloads its models and waits for this report to see a model loaded or
+		// gone (ADR-0187). The list comes from llama-server's own router process, not from a model instance busy with a
+		// prompt, and does not wake a sleeping model; a shorter interval keeps a cold load from waiting on the report.
+		w.every = 2 * time.Second
 	}
 	return w
 }
@@ -199,13 +215,14 @@ func (w *OllamaWatcher) SetFallback(base string, now time.Time) {
 
 // setUpstreamState: up with nothing loaded and the given state; a new revision only on a change. Caller holds w.mu.
 func (w *OllamaWatcher) setUpstreamState(s string) {
-	if w.have && w.st.Up && w.st.UpstreamState == s && len(w.st.PS) == 0 && w.st.Serving == "" {
+	if w.have && w.st.Up && w.st.UpstreamState == s && len(w.st.PS) == 0 && w.st.Serving == "" && w.st.ModelLoadAPI == "" {
 		return
 	}
 	if w.st.Serving != "" { // the standby's models leave with it; the upstream's stay known
 		w.st.Tags, w.st.Serving, w.tagsKey = w.heldTags, "", unsetKey
 	}
-	w.st.Up, w.st.Error, w.st.UpstreamState = true, "", s
+	// a held or starting server loads nothing on request; the next answer reports it again
+	w.st.Up, w.st.Error, w.st.UpstreamState, w.st.ModelLoadAPI = true, "", s, ""
 	w.st.PS, w.psKey = []json.RawMessage{}, unsetKey // the next real answer counts as a change
 	w.st.Rev++
 	w.have = true
@@ -269,7 +286,8 @@ func (w *OllamaWatcher) get(ctx context.Context, base, path string) ([]json.RawM
 }
 
 // openAIModel is one entry of an OpenAI-compatible /v1/models answer. `status` and `meta.n_ctx` are extras some servers
-// add (Strata: {"value": "loaded"} and the context length); a plain OpenAI server leaves them out.
+// add (Strata: {"value": "loaded"} and the context length; llama-server in router mode: unloaded, loading, loaded,
+// sleeping, downloading or incomplete for every model it knows); a plain OpenAI server leaves them out.
 type openAIModel struct {
 	ID     string `json:"id"`
 	Status *struct {
@@ -307,20 +325,46 @@ func openAIEntries(models []openAIModel) (tags, ps []json.RawMessage) {
 	return tags, ps
 }
 
-// fetch returns the loaded (ps) and, with needTags, the installed (tags) models. An OpenAI-compatible server has one list
-// for both (/v1/models): it serves what it has loaded.
-func (w *OllamaWatcher) fetch(ctx context.Context, needTags bool) (ps, tags []json.RawMessage, err error) {
-	if w.api == upstreamOpenAI {
+// modelLoadAPI: the value of OllamaState.ModelLoadAPI for the models an upstream of kind api lists. A llama-server in
+// router mode lists every model it knows with a status (unloaded, loading, loaded, sleeping, ...); in single-model mode
+// it lists its one model without one. Only tunnel.upstream_api llama-server counts: another server that adds a status
+// (Strata) has no /models/load, and the agent forwards it only for llama-server. "" = no single-model loading.
+func modelLoadAPI(api string, models []openAIModel) string {
+	if api != upstreamLlamaServer {
+		return ""
+	}
+	n := 0
+	for _, m := range models {
+		if m.ID == "" {
+			continue // openAIEntries skips it as well
+		}
+		if m.Status == nil {
+			return ""
+		}
+		n++
+	}
+	if n == 0 {
+		return "" // nothing listed: nothing says it is a router
+	}
+	return modelLoadLlamaServer
+}
+
+// fetch returns the loaded (ps) and, with needTags, the installed (tags) models, and for an OpenAI-compatible server
+// whether it loads and unloads single models (modelLoadAPI). Such a server has one list for both (/v1/models): it serves
+// what it has loaded.
+func (w *OllamaWatcher) fetch(ctx context.Context, needTags bool) (ps, tags []json.RawMessage, loadAPI string, err error) {
+	if openAICompatible(w.api) {
 		var v struct {
 			Data []openAIModel `json:"data"`
 		}
 		if err := w.getJSON(ctx, w.upstream, "/v1/models", &v); err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		tags, ps = openAIEntries(v.Data)
-		return ps, tags, nil
+		return ps, tags, modelLoadAPI(w.api, v.Data), nil
 	}
-	return w.fetchOllama(ctx, w.upstream, needTags)
+	ps, tags, err = w.fetchOllama(ctx, w.upstream, needTags)
+	return ps, tags, "", err
 }
 
 // fetchOllama: /api/ps and, with needTags, /api/tags of the Ollama at base.
@@ -372,9 +416,9 @@ func (w *OllamaWatcher) poll(ctx context.Context, now time.Time) {
 		return
 	}
 	// OpenAI-compatible: the one list carries both, so the installed models are taken on every poll.
-	needTags := !w.haveTags || now.Sub(w.lastTags) >= w.tagsEvery || w.api == upstreamOpenAI
+	needTags := !w.haveTags || now.Sub(w.lastTags) >= w.tagsEvery || openAICompatible(w.api)
 	w.mu.Unlock()
-	ps, tags, err := w.fetch(ctx, needTags)
+	ps, tags, loadAPI, err := w.fetch(ctx, needTags)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.held { // held while the request ran: keep "held"
@@ -387,7 +431,7 @@ func (w *OllamaWatcher) poll(ctx context.Context, now time.Time) {
 	if err != nil {
 		w.fails++
 		if w.fails >= w.downAfter && (w.st.Up || !w.have) {
-			w.st.Up, w.st.Error = false, err.Error()
+			w.st.Up, w.st.Error, w.st.ModelLoadAPI = false, err.Error(), ""
 			w.st.Rev++
 			w.have = true
 			w.log.Warnf("ollama-watch: Ollama not answering (%v)", err)
@@ -405,6 +449,9 @@ func (w *OllamaWatcher) poll(ctx context.Context, now time.Time) {
 		if k := rawKey(tags); k != w.tagsKey {
 			w.tagsKey, w.st.Tags, changed = k, tags, true
 		}
+	}
+	if loadAPI != w.st.ModelLoadAPI { // e.g. the server restarted in another mode
+		w.st.ModelLoadAPI, changed = loadAPI, true
 	}
 	if changed {
 		if !w.st.Up && w.have {
@@ -463,6 +510,7 @@ func (w *OllamaWatcher) pollFallback(ctx context.Context, now time.Time) {
 	}
 	w.st.Tags = append(append([]json.RawMessage{}, tags...), w.heldTags...)
 	w.st.Up, w.st.Error, w.st.UpstreamState, w.st.Serving = true, "", upstreamHeld, servingOllama
+	w.st.ModelLoadAPI = "" // the standby is an Ollama: no /models/load there
 	w.st.Rev++
 	w.have = true
 }

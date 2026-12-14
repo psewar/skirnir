@@ -13,7 +13,8 @@ Skirnir steht vor einer oder mehreren Ollama-Installationen auf GPU-Rechnern und
 `gross:latest`, `code:latest` …; die Rollennamen sind frei wählbar); der Router wählt pro Anfrage Knoten, Modell und
 Kontextgröße – nach dem, was gerade geladen ist, ob die GPU von einem Spiel belegt wird, wie viel VRAM frei ist, wie schnell
 und wie fehlerfrei ein Modell auf einem Knoten zuletzt war. Die Ollama-API bleibt unverändert, dazu kommen eine
-OpenAI-kompatible Schnittstelle unter `/v1` und die Anthropic-Messages-API (`/v1/messages`, z. B. für Claude Code).
+OpenAI-kompatible Schnittstelle unter `/v1`, die Anthropic-Messages-API (`/v1/messages`, z. B. für Claude Code) und, wenn
+eingeschaltet, die Responses-API von OpenAI (`/v1/responses`, z. B. für Codex CLI).
 
 Gebaut für ein Homelab: Home Assistant, Node-RED und lokale Agenten-Frameworks als Clients, Windows-Gaming-PCs als GPU-Knoten,
 die nicht rund um die Uhr laufen und nicht nur der KI gehören. Der Name: Skirnir ist in der nordischen Mythologie Freyrs Bote,
@@ -125,7 +126,8 @@ laden: `ollama pull qwen3:8b`. Den Agenten aus dem [Release](https://github.com/
   `https://<name>:11435`, Update-Schlüssel des Betreibers oder leer, Benutzer mit Steuerrecht für den Dienst).
 - Linux: `chmod +x skirnir-agent-<version>-linux-amd64 && sudo ./skirnir-agent-<version>-linux-amd64 setup --router https://<name>:11435`
 
-Der Knoten muss dem Zertifikat des Routers vertrauen (ein öffentliches oder eine private CA in `router.ca_file`).
+Der Knoten muss dem Zertifikat des Routers vertrauen (ein öffentliches oder eine private CA in `router.ca_file`); der Agent
+nimmt nur eine `https://`-Router-Adresse an (`http://` nur mit begründetem `router.allow_plain_http`, Agent 0.44.2).
 Einzelheiten: [docs/install-agent.de.md](docs/install-agent.de.md).
 
 **4. Knoten freigeben.** Er erscheint in der Web-UI unter *Knoten* als wartend. Auf dem Knoten `skirnir-agent identity`
@@ -205,7 +207,7 @@ Meldeweg für Sicherheitslücken: [SECURITY.md](SECURITY.md).
 | [docs/install-router.de.md](docs/install-router.de.md) | Voraussetzungen, `install.sh`, erste Konfiguration, TLS, Firewall, Secrets, Befehle, Installation von Hand, Container (Docker, Podman), hinter einem Reverse-Proxy, LXC-Deploy |
 | [docs/install-agent.de.md](docs/install-agent.de.md) | GPU-Knoten unter Windows und Linux, Ollama, Freigabe, Update-Schlüssel |
 | [docs/configuration.de.md](docs/configuration.de.md) | Client-Identitäten, Rollen und Stufen, Scheduler und Admission, Auto-Rolle, Cloud-Stufen |
-| [docs/clients.de.md](docs/clients.de.md) | Home Assistant, Node-RED, OpenAI- und Anthropic-Clients, Claude Code, der `routing`-Block |
+| [docs/clients.de.md](docs/clients.de.md) | Home Assistant, Node-RED, OpenAI- und Anthropic-Clients, Claude Code, Codex CLI (Responses-API), der `routing`-Block |
 | [docs/operations.de.md](docs/operations.de.md) | Web-UI, Metriken, Home-Assistant-Entitäten, Agent- und Ollama-Updates, Schlüsselwechsel, Sichern und Zurückspielen, Namen, Messwerte |
 | [docs/troubleshooting.de.md](docs/troubleshooting.de.md) | Statuscodes, wartende Agenten, TLS-Fehler, Logs, Gedächtnis-Zustände |
 | [docs/reference.de.md](docs/reference.de.md) | Schnittstellen, GPU-Schutz, optionale Gedächtnis- und Sitzungsfunktionen, Rerank, Sprachdienste (Wyoming), OpenAI-kompatible Knoten, Grenzen, Repo-Layout |

@@ -28,7 +28,8 @@ gpu_unknown      = kein Heartbeat seit heartbeat_stale_s
 
 Zustandsautomat:
 ```
-offline  <- /api/tags offline_after_misses mal in Folge fehlgeschlagen
+offline  <- /api/tags offline_after_misses mal in Folge fehlgeschlagen (Netzfehler, ein Status außer 2xx und 503,
+            keine JSON-Antwort; 503 = Knoten voll: letzter Zustand bleibt, kein Fehlversuch, Router 0.68.2, ADR-0195)
 free     <- Ollama erreichbar, nicht busy
 busy     <- (gpu_util_pct >= busy_enter.gpu_util_pct  seit sustain_s
              UND inflight[node] == 0 während des ganzen Fensters)
@@ -78,6 +79,17 @@ Abbruch          timeout_s (Standard 120, höchstens 600) -> 503 reason timeout 
                  not_reported; Knoten offline -> offline; Ollama nicht erreichbar -> 502
 ```
 Ein Heartbeat mit count 0 von vor dem leeren `/api/ps` zählt nicht: Er kann vor dem Start eines Runners entstanden sein.
+
+A node whose upstream loads single models (llama-server in router mode, router 0.66.0, ADR-0187, section 3 below) takes
+another path through the same handler, without the runner fact:
+```
+precondition     offline, an unload already runs, measurement/benchmark -> 409 as above; no runner fact needed
+unload           GET /v1/models; every model with status loaded or sleeping -> POST /models/unload?wait=1 {model}
+                 (once per model; a loading one once it is loaded); list again at once after unloading
+wait             until the server lists no model loaded, loading or sleeping -> 200 released (ollama_runners null)
+abort            timeout_s -> 503 reason timeout (+ loaded = still listed); offline -> offline;
+                 listing or an unload fails -> 502
+```
 
 Knoten ohne GPU (Router/Agent 0.36.0, [ADR-0102](../docs/adr/0102-the-agent-starts-without-a-gpu.md)): Der Agent meldet
 `gpu_present: false` in den Fakten und jedem Heartbeat (fehlt das Feld, gilt der Knoten als GPU-Knoten) und schickt keine
@@ -378,9 +390,10 @@ One scale for every client format, checked once at the entry and mapped per tier
 ```
 LEVELS = minimal < low < medium < high < xhigh
 
-entry (request.parse for native, openai_api.oa_think for /v1):
+entry (request.parse for native, openai_api.oa_think for /v1, responses_api.think_of for /v1/responses):
     think := false | true | level            # "none" -> false, null -> absent
     /v1: think (non-standard) wins over reasoning_effort; else router.openai.default_think
+    /v1/responses: reasoning.effort; else router.openai.default_think   # router 0.68.0, ADR-0189
     anything else                            -> 400 "think must be ..." / "reasoning_effort must be ...", before routing
     think true or a level                    -> implicit capability thinking
 
@@ -474,6 +487,55 @@ openai_node.ensure_standby(node, model, timeout):   # in the dispatch, after swi
     wait_until_holdable(node, now + timeout) False -> False (next candidate), no hold
     order hold, then wait until the standby serves with the model listed
 ```
+
+### llama-server in router mode (router 0.66.0, agent 0.44.0, ADR-0187)
+
+llama-server started without a model loads and unloads single models (`POST /models/load`, `POST /models/unload`). The
+agent (`tunnel.upstream_api: llama-server`) reports it as the OLLAMA fact `model_load_api: "llama-server"` while the
+server answers in router mode, and forwards exactly these two calls to it (passthrough list `passthrough_llama_server`,
+ADR-0073). The router reads the fact into `Node.model_load_api`; `Node.loads_single_models` is true only while the node
+speaks OpenAI, the fact is there, the server is neither held nor starting, and a tunnel exists. For such a node the
+paths that hold or release the whole server act on single models instead (`router/skirnir_router/llama_server.py`).
+Why: [ADR-0187](../docs/adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md).
+
+```
+apply_ollama_push(node, msg):
+    msg.model_load_api == "llama-server" -> node.model_load_api = it, else ""   # any other value counts as none
+    up false or go_offline                -> ""                                 # change journalled as model_load_api
+
+busy_unloadable(node):              loads_single_models or upstream_releasable -> openai_node.holdable(node)
+                                    (every loaded model that is no busy_ok model), else []
+unload_big_models(node):            loads_single_models ->
+                                        for m in holdable: skip if a request is in flight on m or an unload of m runs
+                                        POST /models/unload?wait=1 {model: m}; a failed call is logged, the next check
+                                        (unload_on_busy_interval_s) tries again; no upstream-hold
+                                    else as before (hold for a releasable server, /api/generate keep_alive 0 for Ollama)
+busy_unload_check:                  unchanged: quiet (ADR-0061) unloads nothing, once per interval
+
+prewarm(node, reason):              loads_single_models and outside the upstream window -> nothing
+                                    loads_single_models -> the Ollama plan: rank-1 tiers within the budget; a loaded
+                                        model counts with its catalog need (its size is 0), also a loaded model that is
+                                        no rank-1 model (the server does not evict on load); for each cold one in turn:
+                                        announce_load, load_and_wait(wake=False), finish_load, journal prewarm (api)
+                                    else as before (release a held server, or the standby Ollama's plan)
+
+openai_node.ensure_loaded(node, m): is_loaded -> True
+                                    loads_single_models -> load_and_wait(node, m, 180 s)
+                                    else as before (release order, wait)
+
+llama_server.load_and_wait(node, m, timeout, wake):
+    a load of m under way (LOADING) -> wait for it
+    GET /v1/models, status of m:    # check first: the server refuses /models/load for a model whose process runs
+        loaded or loading -> wait until the agent reports m loaded (2 s report interval)
+        sleeping          -> wake (a request: the server reloads it for that request; prewarm: False, left asleep)
+        unloaded          -> POST /models/load {model: m}; refused -> False; else wait as above
+        else (not listed, downloading, incomplete) -> False
+    wait ends False on timeout, offline, or once loads_single_models is false (held, restarted with -m)
+```
+
+A node without the fact never gets a `/models/*` call; a plain OpenAI-compatible node keeps the hold. The hold orders
+still exist for a llama-server node with `upstream_child`: the standby switch and the upstream window send them as
+before, and a held or starting server is reported without the fact, so the router releases it the old way.
 
 Weitere Endpunkte:
 ```

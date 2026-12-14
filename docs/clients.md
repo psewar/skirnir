@@ -11,7 +11,9 @@ the token is shown once. Clients ask for a **role** such as `standard:latest`, n
 | Ollama API (Home Assistant, Node-RED, scripts) | `https://<name>:11434` | role, e.g. `standard:latest` | `Authorization: Bearer <token>` |
 | OpenAI-compatible tools and SDKs | `https://<name>:11434/v1` | role | API key = token |
 | Anthropic SDKs, Claude Code | `https://<name>:11434` | role, e.g. `code:latest` | `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` = token |
+| Responses API clients (Codex CLI, `responses.create` in the OpenAI SDKs), when enabled | `https://<name>:11434/v1` | role | API key = token |
 | Clients that cannot send a header | `https://<name>:11434` | role | source IP (`ip:` in the client entry) |
+| MCP clients, memory tools only ([below](#mcp-clients-memory-tools)) | `https://<name>:11434/v1/skirnir/mcp` | – | `Authorization: Bearer <token>` |
 
 All endpoints: [reference.md](reference.md#interfaces).
 
@@ -96,6 +98,79 @@ switches the endpoints off.
 as qwen3.8) then thinks on every turn, including trivial ones like reading a file. The decision log records `think` for every
 request.
 
+## Responses API clients (Codex CLI)
+
+Codex CLI, `client.responses.create` in the OpenAI SDKs and agent frameworks built on it speak only the OpenAI Responses
+API (`POST /v1/responses`). With `router.responses.enabled: true` (off by default, read at start; router 0.68.0,
+[ADR-0189](adr/0189-the-router-speaks-a-stateless-subset-of-the-openai-responses-api.md)) the router translates it to
+`/api/chat` like the Anthropic API, so roles and tiers, client identity and grants, admission, memory, the cloud and privacy
+rules, metrics and the decision log (`via=responses`) apply unchanged. The router stores no responses: every request
+carries the whole conversation, as Codex does with `store = false`.
+
+Codex CLI, `~/.codex/config.toml`:
+
+```toml
+model = "code:latest"                   # a role
+model_provider = "skirnir"
+model_context_window = 65536            # the role's context, so Codex compacts in time
+web_search = "disabled"                 # the router runs no server-side tools
+
+[model_providers.skirnir]
+name = "Skirnir"
+base_url = "https://router.example.org:11434/v1"
+env_key = "SKIRNIR_TOKEN"               # the client token, sent as Authorization: Bearer
+wire_api = "responses"
+```
+
+```bash
+export SKIRNIR_TOKEN='<client token>'
+curl https://router.example.org:11434/v1/responses -H "Authorization: Bearer ${SKIRNIR_TOKEN}" \
+  -H "Content-Type: application/json" -d '{"model":"code:latest","input":"Hello"}'
+```
+
+| Responses | Ollama `/api/chat` |
+|---|---|
+| `instructions` and the `system` / `developer` items that open `input` | one `system` message at the start; later ones stay in place |
+| `input` as a string, `message` items with `input_text`, `output_text` or `refusal` parts | `user`, `assistant`, `system` messages |
+| `input_image` as a base64 data URL (user input, tool output) | `images`; an image URL or `file_id` → 400 |
+| `function_call` / `function_call_output` | `tool_calls` of the assistant message before it / one `role: tool` message each, `tool_name` from the call with the same `call_id` |
+| `reasoning` items of earlier turns | dropped |
+| `tools` of `type: function` | `tools` as functions; any other type → 400 |
+| `tool_choice` | `none` drops the tools; `required` and a named function become a system hint (Ollama cannot force a call); `auto` changes nothing |
+| `parallel_tool_calls: false` | a system hint, one call per answer (Ollama cannot enforce it) |
+| `max_output_tokens`, `temperature`, `top_p` | `num_predict`, `temperature`, `top_p` |
+| `reasoning.effort` | `think` on the one scale ([reasoning levels](#reasoning-levels)); absent → `router.openai.default_think` |
+| `text.format` `json_schema` / `json_object` | `format` (the schema / `json`) |
+| `metadata` | repeated in the response, not sent to the model |
+| `store` | accepted; nothing is stored, the response says `store: false` |
+| `include`, `truncation`, `service_tier`, `prompt_cache_key`, `user`, `max_tool_calls`, `top_logprobs`, `text.verbosity`, `reasoning.summary` | accepted and ignored |
+
+Refused with **400**, a fixed message, `error.code` and `error.param` (before routing, nothing reaches a node):
+`previous_response_id`, `conversation`, `prompt`, `context_management` and `background: true` (`unsupported_parameter`),
+any tool other than a function such as `web_search`, `file_search`, `mcp`, `custom` (`unsupported_tool_type`),
+`item_reference` and other input item types (`unsupported_input_item`), other content parts such as `input_file`
+(`unsupported_content`), other `tool_choice` types (`unsupported_tool_choice`), malformed fields (`invalid_value`) and a body
+that is not a JSON object (`invalid_json`). Paths below `/v1/responses/` (retrieve, delete, cancel, input items, compact,
+input tokens) answer **404** `unsupported_endpoint`. Codex sends a `web_search` tool unless `web_search = "disabled"`.
+
+Answers carry `id: resp_<request id>` (as in `X-Skirnir-Request-Id`), the requested role as `model`, `status` `completed`, or
+`incomplete` with `incomplete_details.reason: max_output_tokens` when the token limit cut the answer, and in `output` a
+`reasoning` item with the model's thinking (`reasoning_text`), a `message` with `output_text` and one `function_call` per
+call (`call_id`, `name`, `arguments` as JSON text). `usage` has input, output and total tokens; Ollama counts thinking in
+the output tokens and reports no cache, so both details are 0. Streaming: `response.created`, `response.in_progress`, then
+per item `response.output_item.added`, for text and thinking `response.content_part.added`, the deltas
+(`response.output_text.delta`, `response.reasoning_text.delta`), their `.done` and `response.content_part.done`, for a call
+one `response.function_call_arguments.delta` with the whole arguments and `.done`, then `response.output_item.done`; at the
+end `response.completed` (or `response.incomplete`) with usage. Every event carries `sequence_number`, counting from 0. A
+failure inside the stream, and a stream the node ends without its final chunk, end with an `error` event and
+`response.failed`. There are no keep-alive events: the stream opens with the node's first token, as on
+`/v1/chat/completions`, so a node failing before that still falls over to the next candidate, and the client's own wait for
+the first byte must cover a long prompt.
+
+Errors before the stream use OpenAI's form `{"error": {"message", "type", "param", "code"}}`; no capacity is 503 with the
+reason code in `error.code` and `Retry-After` where waiting helps, as on `/v1`. The model list is `GET /v1/models`
+(`router.openai.enabled`).
+
 ## Reasoning levels
 
 Since router 0.53.0 ([ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md)) a client can ask how much a
@@ -109,8 +184,9 @@ model thinks, not only whether it thinks. The router knows one scale and carries
 | nothing, or `think: null` | no wish: the model's default (on `/v1`: `router.openai.default_think`, `false` by default) |
 
 On `/v1` the non-standard `think` takes the native values and wins over `reasoning_effort`. Anything else (`max`, `High`,
-`"false"` as a string, a number, a boolean `reasoning_effort`) is **400** with the reason, before routing. The Anthropic
-API stays on or off (`thinking`, above); its `budget_tokens` is not a level.
+`"false"` as a string, a number, a boolean `reasoning_effort`) is **400** with the reason, before routing. On
+`/v1/responses`, `reasoning.effort` takes the values of `reasoning_effort` (router 0.68.0). The Anthropic API stays on or
+off (`thinking`, above); its `budget_tokens` is not a level.
 
 What the model gets depends on what serves it:
 
@@ -200,3 +276,76 @@ For successful multi-project recall through REST or the Hindsight gateway, `memo
 
 Persistent sessions, long-term memory (`routing.memory`), managed context and shared memory are optional and off by default.
 Overview and links to the setup guides: [reference.md](reference.md#optional-persistent-session-api).
+
+## MCP clients (memory tools)
+
+Agent tools that speak the Model Context Protocol (coding agents, chat agents, home automation assistants) reach the
+long-term memory through one endpoint, `POST /v1/skirnir/mcp` on the API port, with their normal client token. It adds no
+permission: each client sees and uses only what its memory grants allow, exactly as on the REST API
+([ADR-0188](adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md)).
+
+**Enable** it in the memory section (off by default; requires `hindsight.enabled`; like every memory backend setting it
+applies after a restart):
+
+```yaml
+router:
+  hindsight:
+    enabled: true
+    retention_enabled: true      # without it only memory_recall is offered
+    mcp_enabled: true
+    mcp_origins: []              # browser origins allowed to call it; empty refuses every request with an Origin header
+```
+
+The client needs a memory grant with `owner: skirnir`, or `owner: client` with `strategy: manual`, as for the REST API
+([shared memory](../design/shared-memory-interoperability.md#activation-and-boundaries)). An identity by source address
+alone never reaches memory.
+
+**Tools.** `tools/list` names only those the client can use; each lists the client's allowed projects.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `memory_recall` | `query`, `project` (optional with one readable project or a `default_project`) | Recall as `POST /v1/skirnir/memory/recall`, including `recall_with` and the same byte budget. A first text line gives the state (`memory_state`, facts, `trimmed`, `limited_by`), a second the facts behind the untrusted-data notice. |
+| `memory_retain` | `content`, `project` (optional with one) | Stores a fact in a **private** project the client may write. |
+| `memory_share` | `content`, `project` (optional with one) | Proposes a generalised lesson for a **shared scope** that lists the client as a writer. Its description tells the model to name no person, host, address or private detail, and says per project whether a reviewer approves. |
+
+Writes go through the REST API's path: content filter, outbox and review queue. They are stored as unconfirmed assistant
+output (`confirmed: false`, source `mcp:<tool>`); the same text is one operation. The result says `Accepted` (operation
+and state), `Pending review` (held until a reviewer of the scope approves it, `POST /v1/skirnir/memory/review`) or
+`Refused` with a fixed reason, never the content. There are no review tools: approving stays with a person
+(`tools/memory_review.py`). **Set `review: true` on every shared scope that agents write through MCP**; the posture report
+names a shared scope with writers but without review (`memory_mcp_unreviewed_scope`).
+
+**Client configuration.** Most MCP clients take a JSON entry like this (field names vary by client; the token is the
+client's own, from the *Clients* tab):
+
+```json
+{
+  "mcpServers": {
+    "skirnir-memory": {
+      "type": "http",
+      "url": "https://router.example.org:11434/v1/skirnir/mcp",
+      "headers": { "Authorization": "Bearer ${SKIRNIR_TOKEN}" }
+    }
+  }
+}
+```
+
+**Protocol.** Streamable HTTP with JSON answers, revision 2026-07-28 without a handshake, and the initialize-based
+revisions 2025-11-25 and 2025-06-18: `initialize` is answered but not required, `ping` and `server/discover` are answered.
+No session (`Mcp-Session-Id` is neither issued nor needed), no SSE stream: `GET` and `DELETE` answer 405. One JSON-RPC
+message per POST (a batch is refused), at most 1 MiB, `Content-Type: application/json`. A notification gets 202. A
+request in revision 2026-07-28 sends `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name`; a header
+that disagrees with the body is refused (400, -32020).
+
+| Answer | When |
+|---|---|
+| 404 | `mcp_enabled` is off, or memory is off (`memory is disabled`) |
+| 401 / 403 | no client credentials, or no memory grant: as on `POST /v1/skirnir/memory/recall` |
+| 405 | any method but POST |
+| 403, -32600 | the request carries an `Origin` header not listed in `mcp_origins` |
+| 415 / 413, -32600 | `Content-Type` is not `application/json` / the body exceeds 1 MiB |
+| 400, -32700 / -32600 | not JSON, or not one JSON-RPC 2.0 request or notification |
+| 400, -32022 | unsupported `MCP-Protocol-Version` (the answer lists the supported ones) |
+| 404, -32601 | unknown method |
+| 200, -32602 | unknown tool (also one this client may not use), or arguments not an object |
+| 200, `isError: true` | the tool refused: invalid arguments, a project it may not use, the content filter, memory unavailable |

@@ -19,18 +19,23 @@ against the budget, open and failed agent and Ollama updates, the memory outbox)
 
 Ten areas in the top bar, with a counter where something needs attention:
 
-- **Nodes** (`#nodes`, `#node/<name>`, `#updates`): runtime state, GPU, VRAM split into models, foreign use and free,
-  loaded models (with their VRAM/RAM split when part of a model is in system RAM), the Ollama child's settings and
-  notes on them; registered agents with facts, approval, per-node policy (WOL, weight, busy thresholds, GPU guard,
-  MQTT, auto-update), revoke and delete; *Updates*: staged agent version, Ollama version check and rollout per node.
-- **Roles** (`#roles`, `#role/<name>`, `#try`): tier editor with priority, canary, shadow; **Try it** (role or model,
+- **Nodes** (`#nodes`, `#node/<name>`, `#updates`): a table to compare the nodes (state, GPU and VRAM, loaded models,
+  requests, agent), agents waiting for approval above it; a node's own view shows its runtime state, VRAM split into
+  models, foreign use and free, loaded models (with their VRAM/RAM split when part of a model is in system RAM), the
+  Ollama child's settings and notes on them, the agent's facts, per-node policy (WOL, weight, busy thresholds, GPU
+  guard, MQTT, auto-update), revoke and delete; *Updates*: staged agent version, Ollama version check and rollout per
+  node.
+- **Roles** (`#roles`, `#role/<name>`, `#try`): a table of the roles (tiers, which tier would serve now, priority,
+  warm first, experiments); a role's own view holds the tier editor with priority, canary, shadow ([ADR-0186](adr/0186-the-node-role-and-model-lists-are-tables-and-an-object-is-edited-in-its-view.md));
+  **Try it** (role or model,
   num_ctx, execution, data class, priority, think) with node, tier, reason, skipped tiers, duration split into queue /
   model / router; **load test** (n requests with concurrency c, plus probes with `interactive`).
 - **Clients** (`#clients`, `#client/<name>`): a table to compare the clients (identity, roles, data class, cloud,
   limits, requests, last seen); a client's own view generates and rotates its secret and edits its source IPs,
   roles and limits ([ADR-0178](adr/0178-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md)).
-- **Models** (`#models`, `#model/<name>`): catalogue with weights, context cost, VRAM need, speed, capabilities,
-  measure and benchmark; cloud models with prices.
+- **Models** (`#models`, `#model/<name>`): a read-only catalogue table with weights, context cost, VRAM need, source,
+  speed, capabilities, nodes and roles; a model's own view shows where it runs and offers measure and benchmark, for a
+  cloud model its prices and context.
 - **Cloud** (`#cloud`): providers, spend against budget, breaker, data class ceilings.
 - **Traffic** (`#traffic`): **live charts** (canvas from `/metrics` and `/admin/usage`): requests/min, tokens/s, GPU and
   VRAM per node, daily history, latency histogram, shares by node/role/client, effectively used models.
@@ -77,9 +82,16 @@ every model `/api/ps` lists, waits for an empty `/api/ps` and then for a heartbe
 | Answer | Meaning |
 |---|---|
 | 200 `released: true` | The memory is released; `unloaded` names the models, `waited_s` the time. |
-| 409 | Refused before anything was unloaded: the node is offline, its upstream is no Ollama, its agent does not report runners (older than 0.37.0, Linux, Ollama not its child), an unload already runs on it, or a measurement or benchmark runs on it. `error` and `next` say which and what to do. |
+| 409 | Refused before anything was unloaded: the node is offline, its upstream is an OpenAI-compatible server that cannot unload single models, its agent does not report runners (older than 0.37.0, Linux, Ollama not its child), an unload already runs on it, or a measurement or benchmark runs on it. `error` and `next` say which and what to do. |
 | 503 `released: false` | `reason` is `timeout` (a model is still listed or a runner still lives at the deadline; see `loaded` and `ollama_runners`), `not_reported` (the agent stopped reporting runners, for example because Ollama restarted) or `offline`. |
 | 502 | Ollama on the node could not be asked. |
+
+A node whose upstream is a llama-server in router mode (router 0.66.0,
+[ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)) is
+unloaded through the server itself: every model it lists as loaded or sleeping gets `POST /models/unload?wait=1`, which
+answers once the model's process has exited, and the answer is 200 once the server lists none running. There are no
+Ollama runners to wait for, so `ollama_runners` stays `null` and the agent need not report them; `timeout` then means a
+model is still listed, and 502 that the server could not be asked or refused an unload.
 
 The answer is a moment: a request that arrives afterwards loads a model again. Quiet stops the router's own prewarming,
 not requests.
@@ -258,8 +270,11 @@ out of routing, waits until no request is running and releases the swap (agent 0
 files, restarts it and rolls back if the new version does not answer. While an update runs the router does not prewarm the
 node, and it prewarms once when the update is done. The router therefore chooses only the version, never the code, and
 since agent 0.31.0 no older version: an order below the installed Ollama (or a pre-release) is refused unless the node's
-configuration sets `ollama_update.allow_downgrade: true` for a deliberate rollback (ADR-0073). Windows nodes only for now;
-Linux archives are tar.zst.
+configuration sets `ollama_update.allow_downgrade: true` for a deliberate rollback (ADR-0073). Since agent 0.44.2
+(ADR-0193) the same holds when the agent does not know the installed version (Ollama does not answer, and its program is
+not asked because others can change it): the order is refused with the kind `installed_unknown` in the report. Start
+Ollama once, make its folder writable only by the administrators, or set `allow_downgrade`. An installed pre-release
+(`0.14.0-rc2`) compares by its release part. Windows nodes only for now; Linux archives are tar.zst.
 
 **Which Ollama, and why not** (router 0.48.0, agent 0.38.0, ADR-0158): on a node whose upstream is an OpenAI-compatible
 server with a standby Ollama (`tunnel.upstream_fallback`), the standby child is the Ollama the agent updates; the heartbeat

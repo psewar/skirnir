@@ -506,6 +506,29 @@ func TestProtocolRouterMessagesAreReadable(t *testing.T) {
 	}
 }
 
+// TestProtocolConfigBundleListsExactlyWhatTheAgentAccepts (ADR-0190): the agent decodes the bundle into types that have
+// the schema's fields and no others, so a field the router cannot document cannot be set by it either.
+func TestProtocolConfigBundleListsExactlyWhatTheAgentAccepts(t *testing.T) {
+	s := loadProtocolSchemas(t)
+	root := s.root("config-bundle.schema.json")
+	same := func(label string, n *schemaNode, typ reflect.Type) {
+		var inGo, inSchema []string
+		for name := range jsonFields(typ) {
+			inGo = append(inGo, name)
+		}
+		for name := range n.Properties {
+			inSchema = append(inSchema, name)
+		}
+		sort.Strings(inGo)
+		sort.Strings(inSchema)
+		if !reflect.DeepEqual(inGo, inSchema) {
+			t.Errorf("%s: the agent accepts %v, the schema lists %v", label, inGo, inSchema)
+		}
+	}
+	same("bundle", root, reflect.TypeOf(Provision{}))
+	same("bundle.mqtt", root.Properties["mqtt"], reflect.TypeOf(ProvisionMQTT{}))
+}
+
 func TestProtocolFrameCodesAndPassthroughMatchIndex(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(protocolDir, "index.json"))
 	if err != nil {
@@ -515,8 +538,9 @@ func TestProtocolFrameCodesAndPassthroughMatchIndex(t *testing.T) {
 		Frames map[string]struct {
 			Code int `json:"code"`
 		} `json:"frames"`
-		Passthrough map[string][]string `json:"passthrough"`
-		Limits      map[string]float64  `json:"limits"`
+		Passthrough            map[string][]string `json:"passthrough"`
+		PassthroughLlamaServer map[string][]string `json:"passthrough_llama_server"`
+		Limits                 map[string]float64  `json:"limits"`
 	}
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		t.Fatal(err)
@@ -534,8 +558,43 @@ func TestProtocolFrameCodesAndPassthroughMatchIndex(t *testing.T) {
 	if !reflect.DeepEqual(idx.Passthrough, passthroughAllowed) {
 		t.Errorf("passthrough allowlist differs:\n index %v\n agent %v", idx.Passthrough, passthroughAllowed)
 	}
+	if !reflect.DeepEqual(idx.PassthroughLlamaServer, passthroughLlamaServer) {
+		t.Errorf("llama-server passthrough differs (ADR-0187):\n index %v\n agent %v", idx.PassthroughLlamaServer, passthroughLlamaServer)
+	}
 	if idx.Limits["ollama_resync_s"] != ollamaResync.Seconds() {
 		t.Errorf("ollama_resync_s: index %v, agent %v", idx.Limits["ollama_resync_s"], ollamaResync.Seconds())
+	}
+	for name, agentValue := range map[string]float64{ // ADR-0191
+		"agent_max_message_bytes":      tunnelMaxFrameBytes,
+		"agent_max_requests":           tunnelMaxRequests,
+		"agent_max_held_request_bytes": tunnelMaxHeldBytes,
+	} {
+		if v, ok := idx.Limits[name]; !ok || v != agentValue {
+			t.Errorf("%s: index %v, agent %v", name, v, agentValue)
+		}
+	}
+}
+
+// TestProtocolRefusalReasonsMatchTheSchema (ADR-0191): every reason the agent refuses a request with is in
+// node-refusal.schema.json, and the schema lists no reason the agent never sends.
+func TestProtocolRefusalReasonsMatchTheSchema(t *testing.T) {
+	s := loadProtocolSchemas(t)
+	root := s.root("node-refusal.schema.json")
+	var inSchema []string
+	for _, v := range root.Properties["error"].Properties["reason"].Enum {
+		inSchema = append(inSchema, v.(string))
+	}
+	inAgent := append([]string{}, refusalReasons...)
+	sort.Strings(inSchema)
+	sort.Strings(inAgent)
+	if !reflect.DeepEqual(inAgent, inSchema) {
+		t.Fatalf("the agent refuses with %v, the schema lists %v", inAgent, inSchema)
+	}
+	for _, reason := range refusalReasons {
+		v := map[string]any{"error": map[string]any{"reason": reason}}
+		if errs := s.validate("node-refusal.schema.json", root, v, "$"); len(errs) > 0 {
+			t.Errorf("refusal %q does not conform: %v", reason, errs)
+		}
 	}
 }
 

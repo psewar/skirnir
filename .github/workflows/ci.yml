@@ -110,6 +110,8 @@ jobs:
       - name: Router-agent protocol matches its specification (ADR-0107)
         run: python test/selftest_protocol.py
       - run: python test/selftest_anthropic_messages.py
+      - name: OpenAI Responses API (ADR-0189)
+        run: python test/selftest_responses_api.py
       - run: python test/selftest_keepalive.py
       - run: python test/selftest_max_parallel.py
       - run: python test/selftest_catalog_merge.py
@@ -121,17 +123,23 @@ jobs:
       - run: python test/selftest_context.py
       - run: python test/selftest_interoperability.py
       - run: python test/selftest_memory_review.py
+      - name: Memory tools through the MCP endpoint (ADR-0188)
+        run: python test/selftest_memory_mcp.py
       - run: python test/selftest_reliability.py
       - run: python test/selftest_verified_delivery.py
       - run: python test/selftest_memory_backend.py
       - run: python test/selftest_rerank_server.py
       - name: Speech services through the router (ADR-0184/0185)
         run: python test/selftest_speech.py
+      - name: Speech services hardening (TM-17)
+        run: python test/selftest_speech_hardening.py
       - run: python test/selftest_slowness_signals.py
       - run: python test/selftest_problems.py
       - run: python test/selftest_openai_node.py
       - run: python test/selftest_openai_node_release.py
       - run: python test/selftest_openai_node_standby.py
+      - name: llama-server in router mode loads and unloads models one by one (ADR-0187)
+        run: python test/selftest_llama_server.py
       - run: python test/selftest_role_options.py
       - run: python test/selftest_role_tiers.py
       - run: python test/selftest_system_append.py
@@ -140,8 +148,11 @@ jobs:
       - run: python test/selftest_context_tiers.py
       - run: python test/selftest_node_assessment.py
       - run: python test/selftest_poll_yields_to_push.py
+      - run: python test/selftest_poll_node_faults.py
+      - run: python test/selftest_poll_answers.py
       - run: python test/selftest_cloud_reasoning.py
       - run: python test/selftest_reasoning_levels.py
+      - run: python test/selftest_request_options.py
       - run: python test/selftest_answer_retry.py
       - run: python test/selftest_prefix_affinity.py
       - run: python test/selftest_privacy_check.py
