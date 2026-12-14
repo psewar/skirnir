@@ -198,17 +198,21 @@ def _text(value):
 
 
 def recalled_fact(raw):
-    """A Fact from one recall result, or None for a result without a text id and text. The score is Hindsight's reranker
-    score where it is a number; source ids count only when every one is text (a malformed list names no source)."""
+    """A Fact from one recall result (Hindsight's RecallResult), or None for a result without a text id and text. The
+    score is Hindsight's reranker score where it is a number; source ids count only when every one is text (a malformed
+    list names no source). The dates count where they are text and proof_count where it is an integer, not a bool.
+    A recall result has no created_at or updated_at in the Hindsight releases checked, 0.4.0 to 1.3.2 (ADR-0202)."""
     if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not isinstance(raw.get("text"), str):
         return None
     scores = raw.get("scores")
     score = scores.get("reranker") if isinstance(scores, dict) else None
     sources = raw.get("source_fact_ids")
+    proof = raw.get("proof_count")
     return Fact(raw["id"], raw["text"], type=_text(raw.get("type")), score=score if type(score) in (int, float) else None,
                 sources=tuple(sources) if isinstance(sources, list) and all(isinstance(s, str) for s in sources) else (),
                 metadata=raw["metadata"] if isinstance(raw.get("metadata"), dict) else None,
-                created_at=_text(raw.get("created_at")), updated_at=_text(raw.get("updated_at")))
+                mentioned_at=_text(raw.get("mentioned_at")), occurred_start=_text(raw.get("occurred_start")),
+                occurred_end=_text(raw.get("occurred_end")), proof_count=proof if type(proof) is int else None)
 
 
 def listed_fact(raw):

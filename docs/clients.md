@@ -304,7 +304,7 @@ alone never reaches memory.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `memory_recall` | `query`, `project` (optional with one readable project or a `default_project`) | Recall as `POST /v1/skirnir/memory/recall`, including `recall_with` and the same byte budget. A first text line gives the state (`memory_state`, facts, `trimmed`, `limited_by`), a second the facts behind the untrusted-data notice. |
+| `memory_recall` | `query`, `project` (optional with one readable project or a `default_project`) | Recall as `POST /v1/skirnir/memory/recall`, including `recall_with` and the same byte budget. A first text line gives the state (`memory_state`, facts, `trimmed`, `limited_by`), a second the facts behind the untrusted-data notice: source, text, provenance and, where the memory has them, `mentioned_at`, `occurred_start`, `occurred_end` and for an observation `proof_count` (ADR-0202; a count of the memory, not proof). |
 | `memory_retain` | `content`, `project` (optional with one) | Stores a fact in a **private** project the client may write. |
 | `memory_share` | `content`, `project` (optional with one) | Proposes a generalised lesson for a **shared scope** that lists the client as a writer. Its description tells the model to name no person, host, address or private detail, and says per project whether a reviewer approves. |
 | `skill_list` | `project` (optional with one), `offset` | Lists the **approved** skills of a skills project: name, description, version, proposer and approver, no text. |

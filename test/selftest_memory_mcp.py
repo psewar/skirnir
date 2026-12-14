@@ -17,7 +17,7 @@ import unittest
 from dataclasses import replace
 from uuid import UUID
 
-from selftest_memory import BASE, MemoryHarness, PROJECT, policy
+from selftest_memory import BASE, MemoryHarness, PROJECT, policy, realistic_fact
 import selftest_interoperability as shared_fixture
 from selftest_interoperability import SHARED
 from store_engines import SqliteEngine, prepare
@@ -335,6 +335,12 @@ class McpToolTests(McpHarness):
         self.assertLessEqual(len(facts.encode()), self.service.cfg.recall_max_bytes)
         self.assertEqual(facts, memory.packed(rest["items"]))
         self.assertIn(f"trimmed {rest['trimmed']}, duplicates 0, limited_by bytes", state_line)
+        # Hindsight's dates and an observation's proof_count reach the tool's answer too (ADR-0202)
+        self.results = [realistic_fact("obs-1", "Synthetic observation.", "observation", source_fact_ids=["a", "b"], proof_count=2)]
+        _, facts = (part["text"] for part in (await self.call("memory_recall", {"query": "Synthetic question"}))["content"])
+        item =json.loads(facts[len(memory.NOTICE):])[0]
+        self.assertEqual((item["mentioned_at"], item["occurred_start"], item["proof_count"]),
+                         ("2026-01-02T03:04:05.678901+00:00", "2025-12-30T00:00:00+00:00", 2))
         self.results = []
         result = await self.call("memory_recall", {"query": "Synthetic question"})
         self.assertEqual(len(result["content"]), 1)
