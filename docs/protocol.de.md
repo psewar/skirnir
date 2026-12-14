@@ -129,7 +129,8 @@ anderes nutzen kann (ADR-0073):
 - Ein REQ, das die Anfragegrenze des Agenten (oben) überschreiten würde, bekommt `503` mit dem Grund
   `request_limit_on_node` (Agent 0.44.2, ADR-0191), ohne den Upstream zu erreichen. Der Router behandelt das wie jedes
   `5xx` vor dem ersten Byte und versucht den nächsten Kandidaten. Der Agent beantwortet es, bevor er den nächsten Rahmen
-  liest.
+  liest. Fragt der Router die Modellliste des Knotens ab und bekommt diese `503`, behält er den letzten Zustand des
+  Knotens und zählt keinen Fehlversuch (Router 0.68.2, ADR-0195).
 
 Eigene Ablehnungen des Agenten sind ein RESP mit `403`, `405` oder `503`, ein DATA-Rahmen mit
 [`{"error":{"reason":...}}`](protocol/node-refusal.schema.json) und END.

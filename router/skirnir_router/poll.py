@@ -20,31 +20,61 @@ def push_since(node, started):
     return node.ollama_push_ts >= started
 
 
+def missed(node, why, started):
+    """A poll that brought no state of the node counts toward offline, unless the agent reported meanwhile."""
+    if push_since(node, started):
+        return
+    node.misses += 1
+    if node.misses >= state.CFG.offline_after and node.state != "offline":
+        node.go_offline(why)
+
+
+async def node_answer(node, path, timeout):
+    """(HTTP status, JSON body) of a GET to the node; the body is read only from a 2xx answer, else None."""
+    async with nodes.nreq(node, "get", path, timeout=timeout) as r:
+        return r.status, (await r.json() if 200 <= r.status < 300 else None)
+
+
 async def poll_node(node):
     t = ClientTimeout(total=4)
     # 0.32.2 (issue #162): right after a router restart the poll loop and the agent's tunnel start together. A poll that
     # went out before the agent's first report and came back after it replaced the reported models with what the poll saw
     # (a held server's standby answers /v1/models with its own models only), until the agent's next report 30 s later.
     started = time.time()
+    answers = []
     try:
-        if node.speaks_openai:   # one list for both (openai_node.models_to_ollama)
-            async with nodes.nreq(node, "get", openai_node.MODELS_PATH, timeout=t) as r:
-                tag_models, ps_models = openai_node.models_to_ollama(await r.json())
-        else:
-            async with nodes.nreq(node, "get", "/api/tags", timeout=t) as r:
-                tag_models = (await r.json()).get("models", [])
-            async with nodes.nreq(node, "get", "/api/ps", timeout=t) as r:
-                ps_models = (await r.json()).get("models", [])
+        # an OpenAI-compatible server has one list for both (openai_node.models_to_ollama)
+        for path in (openai_node.MODELS_PATH,) if node.speaks_openai else ("/api/tags", "/api/ps"):
+            status, body = await node_answer(node, path, t)
+            answers.append((path, status, body))
+            if not 200 <= status < 300:
+                break
     except NODE_FAULTS as e:  # exception-ok: network boundary to the node and its JSON; a miss counts toward offline
-        if push_since(node, started):
-            return
-        node.misses += 1
-        if node.misses >= state.CFG.offline_after and node.state != "offline":
-            node.go_offline(type(e).__name__)
+        missed(node, type(e).__name__, started)
+        return
+    path, status, _ = answers[-1]
+    if status == 503:
+        # Router 0.68.2 (ADR-0195): the node is at its request limit (agent 0.44.2, ADR-0191) or Ollama's queue is full. It is
+        # there but busy: its last state stands and nothing counts toward offline. Before, the refusal's JSON was read as
+        # a model list without models, and the node's models were gone until the next poll.
+        log.debug("node %s: %s answered 503, the poll keeps the node's last state", node.name, path)
+        return
+    if not 200 <= status < 300:
+        missed(node, f"HTTP {status} on {path}", started)
+        return
+    if not all(isinstance(body, dict) for _, _, body in answers):
+        missed(node, "answer is not a JSON object", started)
         return
     if push_since(node, started):
         log.info("node %s: poll answer dropped, the agent reported its state meanwhile", node.name)
         return
+    if node.speaks_openai:
+        tag_models, ps_models = openai_node.models_to_ollama(answers[0][2])
+    else:
+        tags, ps = answers[0][2].get("models"), answers[1][2].get("models")
+        # like an agent's report (_named): a list of Ollama's entries; anything else is no list
+        tag_models = _named(tags) if isinstance(tags, list) else []
+        ps_models = _named(ps) if isinstance(ps, list) else []
     node.misses = 0
     node.polled_ok = time.time()
     if node.ollama_push_active(time.time()):

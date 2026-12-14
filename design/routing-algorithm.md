@@ -28,7 +28,8 @@ gpu_unknown      = kein Heartbeat seit heartbeat_stale_s
 
 Zustandsautomat:
 ```
-offline  <- /api/tags offline_after_misses mal in Folge fehlgeschlagen
+offline  <- /api/tags offline_after_misses mal in Folge fehlgeschlagen (Netzfehler, ein Status außer 2xx und 503,
+            keine JSON-Antwort; 503 = Knoten voll: letzter Zustand bleibt, kein Fehlversuch, Router 0.68.2, ADR-0195)
 free     <- Ollama erreichbar, nicht busy
 busy     <- (gpu_util_pct >= busy_enter.gpu_util_pct  seit sustain_s
              UND inflight[node] == 0 während des ganzen Fensters)
