@@ -2,8 +2,8 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "700d4470507571e8ece1ce5ba39d7af86483b09f",
- "change_digest": "407f6bef1ee40020fdb9fcf81952909c3ad4e07e734f1d5deb3622ce91fd5d73",
+ "base_sha": "1e3d5233009fda206f54c2ec7d85d70830171f47",
+ "change_digest": "5d7425d4716575b0d003ad52281042c782832ddc96f1f92bfd2b8023fc73ebc5",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
@@ -66,7 +66,7 @@
   {
    "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
    "result": "passed",
-   "evidence": "128 workflow commands: only check_adr_index.py (the expected gap ADR-0200 to ADR-0203 until the parallel pull requests are merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures."
+   "evidence": "Before merging main: 128 workflow commands: only check_adr_index.py (the expected gap ADR-0200 to ADR-0203 until the parallel pull requests are merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283 to #286: 130 workflow commands: only restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; check_adr_index.py passes; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346/346."
   },
   {
    "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
@@ -80,7 +80,7 @@
   }
  ],
  "limitations": [
-  "check_adr_index.py fails on this branch alone until ADR-0200 to ADR-0203 of the parallel pull requests are merged; the numbers were assigned in the intended merge order.",
+  "check_adr_index.py failed on this branch alone until ADR-0200 to ADR-0203 were merged; resolved by merging main after psewar/skirnir#283 to #286 (the merge also moved the ADR-0200 wake reset in poll.py onto mqtt_dirty()).",
   "The classifier's quality (TM-05 next_action) is unchanged and not measured here; this change concerns only how the router talks to it.",
   "A shared session is not tested under real concurrent load against decision-embed; the default service closes each connection, so behaviour there equals a session per call apart from the saved setup.",
   "Accepted by design, not a register risk acceptance: With an endpoint that keeps connections alive, a POST sent on a connection the server is closing fails once and aiohttp does not retry it. Fails closed: that check keeps its request local with the configured refusal (ADR-0204 consequence). decision-embed answers HTTP/1.0 and closes each connection, so the default setup cannot hit it."
