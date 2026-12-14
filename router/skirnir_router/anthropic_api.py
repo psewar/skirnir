@@ -383,7 +383,8 @@ class AnthropicShape(Shape):
         return out
 
     def tail(self):
-        """Stream without final chunk (node crashed): still end cleanly so the client does not hang."""
+        """Stream without final chunk: still end cleanly so the client does not hang. Since router 0.72.0 the relay ends a
+        stream cut before its final chunk with stream_error itself (ADR-0201); this stays the shape's own guard."""
         return b"" if self.finished else self._end({})
 
     def stream_error(self, status, msg, why=None):

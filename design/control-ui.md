@@ -172,7 +172,8 @@ edited and acted on (ADR-0178 for clients, ADR-0186 for nodes, roles and models)
   node, a link to its decisions; a local model with its VRAM need, *Measure* and *Benchmark*; a cloud model with its
   provider, the price and context editors (feeding the save bar) and the removal of a model added in the UI.
 * **Problems** (`#problems`, `#problem/<code>`): every active problem with severity, code, message and links to where one
-  acts: the node, the role, the provider, the update view.
+  acts: the node, the role, the provider, the update view; the node list for a damaged node register and the system view
+  for the audit log and the deletion journal ([ADR-0200](../docs/adr/0200-storage-failures-are-reported-as-problems.md)).
 * **Decisions** (`#decisions?q=<text>&events=1`): the log with scope, text filter and events-only; the filter is part of
   the address, so a link can open it pre-filtered.
 * **Settings** (`#settings/<group>`): groups with an index and a filter by label or path.

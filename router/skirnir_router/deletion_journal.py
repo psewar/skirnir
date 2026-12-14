@@ -13,13 +13,18 @@ import re
 import time
 from uuid import UUID
 
-from . import state
+from . import problems, state
 from .common import log, open_private, state_dir
 from .outcome import failed, unavailable
 
 KINDS = ("session", "operation")
 UUID_TEXT = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_warned = [False]
+# ADR-0200: lines not yet written because the file was not writable wait here, oldest first, and are written with the next
+# deletion or retry(). Bounded: a client that deletes in a loop while the disk is broken cannot grow memory without limit.
+MAX_PENDING = 10000
+RETRY_S = 60
+PENDING = []
+STATUS = {"reason": None, "dropped": 0, "last_try": 0.0}   # reason of the last failed write; lines lost beyond MAX_PENDING
 
 
 def path():
@@ -28,18 +33,59 @@ def path():
 
 
 def record(kind, owner, ident):
-    """Append one completed deletion. A write failure is logged once; the deletion itself stands."""
+    """Append one completed deletion. If the file cannot be written, the line waits in memory and the condition is a
+    problem (ADR-0200); the deletion itself stands."""
     p = path()
     if p is None or kind not in KINDS:
         return
     line = json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": kind, "owner": owner, "id": str(ident)})
+    if len(PENDING) >= MAX_PENDING:
+        flush(p)   # the file may be writable again: make room before anything is dropped
+    if len(PENDING) >= MAX_PENDING:
+        STATUS["dropped"] += 1
+        return
+    PENDING.append(line)
+    flush(p)
+
+
+def flush(p):
+    """Write the waiting lines to the journal at p. A line written twice (a write that failed halfway, then repeated) is
+    harmless: parse() keeps each deletion once."""
+    STATUS["last_try"] = time.time()
     try:
         with open_private(p, "a") as f:
-            f.write(line + "\n")
+            f.write("".join(x + "\n" for x in PENDING))
     except OSError as e:  # exception-ok: file system boundary; the database deletion already happened
-        if not _warned[0]:
+        if STATUS["reason"] is None:
             log.warning("deletion journal %s not writable (%s) - deletions would not survive a database restore", p, e)
-            _warned[0] = True
+        STATUS["reason"] = e.strerror or type(e).__name__
+        return
+    if STATUS["reason"] is not None:
+        log.warning("deletion journal %s writable again: %d waiting deletion(s) written", p, len(PENDING))
+    PENDING.clear()
+    STATUS["reason"] = None
+
+
+def retry(now):
+    """From the router's periodic loop: write waiting lines again every RETRY_S, so the problem clears once the file is
+    writable even without a further deletion."""
+    p = path()
+    if PENDING and p is not None and now - STATUS["last_try"] >= RETRY_S:
+        flush(p)
+
+
+def journal_problems():
+    """Problem records (problems.py, ADR-0200, TM-12): deletions wait in memory because the journal is not writable
+    (clears once they are written); deletions lost beyond MAX_PENDING (stays until restart: only a database backup taken
+    after them makes the journal unnecessary for them)."""
+    p = path()
+    out = []
+    if PENDING:
+        out.append(problems.make("deletion_journal_not_writable", path=p, pending=len(PENDING),
+                                 reason=STATUS["reason"] or "?"))
+    if STATUS["dropped"]:
+        out.append(problems.make("deletion_journal_incomplete", path=p, dropped=STATUS["dropped"], limit=MAX_PENDING))
+    return out
 
 
 def parse(lines):

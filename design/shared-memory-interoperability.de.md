@@ -7,7 +7,8 @@
 > [ADR-0152](../docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md) (kein Löschen nach einem Abbruch im Backend, verworfen),
 > [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (Gedächtnis-Werkzeuge über einen MCP-Endpunkt auf dem API-Port),
 > [ADR-0198](../docs/adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md) (geprüfte gemeinsame Skills in einem Skills-Scope),
-> [ADR-0199](../docs/adr/0199-a-proposed-skill-is-refused-never-repaired.md) (wie ein vorgeschlagener Skill aussehen muss)
+> [ADR-0199](../docs/adr/0199-a-proposed-skill-is-refused-never-repaired.md) (wie ein vorgeschlagener Skill aussehen muss),
+> [ADR-0202](../docs/adr/0202-recall-passes-on-hindsights-fact-dates-and-proof-count.md) (welche Felder eines abgerufenen Fakts weitergegeben werden)
 
 [Englische Referenz mit vollständigem Konfigurationsbeispiel](shared-memory-interoperability.md).
 Die Erweiterung nutzt den bestehenden Session Store, den Hindsight-Adapter und die
@@ -133,6 +134,11 @@ hindsight-client 1.x es sendet (null, oder prune/dedup null = Vorgaben der Bank)
 Router 0.42.7; vorher ein unbekanntes Feld und 400); ein gesetztes `rerank` wird mit `error.reason`
 `unsupported gateway recall option: rerank` abgelehnt.
 Plugin-Metadaten können keine Bestätigung von Assistentenaussagen erzwingen.
+Jedes Recall-Ergebnis trägt `id`, `text`, `metadata` (Herkunft) und, wo Hindsight sie hat, dessen `mentioned_at`,
+`occurred_start`, `occurred_end` und `proof_count` unter Hindsights Namen (ADR-0202). So zeigt das Hermes-Plugin, wann
+eine Erinnerung ausgesagt wurde und wann ihr Ereignis stattfand. Die Felder sind so unvertrauenswürdig wie der Text, und
+`proof_count` ist die eigene Zählung des Gedächtnisses, wie viele Fakten eine Beobachtung stützen, kein Beweis
+([hindsight-memory.md](hindsight-memory.md#dates-and-proof-count)).
 
 Identische Dokument-/Inhalts-Snapshots deduplizieren. Geänderte Snapshots werden
 separate unverifizierte Quellen; ein fortlaufendes Ersetzen oder Anhängen eines

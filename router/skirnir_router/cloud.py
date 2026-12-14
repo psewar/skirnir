@@ -32,9 +32,10 @@ from contextlib import asynccontextmanager
 
 from aiohttp import ClientTimeout
 
-from . import cost_keys, problems, reasoning, state
-from .common import DATA_CLASSES_DEFAULT, log, parse_tool_args, read_env_value
+from . import cost_keys, problems, reasoning, state, stream_end
+from .common import DATA_CLASSES_DEFAULT, log, parse_tool_args, read_env_entry
 from .nodes import Breaker
+from .outcome import failed
 
 DEFAULT_HOSTS = {"api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"}
 SECRET_PATTERNS = [
@@ -77,6 +78,7 @@ class CloudTarget(Breaker):
         self.breaker_until = 0.0
         self.api_key = None
         self.key_source = None
+        self.secrets_problem = None   # ADR-0200: why the configured secrets_file gave no key (outcome.Problem), else None
 
     # --- Node-Schnittstelle ---
     def is_loaded(self, model):
@@ -126,7 +128,7 @@ def setup():
         t = state.CLOUD.get(name) or CloudTarget(name, spec)
         t.spec = spec
         t.models = {m for m, e in state.CFG.models.items() if (e or {}).get("cloud") == name}
-        t.api_key, t.key_source = _load_key(spec)
+        t.api_key, t.key_source, t.secrets_problem = _load_key(spec)
         new[name] = t
         log.info("cloud provider %s (%s, trust %s): %s, key %s, %d models, budget %s %s/month, data up to %s", name, spec["kind"],
                  spec.get("trust", "cloud"), "active" if spec.get("enabled", True) else "disabled",
@@ -139,21 +141,23 @@ def setup():
 
 
 def _load_key(spec):
+    """(key, source, secrets_problem): the key from the environment or the secrets_file, where it came from, and why a
+    configured secrets_file gave none because it is missing or unreadable (an outcome.Problem with kind `missing` or
+    `unreadable`, ADR-0200; None otherwise). read_env_entry is the file-system boundary, reports that as a value and
+    logs an unreadable file."""
     import os
     env = spec.get("api_key_env")
     if not env:
-        return None, None
+        return None, None, None
     if os.environ.get(env):
-        return os.environ[env], "env"
+        return os.environ[env], "env", None
     path = spec.get("secrets_file")
-    if path:
-        try:
-            v = read_env_value(path, env, strip_quotes=True)
-            if v:
-                return v, path
-        except OSError as e:  # exception-ok: file system; the file can vanish or lose permissions between check and read
-            log.warning("secrets_file %s: %s", path, e)
-    return None, None
+    if not path:
+        return None, None, None
+    v = read_env_entry(path, env, strip_quotes=True)
+    if failed(v):
+        return None, None, v
+    return (v, path, None) if v else (None, None, None)
 
 
 def target_for(tier):
@@ -393,6 +397,17 @@ def budget_problems():
     return probs
 
 
+def key_problems():
+    """Problem records (ADR-0200): an enabled provider whose key is not in the environment and whose secrets_file exists
+    but cannot be read drops out as a tier. A missing file is not a problem: it is the state of a provider nobody set up
+    (the example configuration enables one with a secrets_file), and the cloud table already shows "no key". Read at
+    setup (start and every configuration reload), so the record goes once a reload reads the key."""
+    return [problems.make("cloud_secrets_file_unreadable", subject=name, provider=name, path=t.spec.get("secrets_file"),
+                          reason=t.secrets_problem.message)
+            for name, t in state.CLOUD.items()
+            if t.secrets_problem is not None and t.secrets_problem.kind == "unreadable" and t.spec.get("enabled", True)]
+
+
 # ---------------- Uebersetzung Ollama -> Anbieter -> Ollama ----------------
 
 def _model_id(model):
@@ -607,8 +622,10 @@ def _url(target, path, model):
     return base + "/chat/completions"
 
 
-async def _sse(resp):
-    """SSE-Zeilen -> JSON-Objekte (data: ...), [DONE] beendet."""
+async def _sse(resp, end=None):
+    """SSE lines -> JSON objects (data: ...). `data: [DONE]` ends the stream and sets end["marked"]: the provider marked
+    the end itself, which a body that just stops does not (ADR-0201). Network faults while reading are not caught here:
+    the relay reads the whole generator through stream_end.guarded."""
     buf = b""
     async for chunk in resp.content.iter_any():
         buf += chunk
@@ -619,6 +636,8 @@ async def _sse(resp):
                 continue
             data = line[5:].strip()
             if data == b"[DONE]":
+                if end is not None:
+                    end["marked"] = True
                 return
             try:
                 yield json.loads(data)
@@ -642,7 +661,8 @@ class CloudError(Exception):
 
 async def run(target, path, body, model, stream):
     """Request to provider. Returns (info, chunks): info = {"p_tok","c_tok","finish"} filled after completion,
-    chunks = async generator of Ollama chunks (if stream) or exactly one finished Ollama-JSON (not stream)."""
+    chunks = async generator of Ollama chunks (if stream) or exactly one finished Ollama-JSON (not stream). The stream's
+    last item is the final chunk (done) when the provider ended its answer, else a stream_end.StreamCut (ADR-0201)."""
     model_id = _model_id(model)
     kind = target.spec["kind"]
     t0 = time.time()
@@ -677,6 +697,7 @@ async def run(target, path, body, model, stream):
         return info, _native_done(model, path, content, tcs, info["finish"], info["p_tok"], info["c_tok"], t0)
 
     async def gen():
+        finished = False   # ADR-0201: message_stop or a stop_reason arrived; otherwise the last item is a StreamCut
         async with post(req) as r:
             if r.status >= 400:   # inside the streaming generator: raising is its only error channel (CloudError)
                 raise CloudError(r.status, *_err_info(await r.read()))  # exception-ok: provider HTTP error in the stream
@@ -697,11 +718,19 @@ async def run(target, path, body, model, stream):
                     elif d.get("type") == "input_json_delta":
                         tool_args[ev.get("index")] = tool_args.get(ev.get("index"), "") + (d.get("partial_json") or "")
                 elif et == "message_delta":
-                    info["finish"] = (ev.get("delta") or {}).get("stop_reason") or info["finish"]
+                    stop = (ev.get("delta") or {}).get("stop_reason")
+                    finished = finished or bool(stop)
+                    info["finish"] = stop or info["finish"]
                     info["c_tok"] = int((ev.get("usage") or {}).get("output_tokens") or info["c_tok"])
+                elif et == "message_stop":   # Anthropic's last event: read no further
+                    finished = True
+                    break
             tcs = []
             for idx, tb in tool_blocks.items():
                 tcs.append({"id": tb["id"], "function": {"name": tb["name"], "arguments": parse_tool_args(tool_args.get(idx) or "{}")}})
+        if not finished:
+            yield stream_end.incomplete()
+            return
         yield _native_done(model, path, "", tcs, info["finish"], info["p_tok"], info["c_tok"], t0)
 
     return info, gen()
@@ -772,11 +801,14 @@ async def openai_exchange(post, path, body, model, model_id, stream, local_serve
         return info, _native_done(model, path, content, tcs, info["finish"], info["p_tok"], info["c_tok"], t0, thinking)
 
     async def gen():
+        # ADR-0201: complete once the server marked the end ([DONE]) or a finish_reason arrived (some servers send no
+        # [DONE]); otherwise the last item is a StreamCut instead of the final chunk
+        end = {"marked": False}
         async with post(req) as r:
             if r.status >= 400:   # inside the streaming generator: raising is its only error channel (CloudError)
                 raise CloudError(r.status, *_err_info(await r.read()))  # exception-ok: endpoint HTTP error in the stream
             partial = {}
-            async for ev in _sse(r):
+            async for ev in _sse(r, end):
                 if ev.get("usage"):
                     u = ev["usage"]
                     info["p_tok"], info["c_tok"] = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
@@ -793,10 +825,14 @@ async def openai_exchange(post, path, body, model, model_id, stream, local_serve
                         p["args"] += fn.get("arguments") or ""
                     if ch.get("finish_reason"):
                         info["finish"] = ch["finish_reason"]
+                        end["marked"] = True
             tcs = []
             for idx in sorted(partial):
                 p = partial[idx]
                 tcs.append({"id": p["id"], "function": {"name": p["name"], "arguments": parse_tool_args(p["args"])}})
+        if not end["marked"]:
+            yield stream_end.incomplete()
+            return
         yield _native_done(model, path, "", tcs, info["finish"], info["p_tok"], info["c_tok"], t0)
 
     return info, gen()

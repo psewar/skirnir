@@ -115,6 +115,10 @@ class LiveMemoryTests(fixture.MemoryHarness):
                 if marker in json.dumps(value['items']).lower():
                     break
                 await asyncio.sleep(1)
+        # A real Hindsight dates the facts it extracts (mentioned_at; ADR-0202). The router read created_at/updated_at,
+        # which no recall result has, so this regressed unnoticed while only the synthetic fixtures sent dates.
+        found = [item for item in value['items'] if marker in item['text'].lower()]
+        self.assertTrue(any(memory.DATE.fullmatch(item.get('mentioned_at') or '') for item in found), 'a recalled fact carries mentioned_at')
         response = await self.client.post(memory.PREFIX + '/recall', json={'project': shared.SHARED, 'query': marker},
                                           headers={'Authorization': 'Bearer client-owned'})
         self.assertEqual(response.status, 403)
