@@ -2,49 +2,58 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "dd756fb63c86276cdb697abb4567e3d7d22747a2",
-  "change_digest": "786cf71d3c0e4493c73629bd849f780c696d757cf0ae2e3200df2e5a95a5b55b",
+  "base_sha": "94bf4bd26da32c565c6e700e81747ad4e52a3739",
+  "change_digest": "dcd35e4a6f6ae88f509e1fabaf3faa8f3567f71b062104e4018548d30313d82f",
   "reviewed_paths": [
     "CHANGELOG.md",
+    "design/control-ui.md",
+    "docs/adr/0186-the-node-role-and-model-lists-are-tables-and-an-object-is-edited-in-its-view.md",
+    "docs/adr/README.md",
+    "docs/operations.de.md",
+    "docs/operations.md",
     "docs/security/reviews/current.json",
     "router/skirnir_router/common.py",
-    "router/skirnir_router/memory.py",
-    "test/selftest_interoperability.py",
-    "test/selftest_memory.py"
+    "router/ui.css",
+    "router/ui.js",
+    "test/selftest_browser.py"
   ],
   "risk_ids": [
-    "TM-15",
-    "TM-10"
+    "TM-03"
   ],
   "boundaries": [
-    "B1",
-    "B5"
+    "B2",
+    "B3"
   ],
-  "summary": "Router 0.64.3: lone surrogates in memory text (B1 client input, B5 backend answers). JSON allows \\ud800-style escapes, which Python decodes to characters str.encode() refuses with UnicodeEncodeError; /memory/retain and /memory/list answered 500 for them (the unexpected-error middleware withholds the message, TM-15, so no data leaked, but an authenticated client could provoke error-level log lines and 500s). memory.py now refuses retention content and list queries carrying a surrogate with a fixed 400 Problem, replaces it in recall queries (also the automatic recall built from a chat message), and counts all UTF-8 sizes with surrogatepass, so a fact from the backend or a model answer with such a character cannot raise in the recall packer or the response collector. Valid text is encoded exactly as before (surrogatepass only differs for surrogates), so budgets, event ids and hashes of existing content are unchanged. Content filters (rejected_content) still run after the checks; no permission check moved. After merging origin/main (psewar/skirnir#270 agent go.mod, psewar/skirnir#267 request.py option checks, psewar/skirnir#269 speech hardening; none touches memory.py or the memory store) the changelog row is v0.70.4 and the record is re-bound.",
+  "summary": "Router 0.65.0 changes only the operator web UI (B2) and its static test: the node, role and model lists become tables that only show (ADR-0186), and the role and model editors move to the new views #role/<name> and #model/<name>. Traced for TM-03 (same-origin XSS on the control port): every added element is built with h() and text nodes; the diff adds no innerHTML/outerHTML/insertAdjacentHTML, eval, Function, inline style or script, so the CSP stays as strict as before (checked in the browser: no CSP violation). Names that nodes report (B3: model names, GPU, agent version, loaded models) and role names reach the page as text or as attributes set through h(); route parameters in links go through encodeURIComponent in the existing route builder. The new views call the same control API requests with the same X-Skirnir-UI header as the editors did in the lists (measure, benchmark, save bar); no request path, method, authentication, CSRF protection or configuration key is added. The ':latest' suffix a role link may carry is stripped before the role lookup; an unknown role or model shows a fixed 'does not exist' text with the name as text. After merging origin/main (psewar/skirnir#270, #267, #269 and #273: agent go.mod, request option checks, speech hardening, memory text checks; none touches the web UI files) the changelog row is v0.71.0 and the record is re-bound.",
   "findings": [],
   "tests": [
     {
-      "command": "python test/selftest_memory.py -k lone; python test/selftest_interoperability.py",
+      "command": "python test/selftest_browser.py",
       "result": "passed",
-      "evidence": "new checks: retain 400, recall 200, backend fact with a surrogate 200, chat with automatic recall 200, curator list 400; against origin/main's memory.py retain and list answer 500."
+      "evidence": "18 tests OK, including the new tables/views test and the strict translation test."
     },
     {
-      "command": "python test/selftest_memory.py; selftest_memory_review.py; selftest_memory_backend.py; selftest_context.py",
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and the session/memory integrations",
       "result": "passed",
-      "evidence": "OK (PostgreSQL-only review tests skipped without a DSN)."
-    },
-    {
-      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
-      "result": "passed",
-      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally."
+      "evidence": "117 commands: 115 passed, 19 skipped as listed; the 2 failures are tools/security/restore_coverage.py and trusted_gate.py, which need the GitHub Actions environment and fail locally on every branch."
     },
     {
       "command": "python test/run_tests.py",
       "result": "passed",
       "evidence": "346 PASS, 0 failures."
+    },
+    {
+      "command": "manual browser check against test/dev_env.py",
+      "result": "passed",
+      "evidence": "Nodes, roles and models tables and the role/model views at 1400 and 375 px, dark and light, German and English; a role edit raises the save bar and Discard restores it; console without CSP violations."
+    },
+    {
+      "command": "ruff check .; python test/check_adr_index.py",
+      "result": "passed",
+      "evidence": "clean; 186 ADRs in the index."
     }
   ],
   "limitations": [
-    "Only the memory module is covered; other routes that parse client JSON were not audited for lone surrogates in this change (the session store already checks them, context_manager.persistable)."
+    "The UI check in CI is static (selftest_browser.py); the browser run was manual against the synthetic dev environment."
   ]
 }
