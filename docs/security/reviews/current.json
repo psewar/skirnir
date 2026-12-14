@@ -3,7 +3,7 @@
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
   "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
-  "change_digest": "f92646d6698d89d442cafdee9cc5bad9f6c810e6f7abcdf9ce6fd9f0b2211bc2",
+  "change_digest": "0d73ed7b96bf9b55a8d15cd904f6e3c9d0427e36ac242499e625d08e91bb3d3e",
   "reviewed_paths": [
     "CHANGELOG.md",
     "agent/go.mod",
@@ -16,7 +16,7 @@
   "boundaries": [
     "B8"
   ],
-  "summary": "Dependency and toolchain update of the Go agent (B8, TM-16): golang.org/x/net 0.62.0 -> 0.64.0 (indirect; go.sum updated by go mod tidy, hashes from the Go checksum database) and `toolchain go1.27.5` in agent/go.mod. Both fix GO-2026-7052 / CVE-2026-97047 (excessive CPU on very many HTTP trailers), which govulncheck v1.9.0 found reachable from agent.HealthServer.Run and agent.printHealth and which failed the go-security job on every pull request. CI's actions/setup-go reads go-version-file agent/go.mod; with only `go 1.27` it took 1.27.4 from the runner's tool cache, the toolchain line makes it 1.27.5. The `go 1.27` language line is unchanged, so no language or module semantics change; no source file changes. Release provenance rebuilds a release with the Go version recorded in its binary (release-provenance.yml), so earlier releases stay reproducible. Broader than Dependabot's version-only exemption (ADR-0050) because of the toolchain line, hence this ordinary review.",
+  "summary": "Dependency and toolchain update of the Go agent (B8, TM-16): golang.org/x/net 0.62.0 -> 0.64.0 (indirect; go.sum updated by go mod tidy, hashes from the Go checksum database) and `toolchain go1.27.5` in agent/go.mod. Both fix GO-2026-7052 / CVE-2026-97047 (excessive CPU on very many HTTP trailers), which govulncheck v1.9.0 found reachable from agent.HealthServer.Run and agent.printHealth and which failed the go-security job on every pull request. CI's actions/setup-go reads go-version-file agent/go.mod; with only `go 1.27` it took 1.27.4 from the runner's tool cache, the toolchain line makes it 1.27.5. The `go 1.27` language line is unchanged, so no language or module semantics change; no source file changes. Release provenance rebuilds a release with the Go version recorded in its binary (release-provenance.yml), so earlier releases stay reproducible. Broader than Dependabot's version-only exemption (ADR-0050) because of the toolchain line, hence this ordinary review. The changelog row is v0.70.1 because this pull request merges first of the batch (record re-bound, no code change).",
   "findings": [],
   "tests": [
     {
