@@ -63,12 +63,16 @@ verschwinden:
 | Hindsight | Dokumente und abgeleitete Fakten (`document_id` = Operations-ID) | Hindsights eigene | aus der Outbox (`delete_document`), sobald die Extraktion beendet ist | `POST /admin/memory/reconcile-deletions` löscht das Dokument jeder gelöschten Operation erneut |
 | `deletions.jsonl` neben `config.yaml` | IDs abgeschlossener Löschungen (kein Inhalt) | bleibt | - | darf nicht älter als die Datenbank zurückgespielt werden |
 | `decisions.jsonl` (Entscheidungsaufzeichnung, opt-in) | anonymisierte Prompt-Auszüge | höchstens 64 MiB plus eine rotierte Datei | Aufzeichnung abschalten und Dateien entfernen | - |
-| Journal `events.jsonl`, Audit-Log, Metriken | kein Inhalt | Ring / größenbegrenzt | - | - |
+| Journal `events.jsonl`, Metriken | kein Inhalt | Ring / größenbegrenzt | - | - |
+| Audit-Log (`client_auth.audit_log`) | kein Inhalt | mit `client_auth.audit_log_max_mib` nach Größe rotiert, `audit_log_keep` Generationen ([ADR-0132](../docs/adr/0132-the-router-rotates-its-audit-log-by-size.md)); ohne die Einstellung unbegrenzt, außer ein externes Werkzeug begrenzt es | - | - |
 
 Eine Inferenz, deren Antwort gespeichert werden kann, nennt ihre Operation in `X-Skirnir-Memory-Operation`, damit der
 Besitzer sie später löschen kann. `skirnir_memory_deletions_stuck` zählt Löschungen, deren Job tot oder widerrufen endete
 (Grant weg, Bank geändert): Dieses Wissen kann noch in Hindsight liegen. Der Posture-Bericht nennt Sessions ohne
-Aufbewahrungsgrenze, beim Session-Löschen behaltenes Gedächtnis und Outbox-Inhalte ohne Aufbewahrungsgrenze (Info).
+Aufbewahrungsgrenze, beim Session-Löschen behaltenes Gedächtnis und Outbox-Inhalte ohne Aufbewahrungsgrenze (Info) sowie
+ein Audit-Log, das der Router nicht rotiert (`audit_log_unrotated`, Info,
+[ADR-0205](../docs/adr/0205-the-posture-report-names-an-audit-log-the-router-does-not-rotate.md)): Ein externes logrotate
+sieht der Router nicht, darum bleibt der Befund bei jedem Start, bis `audit_log_max_mib` gesetzt ist.
 
 Lässt sich `deletions.jsonl` nicht schreiben, wartet die Zeile einer abgeschlossenen Löschung im Speicher (höchstens
 10000) und wird mit der nächsten Löschung oder einem neuen Versuch aus der periodischen Schleife des Routers alle 60 s

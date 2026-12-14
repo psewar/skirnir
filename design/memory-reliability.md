@@ -71,12 +71,15 @@ Decision: [ADR-0076](../docs/adr/0076-deletion-lifecycle-across-stores-and-resto
 | Hindsight | documents and derived facts (`document_id` = operation id) | Hindsight's own | from the outbox (`delete_document`) once the extraction ended | `POST /admin/memory/reconcile-deletions` deletes every deleted operation's document again |
 | `deletions.jsonl` next to `config.yaml` | ids of completed deletions (no content) | kept | - | must not be restored older than the database |
 | `decisions.jsonl` (decision capture, opt-in) | anonymised prompt excerpts | at most 64 MiB plus one rotated file | turn the capture off and remove the files | - |
-| Journal `events.jsonl`, audit log, metrics | no content | ring / size-bound | - | - |
+| Journal `events.jsonl`, metrics | no content | ring / size-bound | - | - |
+| Audit log (`client_auth.audit_log`) | no content | with `client_auth.audit_log_max_mib` rotated by size, `audit_log_keep` generations ([ADR-0132](../docs/adr/0132-the-router-rotates-its-audit-log-by-size.md)); without it unbounded unless an external tool bounds it | - | - |
 
 An inference whose answer may be retained names its operation in `X-Skirnir-Memory-Operation`, so its owner can delete
 it later. `skirnir_memory_deletions_stuck` counts deletions whose job ended dead or revoked (grant lost, bank changed):
 that knowledge may still be in Hindsight. The posture report names sessions without retention, memory kept on session
-deletion and outbox payloads without retention (info).
+deletion and outbox payloads without retention (info), and an audit log the router does not rotate (`audit_log_unrotated`,
+info, [ADR-0205](../docs/adr/0205-the-posture-report-names-an-audit-log-the-router-does-not-rotate.md)): the router
+cannot see an external logrotate, so the finding stays on every start until `audit_log_max_mib` is set.
 
 When `deletions.jsonl` cannot be written, a completed deletion's line waits in memory (at most 10000) and is written with
 the next deletion or a retry from the router's periodic loop every 60 s; until then the problem

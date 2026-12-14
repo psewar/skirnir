@@ -4,8 +4,9 @@
 Builds synthetic configurations and checks each finding of posture.findings: observe mode, unlocked policy, shared
 tokens, address-only clients (info when limited to rerank), control port without users or open on loopback, API port
 without TLS, a static node over plain HTTP, the session store's TLS mode read from the DSN in the environment
-(never printed), an unsupported URL scheme, and for a SQLite URL the file's place and mode (ADR-0114). A configuration
-without any of these reports POSTURE: ok, and no output contains a token hash or the DSN. Also runs `router.py --posture` as a process. Synthetic values only."""
+(never printed), an unsupported URL scheme, for a SQLite URL the file's place and mode (ADR-0114), and an audit log the
+router does not rotate (ADR-0205, TM-15). A configuration without any of these reports POSTURE: ok, and no output
+contains a token hash or the DSN. Also runs `router.py --posture` as a process. Synthetic values only."""
 import copy
 import hashlib
 import os
@@ -38,7 +39,8 @@ def token(name):
 def clean_raw():
     raw = copy.deepcopy(config.load_yaml(EXAMPLE))
     r = raw["router"]
-    r["client_auth"] = {"mode": "enforce", "locked": True, "clients": {
+    # audit_log_max_mib as in the example; without it the default audit log is unrotated (audit_log_unrotated, ADR-0205)
+    r["client_auth"] = {"mode": "enforce", "locked": True, "audit_log_max_mib": 64, "clients": {
         "agent-a": {"token_sha256": token("agent-a")},
         "rerank-only": {"ip": ["192.0.2.40"], "inference": False, "rerank": True}}}
     r["control_auth"] = {"users": {"operator": "pbkdf2:1000:00:00"}}
@@ -123,6 +125,30 @@ class PostureTests(unittest.TestCase):
         for raw, code, severity in cases:
             with self.subTest(code=code):
                 self.assertEqual(codes(load(raw)).get(code), severity)
+
+    def test_audit_log_without_rotation(self):
+        # ADR-0205 (TM-15): an audit log the router does not rotate is information; the router cannot see an external
+        # logrotate, so the text says so and the next step names both ways. The default path counts as an audit log.
+        for audit in ({}, {"audit_log_max_mib": 0}, {"audit_log": "/synthetic/log/audit.jsonl"}):
+            raw = clean_raw()
+            del raw["router"]["client_auth"]["audit_log_max_mib"]
+            raw["router"]["client_auth"].update(audit)
+            with self.subTest(audit=audit):
+                found = [f for f in posture.findings(load(raw), {}) if f.code == "audit_log_unrotated"]
+                self.assertEqual([(f.severity, f.risk) for f in found], [(posture.INFO, "TM-15")])
+                self.assertIn(audit.get("audit_log", "/var/log/skirnir-router/audit.jsonl"), found[0].text)
+                self.assertIn("cannot see whether", found[0].text)
+                for named in ("audit_log_max_mib", "audit_log_keep", "external tool"):
+                    self.assertIn(named, found[0].next_step)
+        rotated = clean_raw()
+        rotated["router"]["client_auth"]["audit_log_keep"] = 3
+        self.assertNotIn("audit_log_unrotated", codes(load(rotated)), "rotation set: no finding")
+        for off in (None, ""):
+            raw = clean_raw()
+            del raw["router"]["client_auth"]["audit_log_max_mib"]
+            raw["router"]["client_auth"]["audit_log"] = off
+            with self.subTest(audit_log=off):
+                self.assertNotIn("audit_log_unrotated", codes(load(raw)), "audit log off: no finding")
 
     def test_a_loopback_speech_listener_is_fine(self):
         raw = clean_raw()
