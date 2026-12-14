@@ -176,6 +176,27 @@ Fehler vor dem Stream in OpenAI-Form `{"error": {"message", "type", "param", "co
 Grund-Code in `error.code` und `Retry-After`, wo Warten hilft, wie bei `/v1`. Die Modellliste ist `GET /v1/models`
 (`router.openai.enabled`).
 
+## Abgebrochene Stream-Antworten
+
+Seit Router 0.72.0 ([ADR-0201](adr/0201-a-relayed-stream-that-ends-before-its-final-chunk-is-an-error.md)) ist eine
+gestreamte Antwort erst vollständig, wenn der letzte Chunk des Knotens oder Anbieters angekommen ist. Hört der Knoten
+vorher auf zu senden oder reißt die Verbindung dazwischen ab, endet der Stream mit dem Fehlerereignis des Formats statt
+mit seinem normalen Ende, und die Meldung sagt, was geschah (`upstream <node>: ended the stream before its final chunk`,
+`connection lost before the final chunk`, `timed out before the final chunk`):
+
+| Format | Endet mit | Fehlt |
+|---|---|---|
+| Ollama (`/api/chat`, `/api/generate`) | einer Zeile `{"error": "..."}`, wie Ollama selbst sie schreibt | der Chunk mit `"done": true` |
+| OpenAI (`/v1/chat/completions`, `/v1/completions`) | einem SSE-Ereignis mit einem `error`-Objekt (`code: upstream_error`) | `data: [DONE]` |
+| Anthropic (`/v1/messages`) | `event: error` | `message_delta`, `message_stop` |
+| Responses (`/v1/responses`) | `error`, dann `response.failed` | `response.completed` |
+
+Eine solche Antwort als gescheitert behandeln, auch den Text, der vor dem Fehler kam. Der Router wiederholt keine
+gestreamte Antwort, weil ein Teil davon schon beim Client ist; bei Bedarf neu fragen. War noch nichts gesendet (ein
+Cloud-Anbieter oder OpenAI-kompatibler Knoten scheitert vor seinem ersten Chunk), versucht der Router den nächsten
+Kandidaten wie bei jedem Fehler vor dem ersten Byte. Das Protokoll verzeichnet `stream_cut`, und die Anfrage zählt als
+Fehler.
+
 ## Denkstufen
 
 Seit Router 0.53.0 ([ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md)) kann ein Client festlegen,

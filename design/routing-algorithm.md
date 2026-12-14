@@ -381,6 +381,42 @@ def dispatch(node, tier, ctx):
         inflight[node] -= 1
 ```
 
+### A stream that ends before its final chunk (router 0.72.0, ADR-0201)
+
+A streamed answer counts as complete only when its upstream's final chunk arrived; a body that ends earlier, or a
+connection that fails while it is read, is a cut and an error. Why, and why the breaker counts it and nothing is
+retried: [ADR-0201](../docs/adr/0201-a-relayed-stream-that-ends-before-its-final-chunk-is-an-error.md).
+
+```
+complete when:
+    Ollama node:              a chunk with done, or Ollama's own error line (already stream_error, its last line)
+    OpenAI-compatible SSE:    data: [DONE], or a finish_reason             (cloud.openai_exchange, also OpenAI nodes)
+    Anthropic SSE:            message_stop (read no further), or a stop_reason
+    otherwise the generator yields stream_end.incomplete() instead of the final chunk
+
+read boundary (stream_end.guarded around the Ollama lines, managed.lines and the generators):
+    ClientError | OSError     -> StreamCut(kind dropped,  fault = class name)
+    TimeoutError              -> StreamCut(kind timeout,  fault = class name)
+    a write to the client is outside the boundary (a gone client stays the relay's exception, run())
+
+Ollama node (_complete_stream; the client's stream opens with the node's headers):
+    cut after the done chunk  -> ignored, the answer stands (chunked terminator lost)
+    cut, or body ended without the done chunk -> _stream_cut
+translated backends (_cloud_stream; the client's stream opens with the first chunk):
+    cut before the first chunk -> _fail(error | timeout, "stream <kind>"): breaker counts, next candidate
+    cut after it               -> _stream_cut
+
+_stream_cut(cut):
+    outcome  = timeout if cut.kind == timeout else error
+    node.breaker_fail(now, "stream <kind>")             # node or network fault; Ollama's error line is not
+    log warning (kind, error class; never response text) and journal stream_cut {node, model, role, client,
+        request_id, reason: kind, fault}
+    _end_with_error(502, "upstream <node>: <fixed text>")  # the format's error event, no normal tail, no managed commit
+        Ollama: {"error": ...} line   OpenAI: error object, no [DONE]   Anthropic: event: error, no message_stop
+        Responses: error + response.failed
+    not retried (part of the answer has reached the client)
+```
+
 ### Reasoning levels (router 0.53.0, ADR-0166)
 
 One scale for every client format, checked once at the entry and mapped per tier. Why:

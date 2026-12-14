@@ -2,78 +2,55 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "700d4470507571e8ece1ce5ba39d7af86483b09f",
- "change_digest": "0eba82fc8acfcc02e411d8aef4236961b4c89b7f343449760d1663babfb9985b",
+ "base_sha": "915aa43997bd36f9b2f795fb4ea9fb5c0b20035d",
+ "change_digest": "d9a59bd37693f4be3bf46e3c562bbde0d78a25bb4501cc2bfa023dbddd873ee9",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "design/control-ui.md",
-  "design/memory-reliability.de.md",
-  "design/memory-reliability.md",
-  "docs/adr/0200-storage-failures-are-reported-as-problems.md",
+  "design/routing-algorithm.md",
+  "docs/adr/0201-a-relayed-stream-that-ends-before-its-final-chunk-is-an-error.md",
   "docs/adr/README.md",
-  "docs/operations.de.md",
-  "docs/operations.md",
+  "docs/clients.de.md",
+  "docs/clients.md",
   "docs/security/reviews/current.json",
-  "docs/security/risk-register.json",
-  "docs/security/threat-model.de.md",
-  "docs/security/threat-model.md",
-  "router/skirnir_router/auth.py",
+  "docs/troubleshooting.de.md",
+  "docs/troubleshooting.md",
+  "router/skirnir_router/anthropic_api.py",
   "router/skirnir_router/cloud.py",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/deletion_journal.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/poll.py",
-  "router/skirnir_router/problems.py",
-  "router/skirnir_router/registry.py",
-  "router/skirnir_router/wakers.py",
-  "router/ui.js",
-  "test/selftest_problems.py",
-  "test/selftest_storage_problems.py"
+  "router/skirnir_router/proxy.py",
+  "router/skirnir_router/shape.py",
+  "router/skirnir_router/stream_end.py",
+  "test/selftest_context.py",
+  "test/selftest_stream_truncation.py"
  ],
  "risk_ids": [
-  "TM-12",
-  "TM-15",
-  "TM-07"
+  "TM-15"
  ],
  "boundaries": [
-  "B2",
+  "B1",
   "B3",
-  "B4",
-  "B6",
-  "B9"
+  "B6"
  ],
- "summary": "Router 0.71.0 (ADR-0200). Storage and wake failures become problem records in /admin/problems (and thereby the UI, Home Assistant and /metrics) instead of one journal line. Node register (B2/B3, enrollment state, TM-07): a nodes.json that cannot be read or has no 'nodes' mapping is renamed to nodes.json.corrupt-<UTC> (never replacing an earlier copy; same folder, so owner and mode stay) before the router starts with an empty register; if the rename fails, save() refuses to write so the damaged file is never overwritten. Before, the next save replaced it and every approval and learned baseline was lost. An empty register approves nothing by itself: nodes must be approved again or the copy restored, so no node gains access through this path. Audit log (TM-15, B9): audit_log_not_writable clears on the next written line. Deletion journal (TM-12, B4): lines that cannot be written wait in memory (at most 10000, owner and id only, no content), are written with the next deletion or a retry every 60 s, and deletion_journal_incomplete reports lines lost beyond the cap; before, a failed write was logged once and the deletion was missing from the journal for good. Cloud (B6): read_env_entry reports a missing or unreadable secrets_file as a value (a non-UTF-8 file no longer raises), cloud_secrets_file_unreadable only for an enabled provider without a key in the environment and an existing unreadable file; the key value never enters a problem text. Wake: node_wake_failed while the node stays offline. Problem texts carry local file paths and OS reasons (strerror), never key material; /admin/problems is behind control auth, and the Home Assistant problem list goes to the operator's broker as before. Session store or deletion journal failures at start already stop the router with the reason and are left as they are.",
+ "summary": "Router 0.72.0 (ADR-0201). How a relayed stream ends (B3 node answers, B6 cloud answers, B1 what the client gets). Before: an Ollama stream that ended without its done chunk got the client format's clean tail and counted as ok; the cloud and OpenAI-compatible generators always added a final chunk even when the provider's SSE stopped without [DONE]/finish_reason/message_stop, so a managed turn on an OpenAI-compatible node committed a cut answer; a connection drop mid-body raised out of the read loop (Ollama clients got an HTTP 502 after the stream had begun, the body never ended in the self-test). Now stream_end.guarded is the single read boundary that turns ClientError/TimeoutError/OSError while reading into a StreamCut value (kind incomplete, dropped or timeout; fault = exception class name only); the generators end with a StreamCut instead of a final chunk when the end marker is missing (OpenAI: [DONE] or finish_reason; Anthropic: message_stop or stop_reason, nothing read after message_stop; an Anthropic mid-stream error event counts as incomplete without the provider's text). The relay ends a cut stream with the format's error event (502), outcome error or timeout, a stream_cut journal event, one breaker failure, and no managed-turn commit; a cut before the first chunk on the cloud path goes to the next candidate as before-first-byte failures do. A network fault after the done chunk is ignored. Log lines name kind and exception class, never response text or exception text (TM-15 log hygiene, context-sensitive requests stay redacted). Ollama's own mid-stream error line stays outside the breaker. Streamed answers are not retried. No change to authentication, grants, data classes, the cloud gate or the protocol.",
  "findings": [
   {
-   "id": "TM-07",
-   "evidence": "registry.NodeRegistry.load() logged a damaged nodes.json and started empty; save() then os.replace'd the damaged file, destroying every approval and learned baseline (test against the old registry.py: no copy, file overwritten).",
-   "resolution": "The damaged file is moved aside first and reported (node_register_damaged); if that fails, save() writes nothing (node_register_damaged_not_moved). test/selftest_storage_problems.py.",
-   "disposition": "fixed"
-  },
-  {
-   "id": "TM-12",
-   "evidence": "deletion_journal.record() logged a failed write once and dropped the line, so a later database restore could bring the deletion back without anyone being told.",
-   "resolution": "Lines wait in memory (bounded), are retried, and deletion_journal_not_writable / deletion_journal_incomplete report the state; risk register and threat model TM-12 controls updated.",
-   "disposition": "fixed"
-  },
-  {
    "id": "TM-15",
-   "evidence": "auth.audit() set an internal flag and logged once when the audit log was not writable; nothing showed it to the operator.",
-   "resolution": "audit_log_not_writable problem, cleared on the next written line or when the configuration no longer names that file.",
+   "evidence": "A cut stream was logged and journaled as a success, so operators and metrics could not see nodes or providers that stop mid-answer, and a managed session stored a cut answer as complete.",
+   "resolution": "Cut streams are errors with a stream_cut journal event and a breaker failure; the managed-turn test in test/selftest_context.py fails against the old code.",
    "disposition": "fixed"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_storage_problems.py; python test/selftest_problems.py",
+   "command": "python test/selftest_stream_truncation.py; python test/selftest_context.py",
    "result": "passed",
-   "evidence": "every new code is raised at its real site and cleared where clearing is implemented; the damaged nodes.json test fails against the old registry.py (no copy, the save overwrote the file)."
+   "evidence": "21 tests: read boundary incl. a broken tunnel stream; generators with and without end markers; router app against a fake Ollama upstream: missing done and a dropped connection give the error event in Ollama, OpenAI, Anthropic and Responses shapes with outcome error and one breaker failure; complete streams end cleanly; Ollama's error line stays one error; cloud cuts before and after the first byte; managed turn not committed. Against the old proxy.py/cloud.py the managed and end-of-stream tests fail and the drop tests hang."
   },
   {
    "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
    "result": "passed",
-   "evidence": "128 workflow commands: only restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; check_adr_index.py passes; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures."
+   "evidence": "128 workflow commands before merging main: only check_adr_index.py (gap ADR-0200, since merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283: the stream, context, storage and problems self-tests, check_adr_index.py, check_control_flow.py, ruff and the config check pass."
   },
   {
    "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
@@ -87,9 +64,8 @@
   }
  ],
  "limitations": [
-  "Waiting deletion-journal lines live in memory only: a restart while the journal is not writable loses them; the problem text says so.",
-  "Problem texts include local file paths; they reach whoever can read /admin/problems or the operator's MQTT broker, as other problem parameters (node names) already do.",
-  "A damaged register stays reported until restart by design (the router cannot tell whether the operator recovered the copy).",
-  "check_adr_index.py passes on this branch (ADR-0200 is the next number); the parallel pull requests depend on this one."
+  "A stream that a server ends with finish_reason but without [DONE] counts as complete (some servers never send [DONE]).",
+  "A cut counts against the node's breaker; a flaky network can take a node out of rotation for the breaker's cool-down, as faults before the first byte already do.",
+  "check_adr_index.py fails on this branch alone until ADR-0200 of the parallel pull request is merged; resolved by merging main after psewar/skirnir#283."
  ]
 }

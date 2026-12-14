@@ -15,7 +15,7 @@ from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "router"))
-from skirnir_router import app, config, managed, nodes, ops, proxy, session_api, state  # noqa: E402
+from skirnir_router import app, cloud, config, managed, nodes, ops, proxy, session_api, state  # noqa: E402
 from skirnir_router.context_config import ContextConfig, parse_context_config  # noqa: E402
 from skirnir_router.context_manager import compose, encoded, estimate, project, tool_delta  # noqa: E402
 from skirnir_router.session_config import SessionConfig  # noqa: E402
@@ -320,6 +320,47 @@ class ManagedHttpTests(ManagedHarness):
                     self.assertGreaterEqual(response.status, 400)
         self.store.finish_turn.assert_not_awaited()
         self.assertGreater(self.store.fail_turn.await_count, 0)
+
+    async def test_cut_stream_from_openai_compatible_node_does_not_commit(self):
+        """ADR-0201: the OpenAI-compatible node's generator used to append a final chunk although the server's SSE stopped
+        without [DONE] or finish_reason, so a managed turn committed the cut answer. Its last item is a cut now."""
+        class Body:
+            status = 200
+
+            def __init__(self, raw):
+                self.raw, self.content = raw, self
+
+            async def iter_any(self):
+                yield self.raw
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        def server(finished):
+            events = [{"choices": [{"index": 0, "delta": {"content": "Synthetic answer"}, "finish_reason": None}]}]
+            if finished:
+                events.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            raw = b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in events) + (b"data: [DONE]\n\n" if finished else b"")
+
+            async def run(node, path, body, model, stream):
+                return await cloud.openai_exchange(lambda req: Body(raw), path, body, model, model, stream, local_server=True)
+            return run
+
+        with patch.object(self.node, "serves_openai", return_value=True), \
+             patch.object(proxy.openai_node, "run", server(finished=False)):
+            data = await (await self.infer(stream=True, eid="cut-openai-node")).text()
+        self.assertIn("ended the stream before its final chunk", data)
+        self.assertNotIn('"done": true', data)
+        self.store.finish_turn.assert_not_awaited()
+        with patch.object(self.node, "serves_openai", return_value=True), \
+             patch.object(proxy.openai_node, "run", server(finished=True)):
+            data = await (await self.infer(stream=True, eid="complete-openai-node")).text()
+        self.assertIn('"done": true', data)
+        self.store.finish_turn.assert_awaited_once()
+        self.store.fail_turn.assert_awaited_once()   # the cut turn's lease, released after its last byte
 
     async def test_database_failure_never_emits_success_terminal(self):
         self.store.finish_turn.side_effect = lambda *args, **kwargs: UNAVAILABLE
