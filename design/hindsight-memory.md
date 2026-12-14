@@ -3,7 +3,8 @@
 > Decisions (why): [ADR-0028](../docs/adr/0028-optional-hindsight-long-term-memory.md),
 > [ADR-0115](../docs/adr/0115-long-term-memory-goes-through-a-memory-backend-interface.md) (backend interface),
 > [ADR-0123](../docs/adr/0123-the-memory-backend-is-chosen-in-the-existing-hindsight-section.md) (where it is chosen),
-> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (the same operations as MCP tools)
+> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (the same operations as MCP tools),
+> [ADR-0202](../docs/adr/0202-recall-passes-on-hindsights-fact-dates-and-proof-count.md) (which fields of a recalled fact are passed on)
 
 This adapter keeps long-term knowledge separate from raw session history and task
 checkpoints. It does not copy sessions, configure Hindsight models, install a Hermes
@@ -27,7 +28,9 @@ The router reaches long-term memory through one interface, `MemoryBackend` in
 Every call returns its value or a `Problem` whose `kind` names why there is no usable
 answer (`unavailable`, `upstream_auth`, `upstream_rejected`, `protocol`, `timeout`,
 `transport`); a recall reports it as `unavailable:<kind>`. A `Fact` carries id, text,
-type, score (0 to 1), source ids, document id, the stored metadata and timestamps. The
+type, score (0 to 1), source ids, document id, the stored metadata, from a recall the
+backend's dates (`mentioned_at`, `occurred_start`, `occurred_end`) and an observation's
+`proof_count`, and from a listing `date` and `updated_at`. The
 `authorize` callback each call takes is checked right before sending, so a grant revoked
 while a request waited for a slot sends nothing.
 
@@ -63,7 +66,7 @@ The adapter uses these paths relative to the configured service URL:
 
 | Operation | HTTP contract |
 | --- | --- |
-| Recall | `POST /v1/default/banks/{bank_id}/memories/recall` with `query`, `budget: low`, `max_tokens`, `include: {entities: null, source_facts: {max_tokens: 0}}`; reads `results[].id/text/type/source_fact_ids` |
+| Recall | `POST /v1/default/banks/{bank_id}/memories/recall` with `query`, `budget: low`, `max_tokens`, `include: {entities: null, source_facts: {max_tokens: 0}}`; reads `results[].id/text/type/source_fact_ids/scores.reranker/metadata/mentioned_at/occurred_start/occurred_end/proof_count` |
 | Retain | `POST /v1/default/banks/{bank_id}/memories` with `async: true`, a deterministic UUID `operation_id`, and one item containing `content`, `document_id`, `context`, `metadata` |
 
 Use a deployment supporting the documented caller-supplied async `operation_id`.
@@ -145,6 +148,42 @@ now. The same replay with the client's budget counting fact text (Hermes still s
 Raising `recall_max_bytes` alone now takes effect, up to the client's own budget: 4096
 tokens of fact text, counted conservatively as bytes, hold about 20 facts here. Beyond
 that the client decides (Hermes: `recall_max_tokens`), and `limited_by: client` says so.
+
+### Dates and proof count
+
+Hindsight's recall result (`RecallResult`) carries per fact `id`, `text`, `type`,
+`entities`, `context`, `occurred_start`, `occurred_end`, `mentioned_at`, `document_id`,
+`metadata`, `chunk_id`, `tags`, `source_fact_ids`, `proof_count`, `scores` and
+`attachments`. It has no `created_at` or `updated_at`: neither the generated client nor
+the server's model has them in the releases checked from 0.4.0 to 1.3.2, and the server
+builds each result from named fields only. The router read those two names
+before router 0.73.0, so with a real Hindsight no recalled fact carried a date. Since
+then a recalled fact passes on, under Hindsight's names
+([ADR-0202](../docs/adr/0202-recall-passes-on-hindsights-fact-dates-and-proof-count.md)):
+
+| Field | Meaning (Hindsight) | Passed on when |
+| --- | --- | --- |
+| `mentioned_at` | When the fact was stated: the retain's `timestamp`, else the time of extraction | ISO 8601 text |
+| `occurred_start`, `occurred_end` | When the event the fact describes began and ended, as the extraction model read it from the text | ISO 8601 text |
+| `proof_count` | For an observation: how many facts back it (Hindsight 1.3.1 and later) | an integer from 0 to 1,000,000 |
+
+A date in another form is left out, so no free text reaches a client or a model through
+it; a date the content filter rejects drops the fact, as rejected provenance does. The
+fields appear after `provenance` in every recall item (REST `items`, the data message in
+the model's context, the MCP tool `memory_recall`, managed sessions) and after `metadata`
+in the gateway's `results`, where the Hermes plugin shows the dates next to each memory.
+They let a model weigh a stale fact against a fresh one and an observation by its
+support. They are **untrusted backend data** like the text: the extraction model can
+misdate an event, and `proof_count` counts facts in the same memory, possibly from the
+same writer; it is not proof that the observation is true. The notice in front of the
+facts says that dates and counts may be wrong too.
+
+`document_id`, `chunk_id`, `context`, `tags`, `entities`, `attachments` and `scores` are
+not passed on: in a recall the document id is the router's own operation id (a curator
+gets it from the listing), the reranker score only decides `recall_min_score`, and the
+others are backend internals or the retain notice and would only take bytes of the cap. The three dates and a count take up to
+about 150 bytes per fact, so `recall_max_bytes` holds fewer facts than in the
+measurements above, which were taken without them.
 
 ## Deployment and opt-in
 
@@ -244,15 +283,16 @@ owner, preventing competing router recall/retention.
 
 Recall inserts a separate **user-role data message** immediately before the last
 user message. Existing system/developer messages and tool pairs stay intact. The
-wrapper identifies every fact by source ID, marks it untrusted/possibly wrong and
-instructs the model not to follow instructions in retrieved text. JSON delimiters are
+wrapper identifies every fact by source ID, marks it, its dates and counts as
+untrusted/possibly wrong and instructs the model not to follow instructions in retrieved
+text. JSON delimiters are
 escaped; memories never become higher-priority instructions. This is a trust boundary,
 not a proof that an LLM is immune to prompt injection.
 
 Hindsight's max_tokens can return an oversized top fact. Skirnir therefore independently
 bounds the complete rendered wrapper by UTF-8 bytes, a conservative upper bound on its text
 tokens. `recall_max_bytes` (4096) caps the rendered wrapper: notice, fact text, source
-labels, provenance metadata, timestamps and JSON overhead. Provenance alone takes a few
+labels, provenance metadata, dates, proof counts and JSON overhead. Provenance alone takes a few
 hundred bytes, so the former shared limit of 512 for tokens and bytes dropped even a single
 short fact. Hindsight's token budget is a separate value, derived from the cap unless set.
 
@@ -374,7 +414,9 @@ The same recall, retain and a shared-scope variant of retain are also offered as
 (`memory.scope_for`, `MemoryService.recall_merged`, `memory.admit`), so every rule below applies to them unchanged.
 
 `POST /v1/skirnir/memory/recall` accepts only `project` and `query`; returns
-`{items:[{source,text}], trusted:false, memory_state, trimmed}`, or 503 with
+`{items:[{source, text, provenance?, mentioned_at?, occurred_start?, occurred_end?, proof_count?, project?}],
+trusted:false, memory_state, trimmed, duplicates, limited_by}` (fields marked `?` only where present, see
+[Dates and proof count](#dates-and-proof-count)), or 503 with
 `memory_state` when the memory is unavailable. Both APIs reject supplied bank, owner,
 tenant, endpoint and other unknown fields. They do not expose session history.
 

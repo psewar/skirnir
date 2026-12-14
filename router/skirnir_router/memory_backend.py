@@ -46,8 +46,12 @@ class Fact:
     sources: tuple = ()              # ids of the facts an observation was derived from (recall: only if all are text)
     document_id: str | None = None   # the retained document (= router operation id) the unit was extracted from
     metadata: dict | None = None     # metadata stored with the retain (the router's provenance record)
-    created_at: str | None = None
-    updated_at: str | None = None
+    # Recall (ADR-0202): dates as the backend reports them (ISO 8601 text) and its count for an observation.
+    mentioned_at: str | None = None    # when the fact was stated (Hindsight: the retain's timestamp, else its time)
+    occurred_start: str | None = None  # when the event the fact describes began, as the backend extracted it
+    occurred_end: str | None = None    # when that event ended
+    proof_count: int | None = None     # how many facts back an observation, as the backend counts them; not proof
+    updated_at: str | None = None    # write watermark of the unit (listing)
     date: str | None = None          # event date the backend assigned (listing)
 
 

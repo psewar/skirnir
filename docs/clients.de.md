@@ -336,7 +336,7 @@ Identität allein über die Quelladresse erreicht das Gedächtnis nie.
 
 | Werkzeug | Argumente | Was es tut |
 |---|---|---|
-| `memory_recall` | `query`, `project` (optional bei einem lesbaren Projekt oder einem `default_project`) | Recall wie `POST /v1/skirnir/memory/recall`, samt `recall_with` und demselben Byte-Budget. Eine erste Textzeile nennt den Zustand (`memory_state`, Fakten, `trimmed`, `limited_by`), eine zweite die Fakten hinter dem Hinweis auf nicht vertrauenswürdige Daten. |
+| `memory_recall` | `query`, `project` (optional bei einem lesbaren Projekt oder einem `default_project`) | Recall wie `POST /v1/skirnir/memory/recall`, samt `recall_with` und demselben Byte-Budget. Eine erste Textzeile nennt den Zustand (`memory_state`, Fakten, `trimmed`, `limited_by`), eine zweite die Fakten hinter dem Hinweis auf nicht vertrauenswürdige Daten: Quelle, Text, Herkunft und, wo das Gedächtnis sie hat, `mentioned_at`, `occurred_start`, `occurred_end` und bei einer Beobachtung `proof_count` (ADR-0202; eine Zählung des Gedächtnisses, kein Beweis). |
 | `memory_retain` | `content`, `project` (optional bei einem) | Speichert einen Fakt in einem **privaten** Projekt, das der Client schreiben darf. |
 | `memory_share` | `content`, `project` (optional bei einem) | Schlägt eine verallgemeinerte Lehre für einen **gemeinsamen Scope** vor, der den Client als Schreiber nennt. Seine Beschreibung verlangt vom Modell, keine Person, keinen Host, keine Adresse und nichts Privates zu nennen, und sagt je Projekt, ob ein Prüfer freigibt. |
 | `skill_list` | `project` (optional bei einem), `offset` | Listet die **freigegebenen** Skills eines Skills-Projekts: Name, Beschreibung, Version, Vorschlagender und Freigebender, ohne Text. |
