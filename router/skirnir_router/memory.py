@@ -40,6 +40,16 @@ PREPARE_PUBLIC = {400: "invalid memory request", 401: UNAUTHENTICATED.message, 4
                   503: "memory unavailable"}
 
 
+# JSON allows the escape \ud800; Python decodes it to a lone surrogate, which str.encode() refuses. Text from a client is
+# refused when it carries one (retention content, list queries); sizes are counted with surrogatepass, which writes such a
+# character as 3 bytes instead of raising, so a lenient backend or model answer cannot turn into a server error (0.64.3).
+SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def utf8_len(text):
+    return len(text.encode("utf-8", "surrogatepass"))
+
+
 @dataclass(frozen=True)
 class Scope:
     principal: str
@@ -293,7 +303,7 @@ class MemoryService:
         if not isinstance(query, str) or not query.strip():
             return invalid("memory query must be a nonempty string")
         # No conversation dumps or oversized query bodies; even no-network filtering is explicit.
-        query = query.encode("utf-8")[:self.cfg.max_query_bytes].decode("utf-8", "ignore")
+        query = query.encode("utf-8", "replace")[:self.cfg.max_query_bytes].decode("utf-8", "ignore")   # a lone surrogate becomes ?
         private = scope.private_addresses
         if rejected_content(query, self.cfg, private_addresses=private):
             count("recall", "filtered")
@@ -343,11 +353,11 @@ class MemoryService:
             if source in shown or (twin is not None and twin in shown):
                 duplicates += 1
                 continue
-            size = len(content.encode())
+            size = utf8_len(content)
             if text_budget is not None and text_bytes + size > text_budget:
                 trimmed, by_client = trimmed + 1, True   # a shorter later fact may still fit, so keep looking
                 continue
-            if len(packed([*items, candidate]).encode()) > self.cfg.recall_max_bytes:
+            if utf8_len(packed([*items, candidate])) > self.cfg.recall_max_bytes:
                 trimmed, by_bytes = trimmed + 1, True
                 continue
             items.append(candidate)
@@ -397,11 +407,11 @@ class MemoryService:
                 if c["text"] in shown:   # the same statement in two banks says it once
                     duplicates += 1
                     continue
-                size = len(c["text"].encode())
+                size = utf8_len(c["text"])
                 if text_budget is not None and text_bytes + size > text_budget:
                     trimmed, by_client = trimmed + 1, True
                     continue
-                if len(packed([*items, c]).encode()) > self.cfg.recall_max_bytes:
+                if utf8_len(packed([*items, c])) > self.cfg.recall_max_bytes:
                     trimmed, by_bytes = trimmed + 1, True
                     continue
                 items.append(c)
@@ -418,8 +428,10 @@ class MemoryService:
             return checked
         if not self.cfg.retention_enabled or not self.current(scope, write=True):
             return RETENTION_OFF
-        if not isinstance(content, str) or not content.strip() or len(content.encode()) > self.cfg.max_content_bytes:
+        if not isinstance(content, str) or not content.strip() or utf8_len(content) > self.cfg.max_content_bytes:
             return invalid("retention content is empty or too large")
+        if SURROGATE.search(content):
+            return invalid("retention content must be valid Unicode text")
         if rejected_content(content, self.cfg, private_addresses=scope.private_addresses):
             return FILTERED
         return self.operation(scope, event_id)
@@ -439,8 +451,10 @@ class MemoryService:
         """Operation UUID queued (or already queued), or a Problem."""
         if not self.cfg.retention_enabled or not self.current(scope, write=True):
             return RETENTION_OFF
-        if not isinstance(content, str) or not content.strip() or len(content.encode()) > self.cfg.max_content_bytes:
+        if not isinstance(content, str) or not content.strip() or utf8_len(content) > self.cfg.max_content_bytes:
             return invalid("retention content is empty or too large")
+        if SURROGATE.search(content):
+            return invalid("retention content must be valid Unicode text")
         if rejected_content(content, self.cfg, private_addresses=scope.private_addresses):
             count("retain", "filtered")
             return FILTERED
@@ -653,7 +667,8 @@ async def _list_result(request, service):
     limit, offset = data.get("limit", 20), data.get("offset", 0)
     if kind not in (None, *LIST_TYPES):
         return invalid("list type must be world, experience or observation")
-    if query is not None and (not isinstance(query, str) or not query.strip() or len(query.encode()) > service.cfg.max_query_bytes):
+    if query is not None and (not isinstance(query, str) or not query.strip() or utf8_len(query) > service.cfg.max_query_bytes
+                          or SURROGATE.search(query)):
         return invalid("list query must be a short nonempty string")
     if type(limit) is not int or not 1 <= limit <= LIST_LIMIT or type(offset) is not int or offset < 0:
         return invalid(f"list limit must be 1..{LIST_LIMIT} and offset at least 0")
@@ -796,7 +811,7 @@ class Capture:
         if not isinstance(content, str):
             self.invalid = True
             return
-        self.size += len(content.encode())
+        self.size += utf8_len(content)
         if self.size > self.service.cfg.max_content_bytes:
             self.parts.clear()
             self.invalid = True

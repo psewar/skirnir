@@ -65,9 +65,15 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   #                                             #   upstream dann z. B. http://127.0.0.1:8080, Modelle kommen aus /v1/models,
   #                                             #   der Router schickt Chats als /v1/chat/completions. Den Server als Kind
   #                                             #   (children) eintragen und das Ollama-Kind abschalten: beide brauchen die GPU.
-  # upstream_child: strata                      # nur mit upstream_api: openai - das Kind, das den Server betreibt. Dann haelt
-  #                                             #   der Router ihn an, wenn der Knoten busy wird (Spiel), und startet ihn
-  #                                             #   wieder, wenn er frei ist oder eine Anfrage das Modell braucht.
+  #                                             # llama-server (0.44.0, ADR-0187) = llama.cpp im Router-Modus (ohne -m
+  #                                             #   gestartet, z. B. mit --models-dir): wie openai, dazu laedt und entlaedt
+  #                                             #   der Router einzelne Modelle (der Agent leitet nur POST /models/load und
+  #                                             #   /models/unload weiter). Ein busy Knoten behaelt seine busy_ok-Modelle.
+  # upstream_child: strata                      # nur mit upstream_api: openai oder llama-server - das Kind, das den Server
+  #                                             #   betreibt. Dann haelt der Router ihn an, wenn der Knoten busy wird (Spiel),
+  #                                             #   und startet ihn wieder, wenn er frei ist oder eine Anfrage das Modell
+  #                                             #   braucht. Einen llama-server im Router-Modus haelt er nicht an, er
+  #                                             #   entlaedt dessen grosse Modelle einzeln.
   # upstream_profile:                           # 0.40.0 (ADR-0172), nur mit upstream_child: welche Konfiguration der Server
   #                                             #   hat, im Heartbeat; der Router zeigt sie je Knoten und als Header
   #                                             #   X-Skirnir-Upstream-Profile an dessen Antworten. Ohne Block nichts; {} = nur Digest

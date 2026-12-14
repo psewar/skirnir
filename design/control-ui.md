@@ -5,7 +5,8 @@
 > [ADR-0164](../docs/adr/0164-the-control-ui-builds-its-markup-from-dom-nodes.md) (markup from DOM nodes, TM-03),
 > [ADR-0165](../docs/adr/0165-the-control-ui-saves-configuration-changes-from-one-bar.md) (one save bar, confirmation
 > in the page), [ADR-0178](../docs/adr/0178-the-client-list-is-a-table-and-a-client-is-edited-in-its-view.md) (client
-> table, client view). Earlier and still valid: [ADR-0128](../docs/adr/0128-the-control-ui-runs-no-inline-script.md) and
+> table, client view), [ADR-0186](../docs/adr/0186-the-node-role-and-model-lists-are-tables-and-an-object-is-edited-in-its-view.md)
+> (node, role and model tables, their views). Earlier and still valid: [ADR-0128](../docs/adr/0128-the-control-ui-runs-no-inline-script.md) and
 > [ADR-0130](../docs/adr/0130-the-control-ui-uses-no-inline-style.md) (no inline script or style),
 > [ADR-0153](../docs/adr/0153-the-router-can-run-behind-a-reverse-proxy-on-one-loopback-port.md) and
 > [ADR-0157](../docs/adr/0157-the-router-can-run-under-a-base-path-behind-a-proxy.md) (proxy prefix and base path).
@@ -128,6 +129,15 @@ and build details (→ *System*), anything editable.
 
 ## Detail views
 
+Every list of objects is a table that only shows, one row per object, and every object has its own view where it is
+edited and acted on (ADR-0178 for clients, ADR-0186 for nodes, roles and models). The tables share one markup
+(`ctable`, a `data-label` per cell), so at phone width each row becomes label: value lines.
+
+* **Nodes** (`#nodes`): agents waiting for approval as cards (each needs an action), then a table with one row per node
+  in the order of its name: node (name, state, flags, GPU name, busy reason), GPU & VRAM (utilisation, VRAM bar, free of
+  total, foreign use), loaded models (memory, any part in system RAM), requests (running of limit, waiting) and agent
+  (version, connected, pending update). An offline node, an open breaker or a GPU guard problem marks the start of the
+  row. Revoked agents below. The name links to the node's view.
 * **Node** (`#node/<name>`): status with busy reason, breaker, GPU guard, quiet, sleep; loaded models with memory and RAM
   spill (a model partly in system RAM also shows its VRAM/RAM split from `loaded_memory`, ADR-0161); the Ollama child's
   settings (`ollama_env`, ADR-0162) and the notes on them (`posture`), as text; the declared profile of an
@@ -138,8 +148,13 @@ and build details (→ *System*), anything editable.
   are all shown. Links: decisions for this node (`#decisions?q=<name>`).
 * **Updates** (`#updates`): staged agent version (files, signature, rollout, canary), latest Ollama release (window,
   canary, check now, held rollout with the models that spilled), and per node the versions, update state and button.
-* **Roles** (`#roles`, `#role/<name>` opens the roles editor scrolled to that role and marks it); the hint that clients
-  see each role as `<role>:latest` sits in the section's intro. **Try it** (`#try`) keeps role or model, num_ctx,
+* **Roles** (`#roles`): a table with one row per role: role (● for unsaved changes), tiers in order (model, context,
+  busy_ok, the reach marks ☁ ↻ ✕), ready now (the first tier that can be served now, else "after switching" or "no
+  node"), priority, warm first, experiments (canary, shadow); below it the form for a new role and the switch that offers
+  concrete model names. The hint that clients see each role as `<role>:latest` sits in the section's intro.
+* **A role** (`#role/<name>`): its tier editor (models, context, busy_ok, order, warm first, priority, canary, shadow) and
+  a link to its decisions; edits feed the save bar. A new role opens its view, a deleted one returns to the list.
+* **Try it** (`#try`) keeps role or model, num_ctx,
   execution, data class, priority, think, and the load test below it.
 * **Clients** (`#clients`): the form for a new client and a table with one row per client to compare them (ADR-0178):
   client (name, source, note, ● for unsaved changes), identity, roles (model grant, temporary grant ⏳), data class,
@@ -150,8 +165,12 @@ and build details (→ *System*), anything editable.
 * **A client** (`#client/<name>`): a new secret once, identity, note, requests, last seen, temporary grant, renew the
   secret, delete (clients created in the UI), decisions for this client (`#decisions?q=<name>`), and its settings as
   editable rows that feed the save bar. A router-internal client has no settings.
-* **Models** (`#models`, `#model/<name>`): the same list and editors as before, the addressed entry scrolled into
-  view and marked.
+* **Models** (`#models`): a table with one row per model: model (● for unsaved changes, a running measurement),
+  weights, context cost, VRAM need at 8k/32k/64k (the price for a cloud model), source, speed per node, capabilities,
+  nodes, roles (and which tier); below it the form for a new cloud model.
+* **A model** (`#model/<name>`): where it runs and is loaded, the roles and tiers that name it, capabilities, speed per
+  node, a link to its decisions; a local model with its VRAM need, *Measure* and *Benchmark*; a cloud model with its
+  provider, the price and context editors (feeding the save bar) and the removal of a model added in the UI.
 * **Problems** (`#problems`, `#problem/<code>`): every active problem with severity, code, message and links to where one
   acts: the node, the role, the provider, the update view.
 * **Decisions** (`#decisions?q=<text>&events=1`): the log with scope, text filter and events-only; the filter is part of

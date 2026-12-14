@@ -28,8 +28,8 @@ type MQTTModule struct {
 	sup           *Supervisor
 	guard         *Guard // GPU-Schutz (guard.go), nil in Tests/Verben
 	http          *http.Client
-	// OpenAI-compatible upstream (tunnel.upstream_api: openai, 0.22.0): the Ollama entities come from the watcher's
-	// report instead of /api/ps and /api/show, which such a server does not have. nil = Ollama upstream.
+	// OpenAI-compatible upstream (tunnel.upstream_api: openai, 0.22.0, or llama-server, 0.44.0): the Ollama entities come
+	// from the watcher's report instead of /api/ps and /api/show, which such a server does not have. nil = Ollama upstream.
 	upstream      *OllamaWatcher
 	upstreamChild string // tunnel.upstream_child: whose GPU memory the vram entity shows
 	// childEntities (0.43.0, ADR-0183): one binary_sensor per child with children[].ha_entity, ON while it runs healthy.

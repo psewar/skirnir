@@ -139,7 +139,7 @@ func newOllamaUpdater(cfg OllamaUpdateCfg, specs []ChildSpec, tun TunnelCfg, sup
 	case fb != nil:
 		pick = func(sp ChildSpec) bool { return sp.Name == fb.Child && sp.on() && isOllamaExe(sp.Cmd) }
 		role, u.upstream = ollamaRoleStandby, fb.Upstream
-	case tun.UpstreamAPI == upstreamOpenAI:
+	case openAICompatible(tun.UpstreamAPI):
 		pick = func(ChildSpec) bool { return false }
 	}
 	u.trusted = func() bool { return false }
@@ -151,7 +151,7 @@ func newOllamaUpdater(cfg OllamaUpdateCfg, specs []ChildSpec, tun TunnelCfg, sup
 		}
 	}
 	u.noChild = unmanagedNotAChild
-	if tun.UpstreamAPI == upstreamOpenAI && tun.UpstreamFallback == nil {
+	if openAICompatible(tun.UpstreamAPI) && tun.UpstreamFallback == nil {
 		u.noChild = unmanagedNoOllama
 	}
 	upstream := u.upstream

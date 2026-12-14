@@ -34,8 +34,10 @@ type Facts struct {
 	// OllamaUnmanagedReason (0.38.0, ADR-0158): with ollama_managed false, why - not_a_child, no_ollama, update_disabled,
 	// unsupported_platform (ollamaupdate.go). Absent while managed.
 	OllamaUnmanagedReason string `json:"ollama_unmanaged_reason,omitempty"`
-	// UpstreamAPI: "openai" when the upstream is an OpenAI-compatible server (tunnel.upstream_api); left out for Ollama, so
-	// a router that does not know the field sees the same facts as before.
+	// UpstreamAPI: "openai" when the upstream is an OpenAI-compatible server (tunnel.upstream_api openai or llama-server);
+	// left out for Ollama, so a router that does not know the field sees the same facts as before. It names the chat API:
+	// a llama-server is reported as "openai" too, so every router sends it chat in OpenAI form; whether it loads and
+	// unloads single models is the OLLAMA frame's model_load_api, observed while it answers (ADR-0187).
 	UpstreamAPI string `json:"upstream_api,omitempty"`
 	// UpstreamRelease: the agent can stop and restart its OpenAI-compatible upstream on the router's order
 	// (tunnel.upstream_child, upstream_hold.go), so the router may free the GPU for a game.
@@ -59,8 +61,8 @@ func collectFacts(ctx context.Context, routerURL, upstream, api string, gpu *GPU
 		}
 	}
 	f.MAC, f.LocalIP = routeInterface(routerURL)
-	if api == upstreamOpenAI {
-		f.UpstreamAPI = upstreamOpenAI // no Ollama, so no /api/version to ask
+	if openAICompatible(api) {
+		f.UpstreamAPI = upstreamOpenAI // the chat API (also for llama-server); no Ollama, so no /api/version to ask
 		return f
 	}
 	f.OllamaVersion = ollamaVersion(ctx, upstream)

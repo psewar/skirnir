@@ -112,9 +112,26 @@ class PostureTests(unittest.TestCase):
         del raw["router"]["control_tls"]
         raw["router"]["api_tls"] = False
         cases.append((raw, "control_without_tls", "high"))
+        speech = {"kind": "tts", "engine": "zonos3", "nodes": ["gpu-a"], "listen": "0.0.0.0:10200",
+                  "allow": ["192.0.2.10/32"], "tts": {"voice": "Voice-A"}}
+        raw = clean_raw()
+        raw["router"]["services"] = {"tts": speech}
+        cases.append((raw, "speech_listener_on_network", "info"))
+        raw = clean_raw()
+        raw["router"]["services"] = {"tts": {**speech, "allow": ["192.0.2.10/32", "0.0.0.0/0"]}}
+        cases.append((raw, "speech_allow_broad", "medium"))
         for raw, code, severity in cases:
             with self.subTest(code=code):
                 self.assertEqual(codes(load(raw)).get(code), severity)
+
+    def test_a_loopback_speech_listener_is_fine(self):
+        raw = clean_raw()
+        raw["router"]["services"] = {"tts": {"kind": "tts", "engine": "zonos3", "nodes": ["gpu-a"],
+                                             "listen": "127.0.0.1:10200", "allow": ["0.0.0.0/0"],
+                                             "tts": {"voice": "Voice-A"}}}
+        found = codes(load(raw))
+        self.assertNotIn("speech_allow_broad", found)
+        self.assertNotIn("speech_listener_on_network", found)
 
     def test_loopback_and_https_nodes_are_fine(self):
         raw = clean_raw()
