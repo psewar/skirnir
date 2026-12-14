@@ -381,3 +381,9 @@ Der Agent lehnt eine Konfiguration mit einem Schlüssel auf oberster Ebene ab, d
 früheren Version entfernter Block), und nennt den Schlüssel. `skirnir-agent check-config` zeigt das vor einem Neustart; ein
 Selbst-Update endet dann als fehlgeschlagener Auftrag, und die alte Binary läuft weiter (Agent 0.28.0,
 [ADR-0051](adr/0051-agent-rejects-unknown-top-level-configuration-keys.md)).
+
+[agent/config.example.yaml](../agent/config.example.yaml) nennt jeden Schlüssel, den der Agent liest. Ein Schlüssel, den
+das Beispiel nicht setzt, steht als auskommentierte Zeile mit seiner Vorgabe und seiner Wirkung da (`# key: value   # ...`),
+im Block, zu dem er gehört. Die Tests des Agenten prüfen das (`agent/config_example_test.go`, Teil von `go test ./...` in
+der CI, [ADR-0206](adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md)); bewusst lassen
+sie keinen Schlüssel aus.

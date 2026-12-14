@@ -80,6 +80,14 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   #                                             #   und startet ihn wieder, wenn er frei ist oder eine Anfrage das Modell
   #                                             #   braucht. Einen llama-server im Router-Modus haelt er nicht an, er
   #                                             #   entlaedt dessen grosse Modelle einzeln.
+  # upstream_fallback:                          # 0.23.0, only with upstream_child: an Ollama child that serves while the
+  #                                             #   upstream is held (a game), so the small busy_ok models keep running
+  #                                             #   (docs/reference.md, OpenAI-compatible node)
+  #   child: ollama                             #   children[].name of an enabled Ollama child, not upstream_child itself;
+  #                                             #   the agent keeps it stopped while the upstream runs
+  #   upstream: http://127.0.0.1:11434          #   its loopback URL (default); only 127.0.0.1 or [::1]
+  #   max_ram_percent: 90                       #   0.26.0: start the held upstream only if the RAM in use plus its
+  #                                             #   measured need stays at or below this share; 50 to 99, 0 = no check
   # upstream_profile:                           # 0.40.0 (ADR-0172), nur mit upstream_child: welche Konfiguration der Server
   #                                             #   hat, im Heartbeat; der Router zeigt sie je Knoten und als Header
   #                                             #   X-Skirnir-Upstream-Profile an dessen Antworten. Ohne Block nichts; {} = nur Digest
@@ -139,20 +147,34 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #   allow_downgrade: false                    # aeltere Version oder Vorabversion nur mit true (bewusstes Zurueckgehen, ADR-0073);
 #                                             #   ebenso, wenn der Agent die installierte Version nicht kennt (0.44.2, ADR-0193)
 
-# gpu_guard:                                    # GPU-Schutz (12V-2x6-Stecker): Power-Limit 80 % des Standards, Stufe 2 bei
-#   enabled: false                              #   Dauer-Vollast, Spannungs-/Temperaturwarnung. Standard AN; false = abgewaehlt
-#   power_limit_pct: 80                         #   (zaehlt als Problem in HA). Alle Schluessel: agent/README.md, Abschnitt GPU-Schutz
+# gpu_guard:                                    # GPU guard (12V-2x6 connector), on by default; every key is optional, a
+#                                               #   missing value is the default (agent/README.md, section GPU-Schutz)
+#   enabled: true                               #   false = deselected: no limit, counts as a problem in HA and the router
+#   power_limit_pct: 80                         #   sustained limit in % of the card's standard limit
+#   power_limit_w: 0                            #   or absolute in W, takes precedence over power_limit_pct (0 = use the %);
+#                                               #   every target is clamped to [minimum, standard limit], never above it
+#   reapply_s: 30                               #   the limit is volatile (driver restart): checked and set again this often
+#   high_load_pct: 90                           #   high load = power at or above this % of the active limit ...
+#   high_load_s: 600                            #   ... for this long -> stage 2 (state high_load from half of it on)
+#   high_load_gap_s: 15                         #   dips below the threshold up to this long do not interrupt the count
+#   stage2_pct: 70                              #   limit in stage 2, in % of the standard limit ...
+#   recovery_s: 300                             #   ... held this long, then back to the sustained limit
+#   voltage_warn_v: 11.6                        #   warn when the 16-pin voltage under load is below this (needs GPU-Z) ...
+#   voltage_drop_v: 0.35                        #   ... or more than this below the learned idle reference ...
+#   voltage_hold_s: 30                          #   ... for this long
+#   voltage_load_w: 300                         #   the voltage counts only above this 16-pin power
+#   mem_temp_warn_c: 95                         #   warn at this memory temperature (degrees C) ...
+#   hotspot_warn_c: 100                         #   ... or at this hot spot temperature
 
 # identity:
 #   dir: /var/lib/skirnir-agent           # Linux; Windows-Standard: C:\ProgramData\skirnir-agent\identity
 # logging:
 #   dir: /var/log/skirnir-agent           # Linux; Windows-Standard: C:\ProgramData\skirnir-agent\logs
-# health:
-#   listen: 127.0.0.1:10398                     # /health fuer 'status'; POST /restart-child braucht X-Agent-Token (control.token neben der Config)
-# logging:
 #   max_size_mb: 5                              # Rotation je Logdatei (agent.log, <kind>.log), max_backups Dateien
 #   max_backups: 10
 #   debug: false
+# health:
+#   listen: 127.0.0.1:10398                     # /health fuer 'status'; POST /restart-child braucht X-Agent-Token (control.token neben der Config)
 
 # mqtt:                                         # kommt nach der Freigabe vom Router; lokal nur zum Ueberschreiben:
 #   enabled: false                              #   ... oder um das HA-Geraet fuer diesen Rechner abzuschalten
@@ -162,12 +184,17 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #   username: ...
 #   password: ...
 #   password_secret: MQTT_PASSWORD              #   statt password: Schluesselname im Secret-Store (Block secret_store unten)
-#   device_id: mein_rechner                     #   HA-Geraet (Standard: Knotenname mit _), device_name, manufacturer, model
+#   device_id: mein_rechner                     #   HA-Geraet (Standard: Knotenname mit _)
+#   device_name: mein-rechner                   #   display name of the HA device (default: the node name)
+#   manufacturer: skirnir-router                #   manufacturer shown for the HA device (default)
+#   model: GPU-Knoten                           #   model shown for the HA device (default; GPU node with entity_language: en)
 #   discovery_prefix: homeassistant             #   ab hier knotenlokal: nur aus dieser Datei, nie vom Router (0.44.1, ADR-0190)
 #   interval_s: 30                              #   Meldeintervall des HA-Geraets, 1 bis 3600 s
 #   ollama_url: http://127.0.0.1:11434          #   fuer die Modell-Entitaeten (http(s)-URL mit Host)
 #   alias_model: assist:latest                  #   optional: Alias-Modell, das der Knoten fuehrt -> zwei HA-Entitaeten (Basismodell, strukturfaehig)
-#   stt_child: stt                              #   welches Kind der STT-Server ist (Entitaet), stt_fallback_port: 10300
+#   stt_child: stt                              #   welches Kind der STT-Server ist (Entitaet)
+#   stt_fallback_port: 10300                    #   with that child configured, the STT entity is also ON while this port
+#                                               #   accepts connections (an STT server started outside the agent)
 #   entity_language: en                         #   Sprache der HA-Anzeigenamen: de (Standard, wie bisher) oder en; unique_id
 #                                               #   und Entitaets-ID bleiben (0.36.0, ADR-0103). Nur lokal, nicht provisioniert
 # secret_store:                                 # nur mit mqtt.password_secret: Universal-Auth-API (Client-ID/-Secret -> Token)

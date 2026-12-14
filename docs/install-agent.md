@@ -366,3 +366,9 @@ Every verb takes `--config <path>` (default `C:\ProgramData\skirnir-agent\config
 The agent refuses a configuration with a top-level key it does not read (a misspelt block, or one retired in an earlier
 version) and names the key. `skirnir-agent check-config` shows this before a restart; a self-update then ends as a failed order
 and the old binary keeps running (agent 0.28.0, [ADR-0051](adr/0051-agent-rejects-unknown-top-level-configuration-keys.md)).
+
+[agent/config.example.yaml](../agent/config.example.yaml) names every key the agent reads. A key the example does not
+set is a commented line with its default and what it does (`# key: value   # ...`), in the block where it belongs. The
+agent's tests check this (`agent/config_example_test.go`, part of `go test ./...` in CI,
+[ADR-0206](adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md)); no key is left out on
+purpose.

@@ -1,5 +1,21 @@
 # Changelog
 
+## The agent's example configuration names every key (unreleased; router and agent unchanged)
+
+- `agent/config.example.yaml` now names all 108 keys the agent reads (ADR-0206, proposed; extends ADR-0203 to the
+  agent). The 20 that were missing are commented lines with their default and effect, in their block: the GPU guard's
+  `power_limit_w`, `reapply_s`, `high_load_pct`, `high_load_s`, `high_load_gap_s`, `stage2_pct`, `recovery_s`,
+  `voltage_warn_v`, `voltage_drop_v`, `voltage_hold_s`, `voltage_load_w`, `mem_temp_warn_c` and `hotspot_warn_c`;
+  `tunnel.upstream_fallback` with `child`, `upstream` and `max_ram_percent`; `mqtt.device_name`, `manufacturer`, `model`
+  and `stt_fallback_port`. `gpu_guard.enabled` is shown with its default `true`, and the two commented `logging:` blocks
+  are one. Only comments change: the parsed example, and so what a node does, is identical.
+- New test `agent/config_example_test.go` (runs in `go test ./...` on Linux and Windows): it walks the agent's `Config`
+  by reflection with yaml.v3's naming rules and fails, naming the missing paths, until every key appears in the example
+  as a real key or as a commented line at the right nesting. Runtime state and reported facts stay out by structure
+  (unexported fields, types `Config` does not contain); types with their own `UnmarshalYAML` are listed with how they
+  decode; the walk is checked against yaml.v3 itself. No exemptions. AGENTS.md and the agent installation guide (EN/DE)
+  name the test.
+
 ## Signed Hindsight image in the live memory smoke (unreleased; router and agent unchanged)
 
 - The manual workflow *Opt-in real Hindsight memory smoke* accepts Hindsight's documented image name
