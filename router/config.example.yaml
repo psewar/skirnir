@@ -292,6 +292,8 @@ router:
     enabled: true                #   ANTHROPIC_BASE_URL=https://router.example.net:11434, Modell = Rolle wie code:latest)
     keepalive_s: 15              # SSE-Ping, solange der Knoten noch am Prompt rechnet (Prefill bei großem Kontext bis Minuten)
     think: auto                  # auto = wie der Client es verlangt (Claude Code: jeder Zug adaptiv), on/off = fest
+  responses:                     # OpenAI-Responses-API: POST /v1/responses, zustandslos (Codex CLI: wire_api = "responses",
+    enabled: false               #   base_url https://router.example.net:11434/v1); aus, bis gewollt; wirkt beim Start (ADR-0189)
   wol:                           # Wecken auf Anfrage (Knoten mit wol: true); Warten/Abkuehlen gilt fuer jeden Wecker,
                                  # broadcast_addresses nur fuer den eingebauten Wecker wol (Magic Packet)
     wait_up_s: 90

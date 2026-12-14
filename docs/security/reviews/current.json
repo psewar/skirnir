@@ -2,15 +2,16 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "89c098864b1318d3a2b1dc3b470a99873e9c71ec",
-  "change_digest": "85137f095a9141db943c272c238ea80eae57dd7e6f6ed56172e594c5419583b6",
+  "base_sha": "5a53adfcd68c2954383e784c9bd365c6cc4bceb0",
+  "change_digest": "86a70aba7a00e7c74ad78a4b7396403c46627a407f8a277e1bc7ad24ac36962e",
   "reviewed_paths": [
     ".github/workflows/ci.yml",
     "CHANGELOG.md",
-    "design/hindsight-memory.md",
-    "design/shared-memory-interoperability.de.md",
-    "design/shared-memory-interoperability.md",
-    "docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md",
+    "README.de.md",
+    "README.md",
+    "design/responses-api.md",
+    "design/routing-algorithm.md",
+    "docs/adr/0189-the-router-speaks-a-stateless-subset-of-the-openai-responses-api.md",
     "docs/adr/README.md",
     "docs/clients.de.md",
     "docs/clients.md",
@@ -20,58 +21,47 @@
     "docs/security/threat-model.de.md",
     "docs/security/threat-model.md",
     "router/config.example.yaml",
+    "router/skirnir_router/app.py",
     "router/skirnir_router/common.py",
-    "router/skirnir_router/memory.py",
-    "router/skirnir_router/memory_config.py",
-    "router/skirnir_router/memory_mcp.py",
-    "router/skirnir_router/posture.py",
-    "router/skirnir_router/session_api.py",
-    "test/selftest_isolation_rotation.py",
-    "test/selftest_memory.py",
-    "test/selftest_memory_mcp.py"
+    "router/skirnir_router/config.py",
+    "router/skirnir_router/responses_api.py",
+    "test/selftest_responses_api.py"
   ],
   "risk_ids": [
-    "TM-09",
-    "TM-10",
-    "TM-03",
-    "TM-15"
+    "TM-01",
+    "TM-15",
+    "TM-10"
   ],
   "boundaries": [
-    "B1",
-    "B5"
+    "B1"
   ],
-  "summary": "Router 0.67.0 adds an MCP endpoint (POST /v1/skirnir/mcp on the API port, B1) that exposes the existing memory operations as tools (ADR-0188, proposed). Off by default (hindsight.mcp_enabled, refused without hindsight.enabled, restart only, not UI-editable). Traced in memory_mcp.handle: memory and endpoint state first (404), then the client's credentials through memory.principal_of (401 via auth._deny before any method, origin or body is looked at), POST only (405), Origin (a browser request whose Origin is not in hindsight.mcp_origins gets 403: DNS rebinding and cross-site use, TM-03; native clients send none), grants (403 when the client has no tool), application/json only (415), the 1 MiB body bound of session_api (413), JSON parse (-32700), one message per POST (batch -32600), the 2026-07-28 header/body consistency (-32020) and version (-32022). Tools are derived per request from the client's memory grants (grants_of uses memory.scope_for_principal with explicit=True); tools/list shows only granted tools and projects; every call re-resolves the scope with memory.scope_for, so a reload between list and call is honoured, and a project that moved between private and shared is refused (POLICY_CHANGED). memory_retain writes private projects only and memory_share only shared scopes that list the client as a writer; both go through memory.admit, the REST write path (deny terms, sensitive-data checks, outbox, review queue, ADR-0145), stored as unconfirmed assistant_derivation with source mcp:<tool>. Recall goes through recall_merged with the REST budgets, and facts are returned behind the untrusted-data notice (memory.packed) because MCP clients feed tool output into models (TM-10: persisted prompt injection through a shared scope; mitigations writers, review, and the new posture finding memory_mcp_unreviewed_scope). Tool refusals are fixed texts, never exception text or stored content (TM-15). The memory.py and session_api.py refactors (principal_of, recall_state, admit, body_bytes) keep the REST behaviour; the existing memory, review, gateway, isolation and route-inventory tests pass, and the route inventory and token-rotation tests now cover the MCP route (TM-09). After merging origin/main (psewar/skirnir#270, #267, #269, #273, #268 and #272: agent toolchain, request option checks, speech hardening, memory text checks with utf8_len in the packer, web UI tables, llama-server model loading) the changelog row is v0.73.0, ADR-0188 follows ADR-0187 without a gap, and the record is re-bound. The MCP tools keep their own lone-surrogate refusal (memory_mcp.SURROGATE); since #273 the REST memory routes and the in-memory write path behind memory.admit refuse such text too, so the earlier limitation about REST answering 500 is dropped.",
+  "summary": "Router 0.68.0 adds POST /v1/responses on the API port (B1; ADR-0189, proposed), off by default (router.responses.enabled, read at start, not UI-editable; when off the route is not registered and the /v1 catch-all answers 404 as before). Traced handle_responses: read_json (the router's body bound), then translate, which builds the native /api/chat body field by field from validated values only (model, messages, stream, options, tools, format, think, routing), so no unknown client field reaches a node; stateful features (previous_response_id, conversation, prompt, background, context_management), non-function tools and unknown input items or content parts are refused with fixed 400 messages and an error.code before routing, never with exception text (TM-15). The body then goes through proxy.route_request exactly like /v1/messages: the auth middleware (401), client grants, roles and concrete-model rights (403), admission, quotas, memory recall/retain rules (recalled facts stay behind the untrusted-data notice, TM-10), cloud and privacy classification, metrics and the journal (via=responses); the routing block is removed by request.parse as on the other paths. store is treated as false and nothing is persisted; /v1/responses/{rest} answers 404 after authentication. Stream errors expose only the reason code and node blockers openai_error already exposes. Images pass as base64 within the body limit, as on the Anthropic path. After merging origin/main (psewar/skirnir#270, #267, #269, #273, #268, #272 and #271: agent toolchain, request option checks, speech hardening, memory text checks, web UI tables, llama-server model loading, memory MCP endpoint) the changelog row is v0.74.0, ADR-0189 follows ADR-0188 without a gap, and the record is re-bound. Requests translated from /v1/responses go through proxy.route_request, so the option checks of #267 (non-number options answer 400) apply to them as to every other route.",
   "findings": [],
   "tests": [
     {
-      "command": "python test/selftest_memory_mcp.py",
+      "command": "python test/selftest_responses_api.py",
       "result": "passed",
-      "evidence": "21 tests OK; 7 safeguards removed one at a time (Origin, no-grant, share/retain separation, batch, recall project, Mcp-Name, unconfirmed flag) were each caught."
+      "evidence": "24 tests: text and tool-call round trips, streaming event order and sequence numbers, usage, refusals (stateful fields, tool types, malformed input), 401, 403 inference_disabled, ungranted role, concrete model without the models right, disabled = 404."
     },
     {
-      "command": "python test/selftest_memory.py; selftest_memory_review.py; selftest_isolation_rotation.py; selftest_posture.py and the other memory/auth/config self-tests",
+      "command": "python test/selftest_anthropic_messages.py; selftest_openai_node.py; selftest_memory.py; selftest_config_load.py; selftest_browser.py and the other CI self-tests",
       "result": "passed",
-      "evidence": "0 failures (PostgreSQL halves skipped without a DSN)."
+      "evidence": "0 failures."
     },
     {
-      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and the session/memory integrations",
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
       "result": "passed",
-      "evidence": "only tools/security/restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; test/check_adr_index.py reports the gap before ADR-0188 while ADR-0186/0187 are in open pull requests."
+      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally; check_adr_index.py reports the gap before ADR-0189 while ADR-0186..0188 are in open pull requests."
     },
     {
       "command": "python test/run_tests.py",
       "result": "passed",
       "evidence": "346 PASS, 0 failures."
-    },
-    {
-      "command": "ruff check .; python test/check_control_flow.py",
-      "result": "passed",
-      "evidence": "clean; 0 control-flow findings."
     }
   ],
   "limitations": [
-    "No end-to-end MCP round trip: the e2e suite has no fake Hindsight; the endpoint is tested against the memory test doubles.",
-    "No MCP-specific rate limit beyond the per-client middleware.",
-    "In a shared scope without review a model's write reaches every reader at once; only the posture finding warns."
+    "Wire format checked against the openai-python types and the Codex CLI source (commits in ADR-0189); no run of Codex or the SDK against a real router.",
+    "Codex sends a web_search tool unless web_search = \"disabled\"; it is refused (documented).",
+    "A managed-session commit failure after the terminal event leaves a gap in sequence numbers; a stream that ends without its final chunk sends response.failed while the relay records the outcome as ok."
   ]
 }

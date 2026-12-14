@@ -389,9 +389,10 @@ One scale for every client format, checked once at the entry and mapped per tier
 ```
 LEVELS = minimal < low < medium < high < xhigh
 
-entry (request.parse for native, openai_api.oa_think for /v1):
+entry (request.parse for native, openai_api.oa_think for /v1, responses_api.think_of for /v1/responses):
     think := false | true | level            # "none" -> false, null -> absent
     /v1: think (non-standard) wins over reasoning_effort; else router.openai.default_think
+    /v1/responses: reasoning.effort; else router.openai.default_think   # router 0.68.0, ADR-0189
     anything else                            -> 400 "think must be ..." / "reasoning_effort must be ...", before routing
     think true or a level                    -> implicit capability thinking
 

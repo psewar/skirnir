@@ -42,7 +42,7 @@ API and Control share the router trust domain; these are not isolated processes.
 
 | Boundary | Crossing / security obligation |
 | --- | --- |
-| B1 | Client → API: token/IP identity, role/model rights, routing and project aliases. |
+| B1 | Client → API: token/IP identity, role/model rights, routing and project aliases. Every front door (native, `/v1`, `/v1/messages`, the optional stateless `/v1/responses` of ADR-0189) is translated to the same `/api/chat` pipeline and adds no permission. |
 | B2 | Admin → Control: privileged configuration, registration and updates; browser and proxy trust. |
 | B3 | Router ↔ agent/model: key possession plus approval; telemetry and replies remain assertions of that host. |
 | B4 | Router ↔ session store (PostgreSQL, or a SQLite file in the state folder since ADR-0114): owner-scoped state, outbox/leases; DBA, file access and backups outside API isolation. |

@@ -110,6 +110,8 @@ jobs:
       - name: Router-agent protocol matches its specification (ADR-0107)
         run: python test/selftest_protocol.py
       - run: python test/selftest_anthropic_messages.py
+      - name: OpenAI Responses API (ADR-0189)
+        run: python test/selftest_responses_api.py
       - run: python test/selftest_keepalive.py
       - run: python test/selftest_max_parallel.py
       - run: python test/selftest_catalog_merge.py
