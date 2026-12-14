@@ -630,6 +630,7 @@ class SharedGatewayTests(MemoryHarness):
         # Only curators, only shared scopes, bounded pages.
         for data, token, status in (({"project": SHARED, "limit": 0}, "client-b", 400),
                                     ({"project": SHARED, "type": "opinion"}, "client-b", 400),
+                                    ({"project": SHARED, "query": "Synthetic \ud800"}, "client-b", 400),   # lone surrogate
                                     ({"project": PROJECT}, "client-b", 403),
                                     ({"project": SHARED}, "client-owned", 403)):
             self.assertEqual((await self.api(memory.PREFIX + "/list", data, token=token)).status, status, (data, token))

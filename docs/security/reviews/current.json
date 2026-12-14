@@ -2,69 +2,49 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "58b81b39cdfe6c0a7abd86e6569ac94b931105ba",
-  "change_digest": "2a0f4f27326a6b8a48ee44e3d3dd1f0b3d77688e9bdccfb84ec4d0259920c664",
+  "base_sha": "dd756fb63c86276cdb697abb4567e3d7d22747a2",
+  "change_digest": "786cf71d3c0e4493c73629bd849f780c696d757cf0ae2e3200df2e5a95a5b55b",
   "reviewed_paths": [
-    ".github/workflows/ci.yml",
     "CHANGELOG.md",
-    "design/speech-services.md",
-    "docs/reference.de.md",
-    "docs/reference.md",
     "docs/security/reviews/current.json",
-    "docs/security/risk-register.json",
-    "docs/security/threat-model.de.md",
-    "docs/security/threat-model.md",
     "router/skirnir_router/common.py",
-    "router/skirnir_router/posture.py",
-    "router/skirnir_router/speech.py",
-    "router/skirnir_router/speech_engines.py",
-    "router/skirnir_router/wyoming.py",
-    "test/selftest_posture.py",
-    "test/selftest_speech_hardening.py"
+    "router/skirnir_router/memory.py",
+    "test/selftest_interoperability.py",
+    "test/selftest_memory.py"
   ],
   "risk_ids": [
-    "TM-08",
     "TM-15",
-    "TM-17"
+    "TM-10"
   ],
   "boundaries": [
     "B1",
-    "B3",
-    "B9"
+    "B5"
   ],
-  "summary": "Router 0.64.2 fixes four findings of a security review of the speech services (ADR-0184/0185) and records the listener's residual risk. B1 (Wyoming clients, unauthenticated, address-checked): wyoming.write_event bounds drain() by the service's idle_s and treats TimeoutError and any OSError as a gone client, so a client that stops reading can no longer hold a session slot and the node's stream forever; speech._close waits idle_s for buffered bytes and then aborts the transport (a reading client still gets its last audio-stop, verified by selftest_speech's compat case, which failed with an unconditional abort). JSON nested deeper than the parser follows raises RecursionError, not ValueError; the header and data parses now treat it as 'invalid' (refusal). B9/TM-08/TM-15: refused and closed connections are logged through speech.log_throttled - one line per (service, source, reason) per 300 s, 120 lines a minute overall, withheld lines counted into the next line, at most 1024 tracked keys - mirroring auth._audit_unauth (ADR-0057); the refusal metric still counts every refusal; log lines carry the address and fixed reasons only. B3 (node answers): the STT and voice-list parses catch RecursionError as upstream_invalid (a failed node, failover continues); ZonosSentence.open calls nodes.nreq inside its network boundary, so NodeNotReady (a ClientError) for a node whose tunnel dropped after the choice is upstream_error instead of escaping past the failover; the hedging race moved into _race with the cleanup in a finally, so racing streams are cancelled and closed whatever ends it. TM-17 is new in the risk register and both threat model languages; posture.findings reports speech_listener_on_network (info) and speech_allow_broad (medium, an allow network wider than /24 or /64) for a non-loopback listener. No new route, key, permission or data path; allow is still checked before any read. After merging origin/main (psewar/skirnir#270 agent go.mod, psewar/skirnir#267 request option checks in request.py; neither touches the speech modules) the changelog row is v0.70.3 and the record is re-bound.",
+  "summary": "Router 0.64.3: lone surrogates in memory text (B1 client input, B5 backend answers). JSON allows \\ud800-style escapes, which Python decodes to characters str.encode() refuses with UnicodeEncodeError; /memory/retain and /memory/list answered 500 for them (the unexpected-error middleware withholds the message, TM-15, so no data leaked, but an authenticated client could provoke error-level log lines and 500s). memory.py now refuses retention content and list queries carrying a surrogate with a fixed 400 Problem, replaces it in recall queries (also the automatic recall built from a chat message), and counts all UTF-8 sizes with surrogatepass, so a fact from the backend or a model answer with such a character cannot raise in the recall packer or the response collector. Valid text is encoded exactly as before (surrogatepass only differs for surrogates), so budgets, event ids and hashes of existing content are unchanged. Content filters (rejected_content) still run after the checks; no permission check moved. After merging origin/main (psewar/skirnir#270 agent go.mod, psewar/skirnir#267 request.py option checks, psewar/skirnir#269 speech hardening; none touches memory.py or the memory store) the changelog row is v0.70.4 and the record is re-bound.",
   "findings": [],
   "tests": [
     {
-      "command": "python test/selftest_speech_hardening.py",
+      "command": "python test/selftest_memory.py -k lone; python test/selftest_interoperability.py",
       "result": "passed",
-      "evidence": "17 PASS, 0 failures; against origin/main's router it ends with RecursionError on the first case."
+      "evidence": "new checks: retain 400, recall 200, backend fact with a surrogate 200, chat with automatic recall 200, curator list 400; against origin/main's memory.py retain and list answer 500."
     },
     {
-      "command": "python test/selftest_speech.py; python test/selftest_posture.py; python test/selftest_security.py; python test/selftest_threat_review.py; python test/selftest_init.py",
+      "command": "python test/selftest_memory.py; selftest_memory_review.py; selftest_memory_backend.py; selftest_context.py",
       "result": "passed",
-      "evidence": "0 failures each (posture: new cases for both findings and the loopback case)."
+      "evidence": "OK (PostgreSQL-only review tests skipped without a DSN)."
     },
     {
-      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and the session/memory integrations",
+      "command": "every python test/tools command of all workflows plus control-flow, pinned references, training data, locks and integrations",
       "result": "passed",
-      "evidence": "only the 2 commands that need GitHub Actions fail locally (tools/security/restore_coverage.py, trusted_gate.py)."
+      "evidence": "only restore_coverage.py and trusted_gate.py (GitHub Actions only) fail locally."
     },
     {
       "command": "python test/run_tests.py",
       "result": "passed",
       "evidence": "346 PASS, 0 failures."
-    },
-    {
-      "command": "ruff check .; python test/check_control_flow.py",
-      "result": "passed",
-      "evidence": "clean; 0 control-flow findings."
     }
   ],
   "limitations": [
-    "Wyoming has no authentication or TLS by design; the allow list trusts the network's addressing (TM-17 stays open).",
-    "No per-source throughput limit on the listener beyond max_sessions and the size bounds.",
-    "The engines on the nodes (skirnir-stt, Zonos) were not reviewed; only what the router does with their answers.",
-    "Python 3.15 runs of the self-tests happen in CI only."
+    "Only the memory module is covered; other routes that parse client JSON were not audited for lone surrogates in this change (the session store already checks them, context_manager.persistable)."
   ]
 }
