@@ -124,7 +124,7 @@ def note_hello(e, facts, now=None):
         u.update(state="done", message=f"running {v}", t=now, ts=time.strftime("%Y-%m-%dT%H:%M:%S"))
         e["update"] = u
         state.remember({"event": "agent_update", "node": e["name"], "state": "done", "version": v})
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
         log.info("node %s: agent update to %s completed", e["name"], v)
     node = state.NODES.get(e["name"])
     if node is not None:
@@ -155,7 +155,7 @@ def note_report(node, report, now=None):
         e["update"] = u
         state.REG.save()
         state.remember({"event": "agent_update", "node": node.name, "state": report["state"], "version": u.get("version"), "reason": u.get("message")})
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
         (log.warning if report["state"] == "failed" else log.info)("node %s: Agent-Update %s%s", node.name, report["state"], f" ({u['message']})" if u.get("message") else "")
         if report["state"] == "failed":
             node.draining_until = 0.0
@@ -225,7 +225,7 @@ async def order_update(fp, reason="ui", force=False):
     from .registry import send_ctl
     await send_ctl(node.tunnel, msg)
     state.remember({"event": "agent_update", "node": e["name"], "state": "requested", "version": version, "reason": reason})
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     log.info("node %s: agent update to %s ordered (%s, %s)", e["name"], version, reason, f["name"])
     return True, f"update to {version} started"
 

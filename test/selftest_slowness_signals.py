@@ -49,7 +49,7 @@ now = time.time()
 poll.apply_ollama_push(n, {"up": True, "rev": 1, "tags": [TAG], "ps": [ps(17.7, 17.7)]}, now)
 check("fits the card: no RAM spill", n.ram_spill == {}, str(n.ram_spill))
 
-state.MQTT_DIRTY.clear()
+state.mqtt_take_dirty()
 poll.apply_ollama_push(n, {"up": True, "rev": 2, "tags": [TAG], "ps": [ps(19.48, 16.27)]}, now + 1)
 check("partly in system RAM: 3.21 GiB on the node", abs(n.ram_spill.get("synth-model:27b", 0) - 3.21) < 0.01, str(n.ram_spill))
 check("change reaches HA at once (MQTT dirty)", bool(state.MQTT_DIRTY))
@@ -65,18 +65,19 @@ n.go_offline("test")
 check("offline: RAM fact cleared with the loaded models", n.ram_spill == {} and n.loaded == {})
 
 # --- 2. Rates of real requests
-state.MQTT_DIRTY.clear()
+state.mqtt_take_dirty()
 n.note_perf("synth-model:27b", {"gen_tps": 101.1, "prompt_tps": 119.0, "tokens": 88, "prompt_tokens": 39, "prompt_new": 39}, now)
 check("long reply, short prompt: generation rate taken, prompt rate not",
       n.last_gen == {"model": "synth-model:27b", "tps": 101.1, "ts": now} and n.last_prompt is None, f"{n.last_gen} {n.last_prompt}")
 check("new rate reaches HA at once (MQTT dirty)", bool(state.MQTT_DIRTY))
-state.MQTT_DIRTY.clear()
+state.mqtt_take_dirty()
 n.note_perf("synth-model:27b", {"gen_tps": 7.4, "prompt_tps": 276.8, "tokens": 2, "prompt_tokens": 562, "prompt_new": 562}, now + 1)
 check("2-token reply: generation rate unchanged, long prompt counts",
       n.last_gen["tps"] == 101.1 and n.last_prompt == {"model": "synth-model:27b", "tps": 276.8, "ts": now + 1}, f"{n.last_gen} {n.last_prompt}")
+check("new prompt rate reaches HA at once (MQTT dirty)", state.mqtt_take_dirty())
 n.note_perf("synth-model:27b", {"gen_tps": 9.0, "prompt_tps": None, "tokens": 5, "prompt_tokens": 10, "prompt_new": 10}, now + 2)
 check("too small for both: nothing changes, no MQTT update", n.last_gen["tps"] == 101.1 and n.last_prompt["tps"] == 276.8
-      and len(state.MQTT_DIRTY) == 1, str(state.MQTT_DIRTY))
+      and not state.MQTT_DIRTY, str(state.MQTT_DIRTY))
 
 STATS = {"eval_count": 160, "eval_duration": int(19.3e9), "prompt_eval_count": 1277, "prompt_eval_cached_count": 0,
          "prompt_eval_duration": int(13.7e9), "load_duration": int(8e6)}

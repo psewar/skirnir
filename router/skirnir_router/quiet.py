@@ -62,7 +62,7 @@ def start(node, until, reason, now):
     log.info("node %s quiet %s until %s (%s)", node.name, "extended" if extended else "begins",
              time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(until)), reason)
     state.remember({"event": "quiet", "node": node.name, "until": until, "reason": reason, "extended": extended})
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
 
 
 def unload_after_end(node):
@@ -84,7 +84,7 @@ def end(node, now, why):
     log.info("node %s quiet ends (%s, was: %s), state %s%s", node.name, why, reason, node.state,
              f", safety net will unload {', '.join(will_unload)}" if will_unload else "")
     state.remember({"event": "quiet_end", "node": node.name, "why": why, "reason": reason, "will_unload": will_unload})
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     if prewarm:
         state.spawn(poll.prewarm(node, 0, "quiet_end", since=node.free_at))
     return {"state": node.state, "will_unload": will_unload, "prewarm": prewarm}

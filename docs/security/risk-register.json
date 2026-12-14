@@ -100,6 +100,7 @@
         "test/selftest_institutional_provider.py",
         "test/selftest_privacy_check.py",
         "test/selftest_privacy_redactors.py",
+        "test/selftest_request_overhead.py",
         "test/selftest_security.py"
       ],
       "validation_gap": "V5: final payload with memory and tool results is tested in process (router 0.42.6): redacted copy sent, unrecognised results pass by default, keep_local sends nothing; the credential scan reads every text the provider receives. End-to-end no-egress, classifier quality and whether results of unknown formats carry personal data are not proven."

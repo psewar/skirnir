@@ -248,7 +248,7 @@ async def approve_node(fp, policy):
     if tun is not None:
         await attach_tunnel(node, tun)
         await send_ctl(tun, {"t": "status", "state": "approved", "node": node.name, "config": provision_bundle(e)})
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     if state.HA_PUB is not None:
         try:
             state.HA_PUB.publish_discovery()
@@ -277,7 +277,7 @@ async def revoke_node(fp):
         await send_ctl(tun, {"t": "status", "state": "revoked", "node": e["name"], "message": "revoked in the router UI"})
         tun.close_all("revoked")
         await close_ws(tun.ws)
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     state.remember({"event": "node_revoked", "node": e["name"], "fp": fp[:16]})
     log.warning("node %s revoked (fingerprint %s...)", e["name"], fp[:16])
 
@@ -361,7 +361,7 @@ async def handle_tunnel_v2(request):
         state.PENDING[fp] = tun
         if old is not None:
             await close_ws(old.ws)
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
         await ws.send_json({"t": "status", "state": "pending", "node": e["name"], "message": "awaiting approval in the router UI"})
     state.REG.save()   # if it fails, the registry remains dirty and maybe_save will retry
     try:
@@ -374,7 +374,7 @@ async def handle_tunnel_v2(request):
         tun.close_all("tunnel closed")
         if state.PENDING.get(fp) is tun:
             del state.PENDING[fp]
-            state.MQTT_DIRTY.append(True)
+            state.mqtt_dirty()
         node = tun.node
         if node is not None and node.tunnel is tun:
             node.tunnel = None
@@ -489,6 +489,6 @@ async def handle_node_delete(request):
         await close_ws(tun.ws)
     del state.REG.nodes[fp]
     state.REG.save()
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     return web.json_response({"ok": True})
 

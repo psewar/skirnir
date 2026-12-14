@@ -566,7 +566,7 @@ class Node(Breaker):
         self.ps_memory = {}
         self.model_load_api = ""   # the next agent report says it again (ADR-0187)
         self.vram_last_gib, self.vram_hold_gib, self.vram_hold_until = 0.0, 0.0, 0.0   # offline: tail is irrelevant
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
 
     def note_perf(self, model, s, now):
         """Rates of a warm request for the HA sensors (slowness watch). Each rate needs its own minimum size: a reply of a
@@ -579,7 +579,7 @@ class Node(Breaker):
         if s.get("prompt_tps") is not None and s.get("prompt_new") is not None and s["prompt_new"] >= PERF_MIN_PROMPT_TOKENS:
             self.last_prompt, changed = {"model": model, "tps": s["prompt_tps"], "ts": now}, True
         if changed:
-            state.MQTT_DIRTY.append(True)
+            state.mqtt_dirty()
 
     def reserve_gib(self, st=None):
         """Memory kept free when sizing a model (modes.vram_reserve_gib per state). On a node without a GPU (ADR-0102) at

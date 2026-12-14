@@ -114,7 +114,7 @@ async def check_latest():
     save_latest()
     if changed:
         log.info("ollama-update: latest version %s (%s)", version, ", ".join(sorted(files)))
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
     return LATEST
 
 
@@ -260,7 +260,7 @@ async def release_swap(node, version):
             e["ollama_update"] = u
             state.REG.save()
             state.remember({"event": "ollama_update", "node": node.name, "state": "failed", "version": version, "reason": u["message"]})
-            state.MQTT_DIRTY.append(True)
+            state.mqtt_dirty()
             node.draining_until = 0.0
             log.warning("node %s: Ollama swap to %s aborted - node did not become idle", node.name, version)
             return
@@ -348,14 +348,14 @@ def note_version(node, version, now=None, source="poll"):
         e["ollama_version"], e["ollama_version_since"] = version, _ts(now)
         state.REG.save()
         log.info("node %s: Ollama %s (%s)", node.name, version, source)
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
     u = e.get("ollama_update") or {}
     if u.get("version") and u.get("state") not in ("done", "failed") and u["version"] == version:
         u.update(state="done", message=f"running {version}", t=now, ts=_ts(now))
         e["ollama_update"] = u
         state.REG.save()
         state.remember({"event": "ollama_update", "node": e["name"], "state": "done", "version": version})
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
         node.draining_until = 0.0
         log.info("node %s: Ollama update to %s completed", node.name, version)
         if state.CFG.prewarm_on_online and node.state == "free":   # the prewarming at restart was skipped, the update was still running
@@ -443,7 +443,7 @@ def note_spill(node, now=None):
         state.REG.dirty = True
         return
     state.REG.save()
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     for r in after:
         if r["model"] not in before:
             reason = f"{r['model']}: {r['gib']:.1f} GiB in system RAM, {r['baseline_gib']:.1f} GiB under {r['baseline_version']}"
@@ -511,7 +511,7 @@ def note_report(node, report, now=None):
     if report["state"] != "downloading" or not u.get("last_event") or u["last_event"] != "downloading":
         state.remember({"event": "ollama_update", "node": node.name, "state": report["state"], "version": u.get("version"), "reason": u.get("message")})
         u["last_event"] = report["state"]
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     (log.warning if report["state"] == "failed" else log.info)("node %s: Ollama-Update %s%s", node.name, report["state"], f" ({u['message']})" if u.get("message") else "")
     if report["state"] == "failed":
         node.draining_until = 0.0
@@ -606,7 +606,7 @@ async def order_update(fp, reason="ui", force=False):
     from .registry import send_ctl
     await send_ctl(node.tunnel, msg)
     state.remember({"event": "ollama_update", "node": e["name"], "state": "requested", "version": version, "reason": reason})
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     log.info("node %s: Ollama update %s -> %s ordered (%s, %s)", e["name"], cur, version, reason, f["name"])
     return True, f"Ollama update to {version} started"
 

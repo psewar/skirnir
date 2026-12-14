@@ -161,6 +161,7 @@ jobs:
       - run: python test/selftest_answer_retry.py
       - run: python test/selftest_prefix_affinity.py
       - run: python test/selftest_privacy_check.py
+      - run: python test/selftest_request_overhead.py
       - run: python test/selftest_locale_neutral.py
       - run: python test/selftest_ui_client_settings.py
       - run: python test/selftest_shape.py

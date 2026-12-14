@@ -189,7 +189,7 @@ def apply_ollama_state(node, tag_models, ps_models, now, source="poll"):
     spill = ({name: g for name, p in ps.items() if (g := (_ram_bytes(p) or 0) / GIB) >= nodes.RAM_SPILL_MIN_GIB}
              if node.gpu_present else {})
     if spill.keys() != node.ram_spill.keys():
-        state.MQTT_DIRTY.append(True)   # HA should see a model moving into or out of system RAM right away
+        state.mqtt_dirty()   # HA should see a model moving into or out of system RAM right away
     node.ram_spill = spill
     ollamaupdate.note_spill(node, now)   # per Ollama version: a new spill after a version change holds the rollout (ADR-0159)
     node.loaded_digest = {}
@@ -205,7 +205,7 @@ def apply_ollama_state(node, tag_models, ps_models, now, source="poll"):
         # 0.8.8: don't carry over the reason for busy before a failure - /admin/state otherwise showed "free, reason game"
         node.state, node.free_at, node.busy_reason, node.calm_since = "free", now, "", None
         node.breaker_reset()   # Stage 3: old errors of a crashed node no longer count after restart
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
         if state.CFG.prewarm_on_online:
             state.spawn(prewarm(node, state.CFG.prewarm_online_delay, "online", since=node.free_at))
     for m in node.models:
@@ -317,7 +317,7 @@ def evaluate(node, now):
         node.calm_since = None
         if game and node.state == "busy" and node.busy_reason != "game":
             node.busy_reason = "game"   # Pull reason: a game is the most precise explanation
-            state.MQTT_DIRTY.append(True)
+            state.mqtt_dirty()
         if node.state == "free":
             node.state = "busy"
             node.prewarm_after_game = False   # busy -> free prewarms anyway
@@ -597,7 +597,7 @@ def apply_ollama_push(node, msg, now):
         log.info("node %s: %s", node.name, "standby Ollama serves while the server is held" if serving
                  else "standby Ollama no longer serves")
         state.remember({"event": "upstream_standby", "node": node.name, "serving": serving or None})
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
         node.standby_prewarmed = False
     node.upstream_serving = serving
     # Agent >= 0.26.0: it keeps the held server from starting and says why (RAM in use + the server's need over its limit)
@@ -610,7 +610,7 @@ def apply_ollama_push(node, msg, now):
         else:
             log.info("node %s: the server may start again (no longer blocked)", node.name)
         state.remember({"event": "upstream_blocked", "node": node.name, "blocked": blocked})
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
     node.upstream_blocked = blocked
     # Agent >= 0.44.0 (ADR-0187): the answering server loads and unloads single models with this API (llama-server in router
     # mode). Only a value the router knows counts; anything else is no such server.
@@ -619,7 +619,7 @@ def apply_ollama_push(node, msg, now):
         log.info("node %s: %s", node.name, f"the server loads and unloads single models ({mla})" if mla
                  else "the server no longer loads single models on request")
         state.remember({"event": "model_load_api", "node": node.name, "api": mla or None})
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
     node.model_load_api = mla
     apply_ollama_state(node, _named(tags), _named(ps), now, source=f"agent report (rev {msg.get('rev')})")
 
@@ -805,7 +805,7 @@ def note_game_memory(node, b, now):
         if running != was:
             log.info("node %s: game %s%s", node.name, "running" if running else "ended", f" ({g.get('name')})" if running else "")
             state.remember({"event": "game", "node": node.name, "running": running, "name": g.get("name") if running else None})
-            state.MQTT_DIRTY.append(True)
+            state.mqtt_dirty()
     elif g is None or (isinstance(g, dict) and g.get("enabled", True) is False):
         node.game, node.game_since = None, None
         node.game_heavy, node.game_heavy_why = False, ""
@@ -824,7 +824,7 @@ def note_game_memory(node, b, now):
                  "begins" if pressure else "over", m.get("ram_available_gib"), m.get("commit_free_gib"), limit)
         state.remember({"event": "memory_pressure", "node": node.name, "on": pressure, "ram_available_gib": m.get("ram_available_gib"),
                         "commit_free_gib": m.get("commit_free_gib")})
-        state.MQTT_DIRTY.append(True)
+        state.mqtt_dirty()
 
 
 ROUTE_REASONS = ("", "unreachable", "unhealthy", "starting", "selftest_failed")
@@ -1153,7 +1153,7 @@ def apply_heartbeat(node, b, now):
                      f" Limit {g.get('limit_w')} W" if g.get("limit_w") is not None else "")
             state.remember({"event": "gpu_guard", "node": node.name, "state": g.get("state"), "limit_w": g.get("limit_w"),
                             "problem": bool(g.get("problem")), "reason": reason})
-            state.MQTT_DIRTY.append(True)
+            state.mqtt_dirty()
     if node.vram_total_reported_gib and not node.vram_total_gib:
         node.vram_total_gib = node.vram_total_reported_gib
     # Learn baseline only if Ollama holds nothing in VRAM and no request is running: then "busy" is the pure
