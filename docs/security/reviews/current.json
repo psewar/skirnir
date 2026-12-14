@@ -2,46 +2,26 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "1817241db51bbfae837655036e697139276ea7bd",
- "change_digest": "061734fbfa846426f1af6eccb10f2ecf967944bf5e2bc760b72e60ff7c079e74",
+ "base_sha": "dc28c63a36a185e5efbae02d7d5d295e360f9734",
+ "change_digest": "00fe55fbbe5d2bbfcfabda07adf4a9d823ab557bc60e5f4a435e5736749cd141",
  "reviewed_paths": [
-  "AGENTS.md",
   "CHANGELOG.md",
-  "agent/README.md",
-  "agent/config.example.yaml",
-  "agent/config_example_test.go",
-  "docs/adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md",
-  "docs/adr/README.md",
-  "docs/install-agent.de.md",
-  "docs/install-agent.md",
   "docs/security/reviews/current.json"
  ],
  "risk_ids": [],
- "boundaries": [
-  "B8"
- ],
- "summary": "No router or agent behaviour change and no version change (ADR-0206). agent/config.example.yaml gains 20 commented keys (13 of gpu_guard, tunnel.upstream_fallback.{child, upstream, max_ram_percent}, mqtt.{device_name, manufacturer, model, stt_fallback_port}) with defaults and effects taken from the code; two comment-only tidy-ups (gpu_guard.enabled shown with its default true; the two commented logging blocks merged so uncommenting cannot produce a duplicate key). The parsed example is unchanged: decoded into Config, into a generic map, through loadConfig, and with Python yaml.safe_load, old (d41346a) and new are equal. New agent/config_example_test.go (test only, not in the binary): walks Config by reflection (unexported fields skipped as yaml.v3 does; types with their own UnmarshalYAML in an explicit configDecoders table that fails when missing or stale), checks the walk against yaml.v3 by decoding a document of all derived paths with unknown keys refused, and requires every path as a real or commented key; exemptions need a reason and a stale one fails. AGENTS.md, docs/install-agent EN/DE and agent/README.md name the test. B8 because agent/ changes (a test file and example comments); no shipped agent binary changes, since tests and the example are not compiled into it. No comment suggests weakening a security default; router.allow_plain_http and the TLS settings keep their meaning.",
+ "boundaries": [],
+ "summary": "Documentation only, release preparation for router 0.74.0 / agent 0.44.2 (tag v0.80.0): the changelog row v0.80.0 takes the table's link form. It is the only unreleased row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added line names only the public release URL of this repository.",
  "findings": [],
  "tests": [
   {
-   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./...",
+   "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "gofmt prints nothing, vet passes for host and windows, go test passes on Windows with Go 1.27.5 (the go.mod toolchain); CI runs go test on Linux and Windows."
+   "evidence": "run after staging this record."
   },
   {
-   "command": "failure self-check of TestConfigExampleListsEveryKey",
+   "command": "python tools/check_neutral.py",
    "result": "passed",
-   "evidence": "a deleted key, a key at the wrong nesting and two stale exemptions each fail with the missing paths; the unchanged old example fails with the 20 missing keys."
-  },
-  {
-   "command": "full local run of every workflow command (scratchpad full_check.sh, NO_E2E: no router change)",
-   "result": "passed",
-   "evidence": "128 workflow commands without the end-to-end suite (router unchanged): only check_adr_index.py (gap ADR-0205 until psewar/skirnir#288 is merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; in agent/ gofmt, go vet (host and windows) and go test ./... pass."
-  },
-  {
-   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
-   "result": "passed",
-   "evidence": "run after staging this record and after committing; files, commits and the PR text."
+   "evidence": "files and branch commits, with the private site term lists; run after committing."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -50,8 +30,6 @@
   }
  ],
  "limitations": [
-  "The commented-key scanner needs one key per line; commented flow mappings are not read (the agent example has none).",
-  "The new example comments are English inside a mostly German example file.",
-  "check_adr_index.py failed on this branch alone until ADR-0205 was merged; resolved by merging main after psewar/skirnir#288."
+  "Scope is the first cell of one row of CHANGELOG.md; nothing else was reviewed for this change."
  ]
 }
