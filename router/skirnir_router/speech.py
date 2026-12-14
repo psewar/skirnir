@@ -17,6 +17,7 @@ client's fallback starts at once; the availability entity is OFF at the same tim
 import asyncio
 import re
 import time
+from collections import deque
 
 from . import metrics, services, state, wyoming
 from . import speech_engines as engines
@@ -30,6 +31,16 @@ STT_RATES = (8000, 48000)
 ACTIVE = {}                     # service name -> open client connections (admin state, max_sessions)
 VOICES = engines.Voices()
 LISTENERS = {}                  # service name -> asyncio.Server
+# F1 of the review of ADR-0184: refusals of the unauthenticated listener are logged like auth._audit_unauth throttles
+# unauthenticated API requests (ADR-0057, TM-08): one line per service, source and reason per LOG_EVERY_S, at most
+# LOG_PER_MIN lines a minute over all, the withheld ones counted into the next line. The metric counts every refusal.
+CLOSE_REFUSED_S = 5.0           # a refused connection got no bytes; its close waits at most this long
+LOG_EVERY_S = 300
+LOG_PER_MIN = 120
+MAX_LOG_SOURCES = 1024          # tracked (service, source, reason) keys, least recently seen dropped first
+_LOG_LAST = {}                  # (service, source, reason) -> [time of the last line, lines withheld since]
+_LOG_TIMES = deque()            # times of the lines written in the last minute
+_LOG_WITHHELD = [0]             # lines withheld by the global budget since the last written one
 
 
 def client_gone():
@@ -137,7 +148,7 @@ class SttSession:
             if failed(text):
                 self.why = text.kind
                 return False                # no transcript: the client's fallback takes over at once
-            if not await wyoming.write_event(self.writer, "transcript", {"text": text, "language": self.language}):
+            if not await wyoming.write_event(self.writer, self.svc.idle_s, "transcript", {"text": text, "language": self.language}):
                 self.why = "client_gone"
                 return False
             return True
@@ -251,10 +262,10 @@ class TtsSession:
         connection when no node could go on."""
         if self.audio_open:
             self.audio_open = False
-            if not await wyoming.write_event(self.writer, "audio-stop", {}):
+            if not await wyoming.write_event(self.writer, self.svc.idle_s, "audio-stop", {}):
                 self.why = "client_gone"
                 return False
-        if streaming and not await wyoming.write_event(self.writer, "synthesize-stopped", {}):
+        if streaming and not await wyoming.write_event(self.writer, self.svc.idle_s, "synthesize-stopped", {}):
             self.why = "client_gone"
             return False
         took = time.monotonic() - self.t0 if self.t0 is not None else 0.0
@@ -320,6 +331,24 @@ class TtsSession:
         first_by = start + svc.first_audio_s
         hedge_at = start + svc.tts.hedge_after_ms / 1000 if svc.tts.hedge_after_ms else None
         winner, first, last = None, b"", None
+        try:
+            winner, first, last = await self._race(node, sentence, tried, racing, first_by, hedge_at)
+        finally:
+            for task, (_n, stream) in racing.items():       # the losers, or everyone when nobody answered in time
+                task.cancel()
+                await stream.close()
+        if winner is None:
+            return last or engines.failure("timeout")
+        node, stream = winner
+        result = await self._stream_rest(node, stream, first)
+        await stream.close()
+        return result
+
+    async def _race(self, node, sentence, tried, racing, first_by, hedge_at):
+        """Wait for the first audio of the racing streams, asking a second node once after hedge_at; (winner, first
+        bytes, last Problem). The winner is taken out of racing; the caller closes what is left."""
+        svc = self.svc
+        winner, first, last = None, b"", None
         while racing and winner is None:
             now = time.monotonic()
             until = min(first_by, hedge_at) if hedge_at is not None else first_by
@@ -345,15 +374,7 @@ class TtsSession:
                     else:
                         racing[asyncio.ensure_future(opened2.chunk())] = (other, opened2)
                         log.info("speech %s: first audio from %s late, %s asked as well", svc.name, node.name, other.name)
-        for task, (_n, stream) in racing.items():           # the losers, or everyone when nobody answered in time
-            task.cancel()
-            await stream.close()
-        if winner is None:
-            return last or engines.failure("timeout")
-        node, stream = winner
-        result = await self._stream_rest(node, stream, first)
-        await stream.close()
-        return result
+        return winner, first, last
 
     async def _stream_rest(self, node, stream, first):
         hold = self.svc.tts.sentence == "hold"
@@ -379,12 +400,12 @@ class TtsSession:
         rate, width, channels = engines.ZONOS_FORMAT
         fmt = {"rate": rate, "width": width, "channels": channels}
         if not self.audio_open:
-            if not await wyoming.write_event(self.writer, "audio-start", fmt):
+            if not await wyoming.write_event(self.writer, self.svc.idle_s, "audio-start", fmt):
                 return False
             self.audio_open = True
         if self.first_audio_s is None and self.t0 is not None:
             self.first_audio_s = time.monotonic() - self.t0
-        return await wyoming.write_event(self.writer, "audio-chunk", fmt, audio)
+        return await wyoming.write_event(self.writer, self.svc.idle_s, "audio-chunk", fmt, audio)
 
 
 # ---------------------------------------------------------------- listener
@@ -400,18 +421,18 @@ async def handle_client(name, reader, writer):
     elif ACTIVE.get(name, 0) >= svc.max_sessions:
         why = "too_many_sessions"
     if why:
-        log.warning("speech %s: connection from %s refused (%s)", name, addr, why)
+        log_throttled(log.warning, name, addr, why, "refused")
         metrics.count_speech_refused(name, why)
-        await _close(writer)
+        await _close(writer, CLOSE_REFUSED_S)
         return
     ACTIVE[name] = ACTIVE.get(name, 0) + 1
     try:
         why = await run_session(svc, reader, writer)
     finally:
         ACTIVE[name] -= 1
-        await _close(writer)
+        await _close(writer, svc.idle_s)
     if why not in ("eof", "client_gone"):
-        log.info("speech %s: connection from %s closed (%s)", name, addr, why)
+        log_throttled(log.info, name, addr, why, "closed")
         if why.startswith("refused_") or why in ("not_allowed", "line_too_long", "too_large", "invalid", "idle",
                                                   "utterance_too_long", "text_too_long"):
             metrics.count_speech_refused(name, why)
@@ -426,21 +447,52 @@ async def run_session(svc, reader, writer):
         if failed(ev):
             return ev.kind
         if ev.type == "describe":
-            if not await wyoming.write_event(writer, "info", info(svc)):
+            if not await wyoming.write_event(writer, svc.idle_s, "info", info(svc)):
                 return "client_gone"
             continue
         if ev.type == "ping":
-            if not await wyoming.write_event(writer, "pong", {}):
+            if not await wyoming.write_event(writer, svc.idle_s, "pong", {}):
                 return "client_gone"
             continue
         if not await session.handle(ev):
             return session.why or "ended"
 
 
-async def _close(writer):
+def log_throttled(emit, name, addr, why, verb, now=None):
+    """Log that a connection was refused or closed, throttled per (service, source, reason) and globally; True when
+    the line was written. A client looping connect/close must not flood the journal (and with it the AUDIT lines)."""
+    now = time.monotonic() if now is None else now
+    key = (name, addr, why)
+    entry = _LOG_LAST.pop(key, None) or [None, 0]
+    _LOG_LAST[key] = entry                      # most recently seen last
+    while len(_LOG_LAST) > MAX_LOG_SOURCES:
+        _LOG_LAST.pop(next(iter(_LOG_LAST)))
+    if entry[0] is not None and now - entry[0] < LOG_EVERY_S:
+        entry[1] += 1
+        return False
+    while _LOG_TIMES and _LOG_TIMES[0] <= now - 60:
+        _LOG_TIMES.popleft()
+    if len(_LOG_TIMES) >= LOG_PER_MIN:
+        entry[1] += 1
+        _LOG_WITHHELD[0] += 1
+        return False
+    _LOG_TIMES.append(now)
+    more = ""
+    if entry[1] or _LOG_WITHHELD[0]:
+        more = f" ({entry[1]} more from this source since its last line, {_LOG_WITHHELD[0]} withheld overall)"
+    emit("speech %s: connection from %s %s (%s)%s", name, addr, verb, why, more)
+    entry[0], entry[1], _LOG_WITHHELD[0] = now, 0, 0
+    return True
+
+
+async def _close(writer, timeout_s):
+    """Close the connection; what the peer has not taken within timeout_s is dropped. close() first flushes the bytes
+    still buffered, which a reading client wants (the last audio-stop) and a client that stopped reading never takes."""
     writer.close()
     try:
-        await writer.wait_closed()
+        await asyncio.wait_for(writer.wait_closed(), timeout_s)
+    except TimeoutError:  # exception-ok: network boundary, whether the peer takes the rest shows only the wait
+        writer.transport.abort()
     except ConnectionError:  # exception-ok: network boundary, the peer had already reset the connection
         pass
 

@@ -2,8 +2,8 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
-  "change_digest": "df476b6bf90ea702900485de1e51e1d2c8ccdb04251fb8e40e541ca61ae5f3b4",
+  "base_sha": "94bf4bd26da32c565c6e700e81747ad4e52a3739",
+  "change_digest": "dcd35e4a6f6ae88f509e1fabaf3faa8f3567f71b062104e4018548d30313d82f",
   "reviewed_paths": [
     "CHANGELOG.md",
     "design/control-ui.md",
@@ -24,7 +24,7 @@
     "B2",
     "B3"
   ],
-  "summary": "Router 0.65.0 changes only the operator web UI (B2) and its static test: the node, role and model lists become tables that only show (ADR-0186), and the role and model editors move to the new views #role/<name> and #model/<name>. Traced for TM-03 (same-origin XSS on the control port): every added element is built with h() and text nodes; the diff adds no innerHTML/outerHTML/insertAdjacentHTML, eval, Function, inline style or script, so the CSP stays as strict as before (checked in the browser: no CSP violation). Names that nodes report (B3: model names, GPU, agent version, loaded models) and role names reach the page as text or as attributes set through h(); route parameters in links go through encodeURIComponent in the existing route builder. The new views call the same control API requests with the same X-Skirnir-UI header as the editors did in the lists (measure, benchmark, save bar); no request path, method, authentication, CSRF protection or configuration key is added. The ':latest' suffix a role link may carry is stripped before the role lookup; an unknown role or model shows a fixed 'does not exist' text with the name as text.",
+  "summary": "Router 0.65.0 changes only the operator web UI (B2) and its static test: the node, role and model lists become tables that only show (ADR-0186), and the role and model editors move to the new views #role/<name> and #model/<name>. Traced for TM-03 (same-origin XSS on the control port): every added element is built with h() and text nodes; the diff adds no innerHTML/outerHTML/insertAdjacentHTML, eval, Function, inline style or script, so the CSP stays as strict as before (checked in the browser: no CSP violation). Names that nodes report (B3: model names, GPU, agent version, loaded models) and role names reach the page as text or as attributes set through h(); route parameters in links go through encodeURIComponent in the existing route builder. The new views call the same control API requests with the same X-Skirnir-UI header as the editors did in the lists (measure, benchmark, save bar); no request path, method, authentication, CSRF protection or configuration key is added. The ':latest' suffix a role link may carry is stripped before the role lookup; an unknown role or model shows a fixed 'does not exist' text with the name as text. After merging origin/main (psewar/skirnir#270, #267, #269 and #273: agent go.mod, request option checks, speech hardening, memory text checks; none touches the web UI files) the changelog row is v0.71.0 and the record is re-bound.",
   "findings": [],
   "tests": [
     {

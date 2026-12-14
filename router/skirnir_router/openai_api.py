@@ -7,9 +7,9 @@ import time
 
 from aiohttp import web
 
-from . import anthropic_api, proxy, reasoning, state
+from . import anthropic_api, proxy, reasoning, state, values
 from .common import openai_error, parse_tool_args, read_json
-from .outcome import failed
+from .outcome import failed, invalid
 from .shape import Shape
 
 
@@ -80,24 +80,34 @@ def oa_messages_to_native(msgs, preserve_tool_ids=False):
     return out
 
 
+_OA_NUMBERS = (("temperature", False), ("top_p", False), ("seed", True), ("frequency_penalty", False),
+               ("presence_penalty", False))
+
+
 def oa_options(b):
-    """Sampling-Parameter OpenAI -> Ollama options."""
+    """Sampling parameters OpenAI -> Ollama options, or a Problem 400 for a value that is not a number (or `stop` that is
+    neither text nor a list of texts). Until router 0.64.1 such a value ended in a 500."""
     o = {}
-    if b.get("temperature") is not None:
-        o["temperature"] = float(b["temperature"])
-    if b.get("top_p") is not None:
-        o["top_p"] = float(b["top_p"])
-    if b.get("seed") is not None:
-        o["seed"] = int(b["seed"])
-    mt = b.get("max_completion_tokens", b.get("max_tokens"))
-    if mt is not None:
-        o["num_predict"] = int(mt)
-    if b.get("stop"):
-        o["stop"] = [b["stop"]] if isinstance(b["stop"], str) else list(b["stop"])
-    if b.get("frequency_penalty") is not None:
-        o["frequency_penalty"] = float(b["frequency_penalty"])
-    if b.get("presence_penalty") is not None:
-        o["presence_penalty"] = float(b["presence_penalty"])
+    for key, whole in _OA_NUMBERS:
+        if b.get(key) is not None:
+            n = values.number(b[key], key, integer=whole)
+            if failed(n):
+                return n
+            o[key] = n
+    key = "max_completion_tokens" if b.get("max_completion_tokens") is not None else "max_tokens"
+    if b.get(key) is not None:
+        n = values.number(b[key], key, integer=True)
+        if failed(n):
+            return n
+        o["num_predict"] = n
+    stop = b.get("stop")
+    if stop:
+        if isinstance(stop, str):
+            o["stop"] = [stop]
+        elif isinstance(stop, list) and all(isinstance(s, str) for s in stop):
+            o["stop"] = list(stop)
+        else:
+            return invalid("stop must be text or a list of texts")
     return o
 
 
@@ -129,8 +139,11 @@ def oa_chat_to_native(b):
     think = oa_think(b)
     if failed(think):
         return think
+    options = oa_options(b)
+    if failed(options):
+        return options
     native = {"model": b.get("model"), "messages": oa_messages_to_native(b.get("messages"), preserve_tool_ids=isinstance(b.get("routing"), dict) and bool(b["routing"].get("session"))),
-              "stream": bool(b.get("stream", False)), "options": oa_options(b)}
+              "stream": bool(b.get("stream", False)), "options": options}
     if b.get("tools"):
         native["tools"] = b["tools"]
     fmt = oa_format(b)
@@ -345,7 +358,10 @@ async def handle_oa_completions(request):
     prompt = b.get("prompt", "")
     if isinstance(prompt, list):
         prompt = "".join(str(p) for p in prompt)
-    native = {"model": b.get("model"), "prompt": str(prompt), "stream": bool(b.get("stream", False)), "options": oa_options(b)}
+    options = oa_options(b)
+    if failed(options):
+        return openai_error(options.status, options.message)
+    native = {"model": b.get("model"), "prompt": str(prompt), "stream": bool(b.get("stream", False)), "options": options}
     if "routing" in b:
         native["routing"] = b["routing"]
     if b.get("suffix"):
