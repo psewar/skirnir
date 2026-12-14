@@ -51,6 +51,9 @@ router:
   # token: ...                              # nur fuer die TLS-Vorschaltstelle ollama_proxy (X-Router-Token)
   # ca_file: /etc/skirnir-agent/router-ca.pem   # private CA of the router's certificate, trusted in addition to the
   #                                            # system store for tunnel and updates (ADR-0070); empty = system store only
+  # allow_plain_http: router on loopback for a local test   # url only https:// unless this states why http:// (an
+  #                                            # unencrypted tunnel, anyone on the path can pose as the router) is accepted;
+  #                                            # logged at every start (0.44.2, ADR-0192)
 
 # ollama_proxy:                                 # TLS-Vorschaltstelle vor Ollama (Alternative ohne Tunnel; braucht router.token);
 #                                               #   reicht nur die Pfade des Tunnels durch, sonst 403 (0.44.1, ADR-0190)
@@ -131,7 +134,8 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 # ollama_update:                                # Ollama-Update ueber den Router (0.12.0; nur wenn Ollama ein Kind ist, s. children)
 #   enabled: false                              #   Standard an; der Agent laedt das Release-Archiv selbst von `source`
 #   source: https://github.com/ollama/ollama/releases/download/   # <source>v<version>/<datei> + sha256sum.txt (interner Spiegel moeglich)
-#   allow_downgrade: false                    # aeltere Version oder Vorabversion nur mit true (bewusstes Zurueckgehen, ADR-0073)
+#   allow_downgrade: false                    # aeltere Version oder Vorabversion nur mit true (bewusstes Zurueckgehen, ADR-0073);
+#                                             #   ebenso, wenn der Agent die installierte Version nicht kennt (0.44.2, ADR-0193)
 
 # gpu_guard:                                    # GPU-Schutz (12V-2x6-Stecker): Power-Limit 80 % des Standards, Stufe 2 bei
 #   enabled: false                              #   Dauer-Vollast, Spannungs-/Temperaturwarnung. Standard AN; false = abgewaehlt

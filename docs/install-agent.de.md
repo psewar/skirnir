@@ -229,6 +229,19 @@ router:
 
 (`setup --ca-file` unter Linux schreibt das). `check-config` lehnt eine unlesbare Datei oder eine ohne PEM-Zertifikat ab.
 
+Die Router-Adresse muss `https://` mit einem Host sein. Seit Agent 0.44.2 (ADR-0192) lehnen `check-config` und der Start
+`http://` ab: Der Tunnel liefe dann unverschlüsselt, und jeder auf dem Weg könnte Prompts und Antworten lesen und sich als
+Router ausgeben. Beide Einrichtungen fragen nur nach `https://`. Für einen Router auf Loopback in einem Test steht der Grund
+in der Konfiguration; der Agent nimmt das an und sagt es bei jedem Start:
+
+```yaml
+router:
+  url: http://127.0.0.1:11435
+  allow_plain_http: router on loopback for a local test
+```
+
+**Bricht Konfigurationen mit `http://`:** `allow_plain_http` mit dem Grund ergänzen, besser auf `https://` umstellen.
+
 ## Knoten freigeben
 
 Ein neuer Agent erzeugt beim ersten Start seinen Ed25519-Schlüssel, meldet sich an und wartet in der Web-UI unter *Knoten*

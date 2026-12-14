@@ -39,6 +39,10 @@ des Knotens, Steuernachrichten und alle Inferenz-Anfragen als gemultiplexte Stre
 - Der Router pingt alle 20 s; der Agent antwortet mit Pong und hält 90 s ohne jeden Rahmen für eine tote Verbindung.
 - Größen: Das Hello hat höchstens 32 KiB; der Router nimmt Rahmen bis 2 MiB an (der Go-Agent schickt Antwortkörper in
   Stücken von höchstens 32 KiB); der Go-Agent nimmt Rahmen bis 64 MiB an (ein Anfragekörper kommt in einem REQ-Rahmen).
+  Seit Agent 0.44.2 (ADR-0191) trägt der Go-Agent höchstens 128 Anfragen zugleich, deren REQ-Rahmen zusammen höchstens
+  256 MiB belegen (`agent_max_requests`, `agent_max_held_request_bytes` in [`index.json`](protocol/index.json)).
+- Die Router-URL ist `https://`; seit Agent 0.44.2 (ADR-0192) nimmt der Go-Agent `http://` (einen unverschlüsselten
+  `ws://`-Tunnel) nur an, wenn seine Einstellung `router.allow_plain_http` den Grund nennt.
 - Neuverbindung: Der Go-Agent versucht es nach 1, 2, 5, 10, dann alle 30 s, nach `revoked` alle 5 Minuten.
 
 ## Anmeldung
@@ -122,7 +126,12 @@ anderes nutzen kann (ADR-0073):
   verglichen). Im Router-Modus lädt und entlädt llama-server damit einzelne Modelle. `/models` selbst (Herunterladen,
   Löschen) bleibt mit jeder Methode abgelehnt, und bei `ollama` und `openai` sind beide Pfade ebenfalls abgelehnt.
 
-Eigene Ablehnungen des Agenten sind ein RESP mit `403` oder `405`, ein DATA-Rahmen mit
+- Ein REQ, das die Anfragegrenze des Agenten (oben) überschreiten würde, bekommt `503` mit dem Grund
+  `request_limit_on_node` (Agent 0.44.2, ADR-0191), ohne den Upstream zu erreichen. Der Router behandelt das wie jedes
+  `5xx` vor dem ersten Byte und versucht den nächsten Kandidaten. Der Agent beantwortet es, bevor er den nächsten Rahmen
+  liest.
+
+Eigene Ablehnungen des Agenten sind ein RESP mit `403`, `405` oder `503`, ein DATA-Rahmen mit
 [`{"error":{"reason":...}}`](protocol/node-refusal.schema.json) und END.
 
 ### Heartbeat

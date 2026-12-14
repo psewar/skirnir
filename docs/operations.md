@@ -270,8 +270,11 @@ out of routing, waits until no request is running and releases the swap (agent 0
 files, restarts it and rolls back if the new version does not answer. While an update runs the router does not prewarm the
 node, and it prewarms once when the update is done. The router therefore chooses only the version, never the code, and
 since agent 0.31.0 no older version: an order below the installed Ollama (or a pre-release) is refused unless the node's
-configuration sets `ollama_update.allow_downgrade: true` for a deliberate rollback (ADR-0073). Windows nodes only for now;
-Linux archives are tar.zst.
+configuration sets `ollama_update.allow_downgrade: true` for a deliberate rollback (ADR-0073). Since agent 0.44.2
+(ADR-0193) the same holds when the agent does not know the installed version (Ollama does not answer, and its program is
+not asked because others can change it): the order is refused with the kind `installed_unknown` in the report. Start
+Ollama once, make its folder writable only by the administrators, or set `allow_downgrade`. An installed pre-release
+(`0.14.0-rc2`) compares by its release part. Windows nodes only for now; Linux archives are tar.zst.
 
 **Which Ollama, and why not** (router 0.48.0, agent 0.38.0, ADR-0158): on a node whose upstream is an OpenAI-compatible
 server with a standby Ollama (`tunnel.upstream_fallback`), the standby child is the Ollama the agent updates; the heartbeat

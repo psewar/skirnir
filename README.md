@@ -123,7 +123,8 @@ on IIS as a self-contained package without a Python installation ([docs/install-
   `https://<name>:11435`, the operator's update key or empty, the user allowed to control the service).
 - Linux: `chmod +x skirnir-agent-<version>-linux-amd64 && sudo ./skirnir-agent-<version>-linux-amd64 setup --router https://<name>:11435`
 
-The node must trust the router's certificate (a public one, or a private CA in `router.ca_file`). Details:
+The node must trust the router's certificate (a public one, or a private CA in `router.ca_file`); the agent accepts only an
+`https://` router address (`http://` only with a stated `router.allow_plain_http`, agent 0.44.2). Details:
 [docs/install-agent.md](docs/install-agent.md).
 
 **4. Approve the node.** It appears as pending in the web UI under *Nodes*. On the node run `skirnir-agent identity` (as

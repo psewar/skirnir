@@ -225,7 +225,7 @@ func (u *OllamaUpdater) awaitSwap(ctx context.Context, version string) error {
 			if v == version {
 				return nil
 			}
-			u.log.Warnf("ollama-update: release for %s ignored, the order is %s", v, version)
+			u.log.PeerWarnf("ollama_swap_ignored", "ollama-update: release for %q ignored, the order is %q", peerText(v), version)
 		case <-t.C:
 			return fmt.Errorf("Router gab den Tausch nicht innerhalb %s frei - nichts getauscht, Ollama laeuft unveraendert", u.swapWait)
 		case <-ctx.Done():
@@ -251,12 +251,15 @@ func (u *OllamaUpdater) Report() *UpdateReport {
 	return &r
 }
 
-func (u *OllamaUpdater) set(state, version, msg string) {
+func (u *OllamaUpdater) set(state, version, msg string) { u.setKind(state, version, msg, "") }
+
+// setKind reports a state with a fixed failure type (kind, "" for none; ollamaUpdateKind).
+func (u *OllamaUpdater) setKind(state, version, msg, kind string) {
 	u.mu.Lock()
-	u.report = &UpdateReport{Version: version, State: state, Message: msg, TS: time.Now().Format(time.RFC3339)}
+	u.report = &UpdateReport{Version: version, State: state, Message: msg, Kind: kind, TS: time.Now().Format(time.RFC3339)}
 	u.mu.Unlock()
 	if u.log != nil {
-		u.log.Infof("ollama-update: %s %s %s", version, state, msg)
+		u.log.PeerInfof("ollama_update_state", "ollama-update: %q %s %q", peerText(version), state, peerText(msg))
 	}
 }
 
@@ -265,7 +268,7 @@ func (u *OllamaUpdater) Handle(o OllamaUpdateOrder) {
 	u.mu.Lock()
 	if u.busy {
 		u.mu.Unlock()
-		u.log.Warnf("ollama-update: order for %s dropped, one is already running", o.Version)
+		u.log.PeerWarnf("ollama_update_dropped", "ollama-update: order for %q dropped, one is already running", peerText(o.Version))
 		return
 	}
 	u.busy = true
@@ -276,10 +279,10 @@ func (u *OllamaUpdater) Handle(o OllamaUpdateOrder) {
 			u.busy = false
 			u.mu.Unlock()
 		}()
-		u.log.Infof("ollama-update: order for %s (%s, %d MB)", o.Version, o.File, o.Size>>20)
+		u.log.PeerInfof("ollama_update_order", "ollama-update: order for %q (%q, %d MB)", peerText(o.Version), peerText(o.File), o.Size>>20)
 		if err := u.run(o); err != nil {
-			u.set("failed", o.Version, err.Error())
-			u.log.Warnf("ollama-update: failed: %v", err)
+			u.setKind("failed", o.Version, err.Error(), ollamaUpdateKind(err))
+			u.log.PeerWarnf("ollama_update_failed", "ollama-update: failed: %q", peerText(err.Error()))
 		}
 	}()
 }
@@ -577,7 +580,7 @@ func (u *OllamaUpdater) run(o OllamaUpdateOrder) error {
 	}
 	u.mu.Lock()
 	if p := u.proof; p != nil { // a new order supersedes the proof of the previous one (it reuses the staging folder)
-		u.log.Infof("ollama-update: proof of %s at the standby's next start dropped - order for %s replaces it", p.version, o.Version)
+		u.log.Infof("ollama-update: proof of %s at the standby's next start dropped - order for %q replaces it", p.version, peerText(o.Version))
 		u.proof = nil
 	}
 	u.mu.Unlock()
@@ -772,7 +775,7 @@ func (u *OllamaUpdater) prove(p *standbyProof) {
 }
 
 // installedVersion: the version the running Ollama reports, else the version of the installed binary; "" if neither is
-// known (then no downgrade can be judged and the order proceeds as before).
+// known (then no downgrade can be judged, and since agent 0.44.2 the order is refused, ADR-0193).
 // For the heartbeat too (a stopped standby, ADR-0158), so it does not run the binary on every call: the version last seen
 // running or installed comes first, and the binary runs (`--version`, as the agent) only when nobody but the system and
 // the administrators can change it (ADR-0085, TM-14).
@@ -817,15 +820,51 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// Fixed kinds of a refused Ollama order, reported in the ollama_update block (UpdateReport.Kind) and read with errors.Is,
+// never from the message (ADR-0193).
+const updateKindInstalledUnknown = "installed_unknown"
+
+var (
+	errOllamaDowngrade        = errors.New("older or non-release Ollama refused (ollama_update.allow_downgrade: false)")
+	errOllamaInstalledUnknown = errors.New("installed Ollama version unknown (ollama_update.allow_downgrade: false)")
+)
+
+// ollamaUpdateKind maps a failed Ollama order to its fixed kind; "" for every other failure.
+func ollamaUpdateKind(err error) string {
+	switch {
+	case errors.Is(err, errOllamaDowngrade):
+		return updateKindDowngrade
+	case errors.Is(err, errOllamaInstalledUnknown):
+		return updateKindInstalledUnknown
+	}
+	return ""
+}
+
 // ollamaDowngradeRefusal (ADR-0073, TM-14): a compromised router could otherwise pin an Ollama release with known flaws on a
 // node where Ollama runs with the agent's service rights. Same rule as the agent's own update (downgradeRefusal, ADR-0054):
 // older or non-release versions only with ollama_update.allow_downgrade.
+// Since agent 0.44.2 (ADR-0193) an installed version the agent does not know is refused the same way instead of letting
+// every order pass: a router could otherwise downgrade a stopped Ollama the agent may not ask. A pre-release
+// (0.14.0-rc2) compares by its release part, so 0.14.0 and newer pass. Any other version that is not a release (a local
+// build) keeps the rule of downgradeRefusal: it has no order to protect.
 func ollamaDowngradeRefusal(installed, want string, allow bool) error {
 	if allow {
 		return nil
 	}
-	if downgradeRefusal(installed, want, false) != nil {
-		return fmt.Errorf("Ollama %s refused: the installed Ollama is %s; an older or non-release version needs ollama_update.allow_downgrade: true", want, installed)
+	if installed == "" {
+		return fmt.Errorf("%w: Ollama %s refused - the installed version is unknown: Ollama does not answer and its program was "+
+			"not asked (others can change it, ADR-0085) or gave no version. Start Ollama once, make its folder writable only by "+
+			"the administrators, or set ollama_update.allow_downgrade: true", errOllamaInstalledUnknown, want)
+	}
+	base := installed
+	if i := strings.IndexAny(base, "-+"); i >= 0 {
+		if _, ok := releaseVersion(base[:i]); ok {
+			base = base[:i]
+		}
+	}
+	if downgradeRefusal(base, want, false) != nil {
+		return fmt.Errorf("%w: Ollama %s refused: the installed Ollama is %s; an older or non-release version needs ollama_update.allow_downgrade: true",
+			errOllamaDowngrade, want, installed)
 	}
 	return nil
 }

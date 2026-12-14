@@ -96,7 +96,7 @@
         "version": {"type": "string", "description": "Version of the order."},
         "state": {"type": "string", "description": "Agent update: downloading, applied, failed. Ollama update: checking, downloading, extracting, ready (waits for ollama-swap), swapping, applied, failed."},
         "message": {"type": "string", "description": "Human-readable detail, for display only. Not a control signal."},
-        "kind": {"type": "string", "description": "Fixed failure type of an agent update, empty for none: app_control (an application control policy blocked the new binary; the router retries later) or downgrade (the agent refused an older version). Always sent by agents since 0.19.1; absent in Ollama update reports.", "x-since-agent": "0.19.1"},
+        "kind": {"type": "string", "description": "Fixed failure type, empty for none. Agent update: app_control (an application control policy blocked the new binary; the router retries later) or downgrade (the agent refused an older version). Ollama update since agent 0.44.2 (ADR-0193): downgrade (an older or non-release version than the installed one) or installed_unknown (the agent does not know the installed version, so it refused the order without ollama_update.allow_downgrade). Always sent by agents since 0.19.1, empty in Ollama update reports before 0.44.2. For display; the router decides nothing on it yet.", "x-since-agent": "0.19.1"},
         "ts": {"type": "string", "description": "RFC 3339 time of the report."}
       },
       "required": ["state"],

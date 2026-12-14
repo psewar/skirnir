@@ -159,7 +159,7 @@ func (h *Heartbeat) ack(r hbResponse) {
 	h.guardAck = r.GuardAck
 	h.mu.Unlock()
 	if changed {
-		h.log.Infof("heartbeat: router sees us as '%s' %s", r.State, r.BusyReason)
+		h.log.PeerInfof("heartbeat_state", "heartbeat: router sees us as %q %q", peerText(r.State), peerText(r.BusyReason))
 	}
 }
 
