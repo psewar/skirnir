@@ -1,7 +1,7 @@
 {
   "protocol": "skirnir router-agent tunnel",
   "version": 1,
-  "description": "Machine-readable index of docs/protocol.md: frame codes, text messages and their schemas, the agent's passthrough allowlist and the size and time limits. test/selftest_protocol.py and agent/protocol_conformance_test.go compare it with the router, the Go agent and the test fake agent.",
+  "description": "Machine-readable index of docs/protocol.md: frame codes, text messages and their schemas, the agent's passthrough allowlist (passthrough_llama_server: added only for tunnel.upstream_api llama-server, agent 0.44.0, ADR-0187) and the size and time limits. test/selftest_protocol.py and agent/protocol_conformance_test.go compare it with the router, the Go agent and the test fake agent.",
   "endpoint": "/v1/tunnel",
   "text_messages": {
     "challenge": {"direction": "router-to-agent", "schema": "challenge.schema.json"},
@@ -38,6 +38,10 @@
     "/v1/chat/completions": ["POST"],
     "/v1/embeddings": ["POST"],
     "/v1/models": ["GET"]
+  },
+  "passthrough_llama_server": {
+    "/models/load": ["POST"],
+    "/models/unload": ["POST"]
   },
   "limits": {
     "hello_max_bytes": 32768,

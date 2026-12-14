@@ -95,7 +95,7 @@
     "upstream_api": {
       "type": "string",
       "enum": ["ollama", "openai"],
-      "description": "Kind of upstream. Absent means ollama; the Go agent sends only openai, for an OpenAI-compatible server.",
+      "description": "Kind of upstream, as the chat API it takes. Absent means ollama; the Go agent sends only openai, for an OpenAI-compatible server (tunnel.upstream_api openai, and since agent 0.44.0 also llama-server: whether that one loads and unloads single models is the OLLAMA frame's model_load_api, ADR-0187).",
       "x-since-agent": "0.21.0"
     },
     "upstream_release": {

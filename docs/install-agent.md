@@ -167,6 +167,44 @@ The example `children:` entry for Ollama, including the folder rights it needs, 
 [agent/config.example.yaml](../agent/config.example.yaml). After editing the configuration run `skirnir-agent check-config`
 and restart the service (`skirnir-agent restart` on Windows, `systemctl restart skirnir-agent` on Linux).
 
+## llama-server in router mode behind the agent
+
+llama.cpp's `llama-server`, started without a model (no `-m`), runs as a router of its own: it serves the models of its
+cache, of `--models-dir <folder>` or of `--models-preset <file>`, and loads and unloads them one by one, each in a process
+of its own. Since agent 0.44.0 and router 0.66.0
+([ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)) the Skirnir
+router steers such a server model by model, as it steers Ollama:
+
+```yaml
+tunnel:
+  upstream: http://127.0.0.1:8080
+  upstream_api: llama-server      # OpenAI-compatible; in router mode the router loads and unloads its models
+  # upstream_child: llama         # optional: the child that runs it, for the standby switch and the window
+```
+
+- When a game starts, the router unloads every model except the `busy_ok` ones, one by one; the small models keep serving
+  during the game, without a standby Ollama. When the card is free, it preloads the roles' rank-1 models, and a request
+  loads the model it needs. A server started with one model (`-m`) is handled as with `upstream_api: openai`.
+- Run the server as an agent child (`children:`, as in [reference.md](reference.md#optional-openai-compatible-node)) and
+  switch the Ollama child off: both need the GPU. On Windows the GPU memory of its model processes then counts as the
+  agent's own; on Linux the agent does not measure it per process, so it counts as foreign memory there (see the reference
+  for what that means).
+- `tunnel.upstream_child` is optional. Without it the router never stops the server; with it, the hold stays available for
+  the standby switch and the upstream window.
+- Put each model into the router's catalog with `weights_gib` (and `kv_gib_per_1k`): the server reports no sizes, and the
+  router plans its loads with these numbers.
+- Recommended start argument: `--models-memory-margin <MiB>`. With it the server keeps that much GPU memory free per device
+  and unloads its least recently used models until a new one fits, so a load the router did not plan, such as another
+  client's request, does not run out of memory. `--models-max` (default 4) caps how many models it keeps loaded.
+- `--sleep-idle-seconds <s>` and `busy_ok` work together: the server frees models that have been idle that long and
+  reloads one on its next request, the router unloads the big ones when a game starts and keeps the `busy_ok` ones. A
+  sleeping model counts as not loaded, and prewarm leaves it asleep.
+- Autoload (`--models-autoload`, the default) may stay on or be switched off with `--no-models-autoload`: the router loads
+  a model with `POST /models/load` before it sends a request for it.
+
+The agent forwards only `POST /models/load` and `POST /models/unload` to the server, never `/models` itself, which
+downloads and deletes models; download models on the node itself.
+
 ## Trusting the router's certificate
 
 The agent verifies the router's certificate for the tunnel and for update downloads with the operating system's trust
@@ -212,9 +250,11 @@ needs no secrets of its own. No token, no firewall rule, no IP by hand.
 - Can run Ollama and further services as children (above).
 - Forwards to Ollama only what the router needs: `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings`,
   `/api/show`, `GET /api/tags`, `/api/ps`, `/api/version` and, for OpenAI-compatible servers, `POST /v1/chat/completions`,
-  `/v1/embeddings`, `GET /v1/models`. Anything else - model management such as `/api/pull` or `/api/delete`, blob uploads -
-  is answered 403 `path_not_allowed_on_node` without reaching Ollama, which runs with the agent's service rights
-  (agent 0.31.0, ADR-0073). Models are pulled on the node itself.
+  `/v1/embeddings`, `GET /v1/models`, and for a llama-server in router mode (`upstream_api: llama-server`, agent 0.44.0)
+  `POST /models/load` and `POST /models/unload`. Anything else - model management such as `/api/pull`, `/api/delete` or
+  llama-server's `/models` (download, delete), blob uploads - is answered 403 `path_not_allowed_on_node` without reaching
+  Ollama or the server, which run with the agent's service rights (agent 0.31.0, ADR-0073). Models are pulled on the node
+  itself.
 - Optionally provides a TLS proxy in front of Ollama (`ollama_proxy`, port 11443, certificate pinned by fingerprint) for
   routers that should access it directly without the tunnel.
 - **Guards the GPU** with a power limit, on by default ([reference.md](reference.md#gpu-guard)).

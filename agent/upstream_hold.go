@@ -19,6 +19,10 @@ import (
 // The watcher reports both as a fact (OLLAMA frame upstream_state "held" / "starting", up with nothing loaded), so
 // the router sees "the node is there, its model is not" instead of inferring "down" from failed polls.
 //
+// llama-server in router mode (agent 0.44.0, ADR-0187) can unload single models; the watcher reports that as
+// model_load_api, and the router then unloads the models a game must not share the card with instead of sending a hold.
+// The orders work for it all the same (the router still uses them for a standby switch or its upstream window).
+//
 // Standby Ollama (agent 0.23.0, tunnel.upstream_fallback): a held upstream leaves the node with nothing to serve
 // during a game, not even the small busy_ok model of the voice assistant. With a fallback child the agent starts that
 // Ollama once the upstream has stopped and sends the tunnel's requests there; the watcher reports Ollama's models

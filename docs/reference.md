@@ -329,6 +329,50 @@ night. During the day the standby Ollama serves and is prewarmed like any Ollama
 - Inside the window, a held server is released once the node is free and the standby has been idle for the same time, so a
   deliberate standby request at night does not switch back and forth.
 
+**llama-server in router mode** (router 0.66.0, agent 0.44.0,
+[ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)): llama.cpp's
+`llama-server` started without a model (no `-m`; the models come from its cache, `--models-dir` or `--models-preset`) runs
+as a router of its own: it lists every model it knows in `/v1/models` with a status (`unloaded`, `loading`, `loaded`, `sleeping`, ...) and loads and
+unloads single models on request, each in a process of its own. With `tunnel.upstream_api: llama-server` the agent treats it
+as an OpenAI-compatible server, so everything above applies (chat, embeddings, catalog, reasoning levels, profile), and in
+addition:
+
+- it reports every listed model as installed and only those with the status `loaded` as loaded;
+- while the server answers in router mode (every listed model carries a status), its OLLAMA frame says so as the fact
+  `model_load_api: "llama-server"` ([protocol](protocol.md)); a server started with `-m`, a held or starting server and the
+  standby Ollama report no such fact;
+- it forwards exactly `POST /models/load` and `POST /models/unload` from the router to that server, never `/models` itself
+  (download, delete), and to no other kind of upstream.
+
+A node with the fact (the UI shows its inference server as "llama-server, loads and unloads models one by one") is handled
+like an Ollama node instead of being held:
+
+- When it turns busy, the router unloads every loaded model that is not a `busy_ok` model and has no request in flight, one
+  by one with `POST /models/unload?wait=1`, which answers once the model's process has exited. The `busy_ok` models stay
+  loaded and serve during the game, without a standby Ollama. A model with a request in flight follows at the next check
+  (`unload_on_busy_interval_s`). Quiet (ADR-0061) stops this as it stops Ollama's unloads.
+- When it is free, prewarm loads the roles' rank-1 models with `POST /models/load`, one after the other, within the same
+  budget as on an Ollama node. The server reports size 0 for its models, so the catalog's `weights_gib` and `kv_gib_per_1k`
+  count: put the server's models into the catalog, or they count as almost nothing. Unlike Ollama the server does not
+  evict a model to load another, so the models it keeps loaded besides the rank-1 models count against the budget too.
+- A request for a model that is not loaded loads it with `POST /models/load` and waits until the agent reports it loaded, up
+  to three minutes; two requests for the same model share one load.
+- The admin unload (`POST /admin/nodes/{fp}/unload`, [operations](operations.md)) works on such a node.
+
+Without the fact (an agent before 0.44.0, `upstream_api: openai`, a server started with one model) the node is handled as
+described above, with the hold. `tunnel.upstream_child` stays optional: with it, a held server is released as before, and the
+standby switch and the window keep working. llama-server's own `--sleep-idle-seconds` and `busy_ok` work together: the
+server frees idle models itself, the router unloads the big ones when a game starts and leaves the `busy_ok` ones loaded. A
+model the server lists as sleeping counts as not loaded: prewarm leaves it asleep, and a request for it goes to the server,
+which reloads it for that request. Before a load the router asks the server for the model's status, because the server
+refuses `/models/load` for a model whose process runs (loaded, loading or sleeping). When the server runs as an agent child, its model processes
+are the child's own: on Windows their GPU memory counts as the agent's children's (`children_vram_mib`). On Linux the agent
+does not measure GPU memory per process, for any child: there the models count as foreign memory, as for every
+OpenAI-compatible server, and a large loaded model can make the node busy, after which the router unloads it. Until the
+agent measures this on Linux, the node's busy threshold for foreign memory (`busy_foreign_gib`) can be raised above the
+largest model, at the cost of not seeing a smaller game. A server that is not an agent child counts as foreign memory on
+every system.
+
 ## Limits and non-goals
 
 - One router process, not a cluster: shared state (queue, breaker, registry) lives in memory and in JSON files.
