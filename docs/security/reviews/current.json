@@ -2,8 +2,8 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "d41346ae3a6e9a1d3d9db7546008f04a412e5436",
- "change_digest": "c5a7e1ce7e5919b3ab4d0fdcd756b4a512f23b5ed413272a8d40fca4fd180282",
+ "base_sha": "1817241db51bbfae837655036e697139276ea7bd",
+ "change_digest": "061734fbfa846426f1af6eccb10f2ecf967944bf5e2bc760b72e60ff7c079e74",
  "reviewed_paths": [
   "AGENTS.md",
   "CHANGELOG.md",
@@ -52,6 +52,6 @@
  "limitations": [
   "The commented-key scanner needs one key per line; commented flow mappings are not read (the agent example has none).",
   "The new example comments are English inside a mostly German example file.",
-  "check_adr_index.py fails on this branch alone until ADR-0205 (psewar/skirnir#288) is merged."
+  "check_adr_index.py failed on this branch alone until ADR-0205 was merged; resolved by merging main after psewar/skirnir#288."
  ]
 }
