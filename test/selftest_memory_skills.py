@@ -20,12 +20,15 @@ import sys
 import tempfile
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from selftest_memory import BASE, MemoryHarness, PROJECT, policy
 from store_engines import POSTGRES_ONLY, PostgresEngine, SqliteEngine, prepare
 from skirnir_router import config, context_ops, memory, memory_mcp, memory_skills, session_api, skills, sqlite_migrations, state
+from skirnir_router.context_config import ContextConfig
+from skirnir_router.memory_config import HindsightConfig
 from skirnir_router.outcome import failed
 from skirnir_router.session_config import SessionConfig
 from skirnir_router.shared_config import parse_scopes
@@ -551,6 +554,18 @@ class SkillsHttpContract:
                 await context_ops.poll(self.client.server.app)
             self.assertEqual(context_ops.snapshot()["skills"], {})
         self.assertEqual(self.calls, [])
+
+    async def test_the_status_poll_takes_a_configuration_without_memory_scopes(self):
+        # A minimal configuration (as the ordered-shutdown test builds one) has no memory_scopes attribute at all; the
+        # poll reads it as the rest of the router does, with getattr (CI found an AttributeError here on PostgreSQL).
+        previous = state.CFG
+        state.CFG = SimpleNamespace(session_store=SessionConfig(enabled=True), context_manager=ContextConfig(),
+                                    hindsight=HindsightConfig())
+        try:
+            await context_ops.poll({session_api.STORE_KEY: self.real})
+        finally:
+            state.CFG = previous
+        self.assertEqual(context_ops.snapshot()["skills"], {})
 
     async def test_a_proposal_survives_a_restart(self):
         status, value = await self.propose()

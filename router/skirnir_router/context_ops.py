@@ -26,7 +26,7 @@ async def poll(api):
                   skills={}, checked_at=int(time.time()))
     if cfg.enabled and store is not None:
         STATUS["session_store"] = "unavailable" if failed(await store.health()) else "available"
-        if any(scope.get("kind") == "skills" for scope in (state.CFG.memory_scopes or {}).values()):
+        if any(scope.get("kind") == "skills" for scope in (getattr(state.CFG, "memory_scopes", {}) or {}).values()):
             skills = await store.skill_counts()   # ADR-0198: proposed and approved skills per skills scope, counts only
             if not failed(skills):
                 STATUS["skills"] = skills

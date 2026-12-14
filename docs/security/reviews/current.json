@@ -3,7 +3,7 @@
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review, with an independent read by a second agent",
   "base_sha": "59b9209f71e9db1f54ce0bc14f81d47c36784166",
-  "change_digest": "d31c685d1130849815eefbd7ebdff669df464d59ee58f0dae4849d67fa0e76b1",
+  "change_digest": "c2ec6cbc42ec9a88d038c671d8b188a6d3824d06f0229de397b508095a6f2714",
   "reviewed_paths": [
     ".github/workflows/ci.yml",
     "CHANGELOG.md",
@@ -97,6 +97,12 @@
     },
     {
       "id": "TM-10",
+      "evidence": "CI's PostgreSQL job (sessions-postgres) failed in integration_interoperability.py OrderedShutdownTests.test_maintenance_ends_its_cleanup_before_the_pool_closes: context_ops.poll read state.CFG.memory_scopes directly, and a minimal configuration without that attribute raised AttributeError inside the status poll (a crash of the maintenance task, not a disclosure). The test is PostgreSQL-only, so the local SQLite runs skipped it.",
+      "resolution": "poll reads getattr(state.CFG, 'memory_scopes', {}) as memory.py and memory_skills.policy do. New test test_the_status_poll_takes_a_configuration_without_memory_scopes runs on both engines and fails with that AttributeError without the fix. The PostgreSQL-only statements were re-read against their ADR-0145 counterparts (int days in $n*interval '1 day', lists for ANY($n::text[]), record() for UUIDs and datetimes); no further difference found.",
+      "disposition": "fixed"
+    },
+    {
+      "id": "TM-10",
       "evidence": "Residual, recorded in the register's validation gap: a skill is an instruction; a writer and a reviewer together, or a stolen reviewer token with a writer token, can publish a harmful one; look-alike letters pass; withdrawals are not journaled, so restoring an older store serves withdrawn skills again; rows of a removed or reclassified scope keep approved text unreachably; a writer without read learns version counts and open names; roles follow client names.",
       "resolution": "Documented in ADR-0198, ADR-0199, the design document and TM-10; operators withdraw skills before removing a scope and after a restore, and keep at least two reviewers. Not accepted by this review: only the maintainer accepts a risk.",
       "disposition": "baseline"
@@ -106,7 +112,7 @@
     {
       "command": "python test/selftest_memory_skills.py",
       "result": "passed",
-      "evidence": "28 tests, 17 on SQLite plus validation, configuration and migration; 11 PostgreSQL tests skipped locally. Covers unreviewed not served, self-approval and non-reviewer approval refused, oversized and invalid front matter refused, withdrawn gone, scope isolation, fact paths refused, the review findings above. Seven mutations undoing each review fix were all caught."
+      "evidence": "30 tests, 18 run (12 HTTP contract tests on SQLite plus validation, configuration and migration); the 12 PostgreSQL contract tests skipped locally. Covers unreviewed not served, self-approval and non-reviewer approval refused, oversized and invalid front matter refused, withdrawn gone, scope isolation, fact paths refused, the review findings above. Seven mutations undoing each review fix were all caught."
     },
     {
       "command": "every test/selftest_*.py listed in .github/workflows/*.yml (125) and the four session-store integrations on SQLite",
@@ -131,7 +137,7 @@
     {
       "command": "SKIRNIR_TEST_SESSION_DSN=<disposable PostgreSQL> python test/selftest_memory_skills.py and the session-store integrations",
       "result": "not_run",
-      "evidence": "A throwaway PostgreSQL container was available, but asyncpg is not installed locally; CI's sessions-postgres job runs these. The PostgreSQL statements follow patterns already proven there (interval arithmetic, ANY, FOR UPDATE SKIP LOCKED, advisory lock)."
+      "evidence": "A throwaway PostgreSQL container was available, but asyncpg is not installed locally; CI's sessions-postgres job runs these. Its first run failed at integration_interoperability.py (the poll finding above, now fixed) and stopped there, so the skills and review self-tests have not run on PostgreSQL yet; the next CI run is their first."
     },
     {
       "command": "bash test/smoke_container.sh --selftests; bash test/unit_hardening_check.sh; Go agent checks",
