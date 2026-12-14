@@ -2,26 +2,46 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "00e760bca52ee2b80c9d1ad77d7d9490c71c9d06",
- "change_digest": "d83e7a8ad12b92ab7643253e6c689f0b3eb27f8445dffa753fc0acec9802fb84",
+ "base_sha": "d41346ae3a6e9a1d3d9db7546008f04a412e5436",
+ "change_digest": "c5a7e1ce7e5919b3ab4d0fdcd756b4a512f23b5ed413272a8d40fca4fd180282",
  "reviewed_paths": [
+  "AGENTS.md",
   "CHANGELOG.md",
+  "agent/README.md",
+  "agent/config.example.yaml",
+  "agent/config_example_test.go",
+  "docs/adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md",
+  "docs/adr/README.md",
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
   "docs/security/reviews/current.json"
  ],
  "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.73.2 / agent 0.44.2 (tag v0.79.2): the changelog row v0.79.2 takes the table's link form, and the six rows v0.75.0 to v0.79.1 written as 'vX (unreleased)' say they are included in v0.79.2 and not released on their own, as the rows v0.70.1 to v0.74.2 do for v0.74.3. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added lines name only the public release URL of this repository.",
+ "boundaries": [
+  "B8"
+ ],
+ "summary": "No router or agent behaviour change and no version change (ADR-0206). agent/config.example.yaml gains 20 commented keys (13 of gpu_guard, tunnel.upstream_fallback.{child, upstream, max_ram_percent}, mqtt.{device_name, manufacturer, model, stt_fallback_port}) with defaults and effects taken from the code; two comment-only tidy-ups (gpu_guard.enabled shown with its default true; the two commented logging blocks merged so uncommenting cannot produce a duplicate key). The parsed example is unchanged: decoded into Config, into a generic map, through loadConfig, and with Python yaml.safe_load, old (d41346a) and new are equal. New agent/config_example_test.go (test only, not in the binary): walks Config by reflection (unexported fields skipped as yaml.v3 does; types with their own UnmarshalYAML in an explicit configDecoders table that fails when missing or stale), checks the walk against yaml.v3 by decoding a document of all derived paths with unknown keys refused, and requires every path as a real or commented key; exemptions need a reason and a stale one fails. AGENTS.md, docs/install-agent EN/DE and agent/README.md name the test. B8 because agent/ changes (a test file and example comments); no shipped agent binary changes, since tests and the example are not compiled into it. No comment suggests weakening a security default; router.allow_plain_http and the TLS settings keep their meaning.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/check_public_changes.py",
+   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./...",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "gofmt prints nothing, vet passes for host and windows, go test passes on Windows with Go 1.27.5 (the go.mod toolchain); CI runs go test on Linux and Windows."
   },
   {
-   "command": "python tools/check_neutral.py",
+   "command": "failure self-check of TestConfigExampleListsEveryKey",
    "result": "passed",
-   "evidence": "files and branch commits, with the private site term lists; run after committing."
+   "evidence": "a deleted key, a key at the wrong nesting and two stale exemptions each fail with the missing paths; the unchanged old example fails with the 20 missing keys."
+  },
+  {
+   "command": "full local run of every workflow command (scratchpad full_check.sh, NO_E2E: no router change)",
+   "result": "passed",
+   "evidence": "128 workflow commands without the end-to-end suite (router unchanged): only check_adr_index.py (gap ADR-0205 until psewar/skirnir#288 is merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; in agent/ gofmt, go vet (host and windows) and go test ./... pass."
+  },
+  {
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
+   "result": "passed",
+   "evidence": "run after staging this record and after committing; files, commits and the PR text."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -30,6 +50,8 @@
   }
  ],
  "limitations": [
-  "Scope is the first cell of seven rows of CHANGELOG.md; nothing else was reviewed for this change."
+  "The commented-key scanner needs one key per line; commented flow mappings are not read (the agent example has none).",
+  "The new example comments are English inside a mostly German example file.",
+  "check_adr_index.py fails on this branch alone until ADR-0205 (psewar/skirnir#288) is merged."
  ]
 }
