@@ -70,6 +70,13 @@ Besitzer sie später löschen kann. `skirnir_memory_deletions_stuck` zählt Lös
 (Grant weg, Bank geändert): Dieses Wissen kann noch in Hindsight liegen. Der Posture-Bericht nennt Sessions ohne
 Aufbewahrungsgrenze, beim Session-Löschen behaltenes Gedächtnis und Outbox-Inhalte ohne Aufbewahrungsgrenze (Info).
 
+Lässt sich `deletions.jsonl` nicht schreiben, wartet die Zeile einer abgeschlossenen Löschung im Speicher (höchstens
+10000) und wird mit der nächsten Löschung oder einem neuen Versuch aus der periodischen Schleife des Routers alle 60 s
+geschrieben; bis dahin nennt das Problem `deletion_journal_not_writable`, wie viele warten, und Zeilen über der Grenze
+zählt `deletion_journal_incomplete` bis zum Neustart
+([ADR-0200](../docs/adr/0200-storage-failures-are-reported-as-problems.md)). Ein unlesbares Journal beim Start hält den
+Router weiterhin an, bevor etwas gesendet wird.
+
 Outbox, Operationsstatus und Abgleich erreichen das Gedächtnissystem nur über die Schnittstelle für Gedächtnis-Backends
 ([ADR-0115](../docs/adr/0115-long-term-memory-goes-through-a-memory-backend-interface.md),
 [Backend-Schnittstelle](hindsight-memory.md#backend-interface)): `retain` unter der Operations-ID des Jobs, `operation`

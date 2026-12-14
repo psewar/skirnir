@@ -287,6 +287,7 @@ class Node(Breaker):
         # WOL
         self.last_wake = 0.0
         self.wake_lock = asyncio.Lock()
+        self.wake_failure = None   # ADR-0200: {"waker", "kind", "reason"} of the last wake attempt that failed, None after one that worked
 
     def gpu_known(self, now):
         return self.hb_ts and (now - self.hb_ts) <= state.CFG.hb_stale_s

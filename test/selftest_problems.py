@@ -46,7 +46,13 @@ check("every severity is warning or critical", all(sev in problems.SEVERITIES fo
 check("every code has a German and an English text",
       all(set(texts) == set(problems.LANGUAGES) for _, texts in problems.CATALOGUE.values()))
 check("critical = requests fail or a tier drops out now",
-      {c for c, (s, _) in problems.CATALOGUE.items() if s == "critical"} == {"no_node_online", "role_not_servable", "cloud_budget_exhausted"})
+      {c for c, (s, _) in problems.CATALOGUE.items() if s == "critical"} == {"no_node_online", "role_not_servable", "cloud_budget_exhausted",
+                                                                             "node_register_damaged", "node_register_damaged_not_moved",
+                                                                             "cloud_secrets_file_unreadable"})
+# ADR-0200: storage and wake failures are raised and cleared at their sites; test/selftest_storage_problems.py covers them.
+STORAGE_CODES = {"node_register_damaged", "node_register_damaged_not_moved", "node_register_not_writable", "audit_log_not_writable",
+                 "deletion_journal_not_writable", "deletion_journal_incomplete", "cloud_secrets_file_unreadable", "node_wake_failed"}
+check("every storage code is in the catalogue", STORAGE_CODES <= set(problems.CODES), str(STORAGE_CODES - set(problems.CODES)))
 
 
 # --- 2. Every code from its condition
@@ -95,7 +101,7 @@ def provider(name, spec):
     """Stand-in for a CloudTarget: the spec, a snapshot for the HA view, a key for /metrics."""
     snap = {"enabled": True, "key": True, "spend_month_chf": SPEND[name], "budget_month_chf": spec.get("budget_month_chf", 0),
             "budget_percent": 0, "breaker": "closed", "inflight": 0}
-    return SimpleNamespace(spec=spec, api_key="synthetic", snapshot=lambda: snap)
+    return SimpleNamespace(spec=spec, api_key="synthetic", secrets_problem=None, snapshot=lambda: snap)
 
 
 SPEND = {"synth-cloud": 8.5, "synth-spent": 5.25, "synth-free": 3.0}
@@ -114,8 +120,8 @@ by_code = {}
 for r in recs:
     by_code.setdefault(r["code"], []).append(r)
 # one canary result is either done or unclear: the unclear code is raised below on its own
-expected_codes = set(problems.CODES) - {"no_node_online", "ollama_update_quality_unclear"}
-check("every code except no_node_online and ollama_update_quality_unclear raised by the scenario", set(by_code) == expected_codes,
+expected_codes = set(problems.CODES) - {"no_node_online", "ollama_update_quality_unclear"} - STORAGE_CODES
+check("every code except no_node_online, ollama_update_quality_unclear and the storage codes raised by the scenario", set(by_code) == expected_codes,
       str(sorted(set(by_code) ^ expected_codes)))
 
 GERMAN = {   # the sentences of router 0.34, byte for byte

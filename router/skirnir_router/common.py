@@ -9,6 +9,7 @@ import re
 
 from aiohttp import web
 
+from .outcome import Problem
 
 VERSION = "0.73.0"
 GIB = 2 ** 30
@@ -24,19 +25,28 @@ REASONING_OFF = ("minimal", "none")
 TRUST_LEVELS = ("cloud", "institutional")   # ADR-0099: router.cloud.providers.<p>.trust, default cloud
 
 
-def read_env_value(path, key, strip_quotes=False):
-    """KEY=VALUE raw from a file (no systemd-EnvironmentFile parsing: special chars like \\ or " are preserved).
-    None if file or key is missing. strip_quotes removes surrounding quotes (Cloud keys)."""
+def read_env_entry(path, key, strip_quotes=False):
+    """KEY=VALUE raw from a file (no systemd-EnvironmentFile parsing: special chars like \\ or " are preserved), with the
+    reason when there is none: the value, None if the file has no line KEY=, or an outcome.Problem with kind `missing`
+    (no such file) or `unreadable` (rights, encoding; message = the reason, safe to show). strip_quotes removes
+    surrounding quotes (Cloud keys). ADR-0200: a cloud provider reports an unreadable secrets_file as a problem."""
     if not os.path.exists(path):
-        return None
+        return Problem(503, "file missing", "missing")
     try:
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
-    except OSError as e:  # exception-ok: file system boundary (rights, file vanished after the check)
+    except (OSError, ValueError) as e:  # exception-ok: file system (rights, file vanished after the check) and its encoding
         log.warning("%s unreadable: %s", path, e)
-        return None
+        reason = "not UTF-8 text" if isinstance(e, ValueError) else (e.strerror or type(e).__name__)
+        return Problem(503, reason, "unreadable")
     v = next((line.split("=", 1)[1] for line in lines if line.startswith(key + "=")), None)
     return v.strip().strip('"').strip("'") if v is not None and strip_quotes else v
+
+
+def read_env_value(path, key, strip_quotes=False):
+    """KEY=VALUE raw from a file; None if file or key is missing or the file is unreadable (read_env_entry says which)."""
+    v = read_env_entry(path, key, strip_quotes)
+    return v if isinstance(v, str) else None
 
 
 def load_json_file(path, what):

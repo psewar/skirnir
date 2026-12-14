@@ -139,6 +139,7 @@ jobs:
         run: python test/selftest_speech_hardening.py
       - run: python test/selftest_slowness_signals.py
       - run: python test/selftest_problems.py
+      - run: python test/selftest_storage_problems.py
       - run: python test/selftest_openai_node.py
       - run: python test/selftest_openai_node_release.py
       - run: python test/selftest_openai_node_standby.py
@@ -164,6 +165,7 @@ jobs:
       - run: python test/selftest_locale_neutral.py
       - run: python test/selftest_ui_client_settings.py
       - run: python test/selftest_shape.py
+      - run: python test/selftest_stream_truncation.py
       - run: python test/selftest_wakers.py
       - run: python test/selftest_release_source.py
       - run: python test/selftest_privacy_redactors.py

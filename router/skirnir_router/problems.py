@@ -2,7 +2,8 @@
 
 A problem is a condition the operator should know about although the router keeps running: no node online, a role
 that cannot be served, a silent agent, a model partly in system RAM, the GPU guard, failed or stalled updates, the cloud
-budget. Until router 0.34 the only channel was a list of German sentences in the Home Assistant state. This module
+budget; since router 0.71.0 also storage it cannot use or write (node register, audit log, deletion journal, a cloud
+secrets_file) and a node that did not wake (ADR-0200). Until router 0.34 the only channel was a list of German sentences in the Home Assistant state. This module
 computes the problems independently of MQTT, as records with a stable code; Home Assistant, `/metrics`,
 `GET /admin/problems` and the web UI all read them from here.
 
@@ -89,6 +90,31 @@ CATALOGUE = {
     "cloud_budget_warning": ("warning", {
         "de": "Cloud {provider}: {percent:.0f} % des Monatsbudgets ({spend:.2f}/{budget:.2f})",
         "en": "cloud {provider}: {percent:.0f} % of the monthly budget ({spend:.2f}/{budget:.2f})"}),
+    # ADR-0200: storage and wake failures the operator must act on, until then only a journal line each.
+    "node_register_damaged": ("critical", {
+        "de": "nodes.json war unbrauchbar ({reason}) und liegt jetzt als {copy}; der Router laeuft mit leerem Knotenregister: die Kopie bei gestopptem Router zurueckspielen (oder eine Sicherung) oder die Knoten neu freigeben",
+        "en": "nodes.json was unusable ({reason}) and is kept as {copy}; the router runs with an empty node register: restore the copy (or a backup) while the router is stopped, or approve the nodes again"}),
+    "node_register_damaged_not_moved": ("critical", {
+        "de": "nodes.json ist unbrauchbar ({reason}) und liess sich nicht beiseitelegen ({error}); der Router laeuft mit leerem Knotenregister und speichert es nicht, damit {path} erhalten bleibt: die Datei reparieren oder zurueckspielen und den Router neu starten",
+        "en": "nodes.json is unusable ({reason}) and could not be moved aside ({error}); the router runs with an empty node register and does not save it, so {path} stays as it is: repair or restore the file and restart the router"}),
+    "node_register_not_writable": ("warning", {
+        "de": "Knotenregister {path} nicht schreibbar ({reason}): Freigaben, Richtlinien und gelernte Grundlasten seit dem letzten Speichern gehen bei einem Neustart verloren",
+        "en": "node register {path} is not writable ({reason}): approvals, policies and learned baselines since the last save are lost on a restart"}),
+    "audit_log_not_writable": ("warning", {
+        "de": "Audit-Log {path} nicht schreibbar ({reason}): Sicherheitsereignisse stehen nur im Journal",
+        "en": "audit log {path} is not writable ({reason}): security events are only in the journal"}),
+    "deletion_journal_not_writable": ("warning", {
+        "de": "Loeschjournal {path} nicht schreibbar ({reason}): {pending} Loeschung(en) warten im Speicher; nach einem Neustart braechte eine Datenbank-Wiederherstellung sie zurueck",
+        "en": "deletion journal {path} is not writable ({reason}): {pending} deletion(s) wait in memory; after a restart, a database restore would bring them back"}),
+    "deletion_journal_incomplete": ("warning", {
+        "de": "Loeschjournal {path} fehlen {dropped} Loeschung(en) (mehr als {limit} warteten, waehrend es nicht schreibbar war): eine Datenbank-Wiederherstellung braechte sie zurueck; sobald es schreibbar ist, eine neue Datenbanksicherung anlegen",
+        "en": "deletion journal {path} is missing {dropped} deletion(s) (more than {limit} waited while it was not writable): a database restore would bring them back; take a new database backup once it is writable"}),
+    "cloud_secrets_file_unreadable": ("critical", {
+        "de": "Cloud {provider}: secrets_file {path} nicht lesbar ({reason}), kein API-Schluessel: der Anbieter faellt als Stufe aus",
+        "en": "cloud {provider}: secrets_file {path} is not readable ({reason}), no API key: the provider drops out as a tier"}),
+    "node_wake_failed": ("warning", {
+        "de": "Knoten {node}: Aufwecken ueber {waker} fehlgeschlagen ({reason})",
+        "en": "node {node}: wake via {waker} failed ({reason})"}),
 }
 CODES = tuple(CATALOGUE)
 
@@ -170,10 +196,16 @@ def compute(now=None, unservable=None, lang=None):
     affinity_roles = sorted(name for name, r in state.CFG.roles.items() if r.get("prefix_affinity"))
     if affinity_roles and not ((getattr(state.CFG, "client_auth", None) or {}).get("clients") or {}):
         out.append(make("prefix_affinity_without_clients", roles=", ".join(affinity_roles)))
-    from . import agentupdate, cloud, ollamaupdate   # late: these modules import this one
+    from . import agentupdate, auth, cloud, deletion_journal, ollamaupdate, registry, wakers   # late: they import this one
     out += agentupdate.problems(now)    # failed or hanging agent updates
     out += ollamaupdate.problems(now)   # failed or hanging Ollama updates, persistently failing version check
     out += cloud.budget_problems()      # budget warning/exhaustion
+    # ADR-0200: storage and wake failures, after the codes above so the Home Assistant list keeps its order
+    out += registry.storage_problems()            # damaged or unwritable nodes.json
+    out += auth.audit_problems()                  # audit log not writable (TM-15)
+    out += deletion_journal.journal_problems()    # deletion journal not writable or incomplete (TM-12)
+    out += cloud.key_problems()                   # secrets_file missing or unreadable
+    out += wakers.wake_problems()                 # a node that did not wake
     for r in out:
         r["message"] = message(r, lang)
     return out

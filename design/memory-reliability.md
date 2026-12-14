@@ -78,6 +78,13 @@ it later. `skirnir_memory_deletions_stuck` counts deletions whose job ended dead
 that knowledge may still be in Hindsight. The posture report names sessions without retention, memory kept on session
 deletion and outbox payloads without retention (info).
 
+When `deletions.jsonl` cannot be written, a completed deletion's line waits in memory (at most 10000) and is written with
+the next deletion or a retry from the router's periodic loop every 60 s; until then the problem
+`deletion_journal_not_writable` names how many wait, and lines beyond the bound are counted as
+`deletion_journal_incomplete` until restart
+([ADR-0200](../docs/adr/0200-storage-failures-are-reported-as-problems.md)). An unreadable journal at start still stops
+the router before anything is sent.
+
 The outbox, the operation status and the reconciliation reach the memory system only through the memory backend
 interface ([ADR-0115](../docs/adr/0115-long-term-memory-goes-through-a-memory-backend-interface.md),
 [backend interface](hindsight-memory.md#backend-interface)): `retain` under the job's operation id, `operation` for the

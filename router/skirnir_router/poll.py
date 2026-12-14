@@ -6,7 +6,7 @@ import time
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import agentupdate, auth, grants, llama_server, nodes, ollamaupdate, openai_node, perf, posture, quiet, state
+from . import agentupdate, auth, deletion_journal, grants, llama_server, nodes, ollamaupdate, openai_node, perf, posture, quiet, state
 from .common import GIB, log, read_json
 
 # network, tunnel, the node's JSON (ValueError; RecursionError when nested deeper than the json module follows, router 0.68.1)
@@ -205,6 +205,7 @@ def apply_ollama_state(node, tag_models, ps_models, now, source="poll"):
         # 0.8.8: don't carry over the reason for busy before a failure - /admin/state otherwise showed "free, reason game"
         node.state, node.free_at, node.busy_reason, node.calm_since = "free", now, "", None
         node.breaker_reset()   # Stage 3: old errors of a crashed node no longer count after restart
+        node.wake_failure = None   # ADR-0200: online again, however it woke; an old failed wake must not return when it sleeps
         state.MQTT_DIRTY.append(True)
         if state.CFG.prewarm_on_online:
             state.spawn(prewarm(node, state.CFG.prewarm_online_delay, "online", since=node.free_at))
@@ -759,6 +760,7 @@ async def tick_loop():
             await asyncio.to_thread(metrics.metrics_save)
         if state.REG is not None:
             state.REG.maybe_save(now)
+        deletion_journal.retry(now)   # ADR-0200: deletions waiting for a writable journal, every RETRY_S
         await asyncio.sleep(1)
 
 

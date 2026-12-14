@@ -153,6 +153,14 @@ every channel from the same list: `GET /admin/problems[?lang=de|en]` (control po
 | `cloud_budget_warning` | warning | A provider (`subject`) is above `warn_at_percent` of its monthly budget. |
 | `prefix_affinity_without_clients` | warning | [Prefix affinity](configuration.md#roles-and-tiers) is on for the roles in parameter `roles`, but `client_auth.clients` is empty: no request has a client identity, so the switch does nothing (router 0.62.0, ADR-0175). |
 | `cloud_budget_exhausted` | critical | A provider's monthly budget is used up; it drops out as a tier. |
+| `node_register_damaged` | critical | `nodes.json` could not be read or has no mapping `nodes`; the router renamed it to `nodes.json.corrupt-<UTC time>` (parameter `copy`) and runs with an empty register. Stop the router, put the copy (or a backup) back as `nodes.json` and start it, or approve the nodes again. Stays until restart ([ADR-0200](adr/0200-storage-failures-are-reported-as-problems.md)). |
+| `node_register_damaged_not_moved` | critical | The same, but the rename failed (parameter `error`): the router does not save its register at all, so the damaged file stays as it is. Repair or restore it and restart. |
+| `node_register_not_writable` | warning | The last save of `nodes.json` failed (parameter `reason`); approvals, policies and learned baselines since the last save are lost on a restart. Clears with the next save that works. |
+| `audit_log_not_writable` | warning | The last event could not be written to `client_auth.audit_log` (parameter `reason`); events are only in the journal (`AUDIT` lines). Clears with the next line written (TM-15). |
+| `deletion_journal_not_writable` | warning | `deletions.jsonl` cannot be written; the deletions in parameter `pending` wait in memory and are written with the next deletion or a retry every 60 s, which clears the problem. A restart before that loses them from the journal, and a database restore would bring the deleted data back (TM-12, [ADR-0076](adr/0076-deletion-lifecycle-across-stores-and-restores.md)). |
+| `deletion_journal_incomplete` | warning | More than 10000 deletions waited for the journal; those in parameter `dropped` are missing from it for good. Take a new database backup once the journal is writable. Stays until restart. |
+| `cloud_secrets_file_unreadable` | critical | An enabled provider (`subject`) has no key in its `api_key_env`, and its `secrets_file` exists but cannot be read (parameter `reason`: rights, not UTF-8 text); it drops out as a tier. Clears at the next configuration reload or start that reads the key. A missing file is no problem; the cloud table shows "no key". |
+| `node_wake_failed` | warning | The last wake attempt of a node that is still offline failed: the signal was not sent (parameter `kind` is the waker's, e.g. `wake_send_failed`, `wake_unreachable`, `wake_no_mac`) or the node did not come up within `router.wol.wait_up_s` (`wake_timeout`). Clears with a wake that works or once the node is online. |
 
 `critical` means requests fail or a configured tier drops out now; `warning` means the router still serves, but slower,
 without a safety function or without fresh facts. In `/metrics`, `skirnir_problem` has one series per active problem
@@ -431,7 +439,7 @@ Files in the state folder:
 
 | File | Content | If it is lost |
 |---|---|---|
-| `nodes.json` | node registry: each agent's public key, approval state, policy and facts | every node shows up as pending and has to be approved again |
+| `nodes.json` | node registry: each agent's public key, approval state, policy and facts | every node shows up as pending and has to be approved again. A file the router cannot read is kept as `nodes.json.corrupt-<UTC time>`, never overwritten (problem `node_register_damaged`, ADR-0200) |
 | `roles.yaml` | what the web UI changed: roles, models, settings, clients added in the UI (token hashes) | the UI changes are gone; `config.yaml` applies alone |
 | `deletions.jsonl` | deletion journal, ids only (ADR-0076) | a restored database brings deleted sessions and memory back; see below |
 | `sessions.db` (with `sqlite:///sessions.db`; the name is yours) | the SQLite session store: session content and the memory outbox, owner-only (0600). While the router runs, copy it only with `sqlite3 sessions.db ".backup /backup/sessions.db"`; a plain copy can miss what is still in `sessions.db-wal`. Stopped, a plain copy of the file is enough | stored sessions and pending memory jobs are gone; the router creates an empty store |
