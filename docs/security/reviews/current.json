@@ -1,154 +1,95 @@
 {
-  "schema_version": 1,
-  "status": "completed",
-  "reviewer": "Claude Code (Opus 5.5) repository security review, with an independent read by a second agent",
-  "base_sha": "59b9209f71e9db1f54ce0bc14f81d47c36784166",
-  "change_digest": "c2ec6cbc42ec9a88d038c671d8b188a6d3824d06f0229de397b508095a6f2714",
-  "reviewed_paths": [
-    ".github/workflows/ci.yml",
-    "CHANGELOG.md",
-    "design/memory-reliability.de.md",
-    "design/memory-reliability.md",
-    "design/session-store.md",
-    "design/shared-memory-interoperability.de.md",
-    "design/shared-memory-interoperability.md",
-    "docs/adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md",
-    "docs/adr/0199-a-proposed-skill-is-refused-never-repaired.md",
-    "docs/adr/README.md",
-    "docs/clients.de.md",
-    "docs/clients.md",
-    "docs/reference.de.md",
-    "docs/reference.md",
-    "docs/security/risk-register.json",
-    "docs/security/threat-model.de.md",
-    "docs/security/threat-model.md",
-    "docs/troubleshooting.de.md",
-    "docs/troubleshooting.md",
-    "router/config.example.yaml",
-    "router/skirnir_router/common.py",
-    "router/skirnir_router/config.py",
-    "router/skirnir_router/context_ops.py",
-    "router/skirnir_router/memory.py",
-    "router/skirnir_router/memory_mcp.py",
-    "router/skirnir_router/memory_skills.py",
-    "router/skirnir_router/session_migrations.py",
-    "router/skirnir_router/session_store.py",
-    "router/skirnir_router/shared_config.py",
-    "router/skirnir_router/skill_store.py",
-    "router/skirnir_router/skills.py",
-    "router/skirnir_router/sqlite_migrations.py",
-    "router/skirnir_router/sqlite_store.py",
-    "test/selftest_memory_skills.py",
-    "tools/memory_review.py"
-  ],
-  "risk_ids": [
-    "TM-10"
-  ],
-  "boundaries": [
-    "B1",
-    "B4",
-    "B5",
-    "B6",
-    "B9"
-  ],
-  "summary": "Router 0.70.0 (ADR-0198, ADR-0199): an optional memory scope with kind: skills (off by default) shares Agent Skills (SKILL.md) that a writer proposes and a reviewer other than the proposer approves. New API routes under /v1/skirnir/memory/skills (B1) and MCP tools skill_list, skill_get, skill_propose reuse client identity and memory grants; skills live in a new session-store table memory_skills (B4, PostgreSQL migration 8, SQLite migration 3) and never reach Hindsight, inference or a cloud provider (B5, B6); fact paths refuse skills projects and skill paths refuse fact projects through memory.scope_for_principal(kind=...). CI adds the new self-test to the main job and the PostgreSQL job (B9): the maintainer should review that workflow change explicitly. Traced: client authentication and memory principal resolution, scope_for/scope_for_principal for every fact path (REST recall, retain, list, gateway, automatic recall, curation, held-write review, MCP grants, outbox delivery), the id-based decision and status routes (same 404 for another scope or an unknown id), four-eyes approval and the proposer recheck, the advisory lock and partial unique indexes, SQLite statement translation, YAML token allowlist and node walk, content filter at proposal and at serve, logs (no names or text). An independent read found seven issues introduced by the change; all were fixed with rejected-case tests before the pull request.",
-  "findings": [
-    {
-      "id": "TM-10",
-      "evidence": "skills.py checked the character rules only on the raw text; a double-quoted YAML value decodes escapes, so a description such as \"safe \\u202Eevil\", a terminal escape \\x1b or tag characters \\U000E0041 were accepted, served to readers and printed raw by tools/memory_review.py.",
-      "resolution": "skills.decoded() applies the character rules to every key and value as parsed; memory_review.py shows any hidden character as <U+XXXX>. Tests: seven escape cases in ValidationTests, one through the HTTP API, and the review tool's visible().",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "Default-ignorable code points outside the refused categories passed: variation selectors (can carry arbitrary bytes invisibly), combining grapheme joiner, Hangul fillers, blank Braille pattern.",
-      "resolution": "skills.INVISIBLE lists them as explicit ranges and hidden() refuses them; five test cases.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "A proposer could withdraw its own approved skill: handle_decision checked 'approved' on a row read before the store's lock, and the request body is read after that check, so a proposer could hold the request until a reviewer approved.",
-      "resolution": "skill_decide takes the caller's allowed states and checks them under the lock (a proposer: its open proposal only). Test calls the store as the racing request would and asserts not_open and an unchanged approved row.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "A proposal past its review deadline could be approved until maintenance expired it.",
-      "resolution": "skill_decide refuses approving an overdue proposal (409 not_open); test sets the deadline to now.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "Listing offsets had no upper bound: on SQLite 10**30 overflowed into an unhandled exception and an HTTP 500, on PostgreSQL a misleading 503.",
-      "resolution": "memory_skills.valid_offset bounds offset to 0..100000 for REST list and review and MCP skill_list (also in the tool's input schema); tests for all three.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "Plain values that PyYAML reads as text but other YAML parsers as booleans or numbers (y, n, 1e3, 0o17) were accepted, so a client's parser could read a different name or description.",
-      "resolution": "skills.AMBIGUOUS refuses such plain scalars in values and keys; quoted they are accepted. Six refusal cases and one accepted quoted case.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "The status poll stored whatever skill_counts returned, and queried it on every installation with a session store (found by selftest_interoperability with a store stub).",
-      "resolution": "context_ops.poll asks for skill counts only while a skills scope is configured; the test asserts both cases.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "CI's PostgreSQL job (sessions-postgres) failed in integration_interoperability.py OrderedShutdownTests.test_maintenance_ends_its_cleanup_before_the_pool_closes: context_ops.poll read state.CFG.memory_scopes directly, and a minimal configuration without that attribute raised AttributeError inside the status poll (a crash of the maintenance task, not a disclosure). The test is PostgreSQL-only, so the local SQLite runs skipped it.",
-      "resolution": "poll reads getattr(state.CFG, 'memory_scopes', {}) as memory.py and memory_skills.policy do. New test test_the_status_poll_takes_a_configuration_without_memory_scopes runs on both engines and fails with that AttributeError without the fix. The PostgreSQL-only statements were re-read against their ADR-0145 counterparts (int days in $n*interval '1 day', lists for ANY($n::text[]), record() for UUIDs and datetimes); no further difference found.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "Residual, recorded in the register's validation gap: a skill is an instruction; a writer and a reviewer together, or a stolen reviewer token with a writer token, can publish a harmful one; look-alike letters pass; withdrawals are not journaled, so restoring an older store serves withdrawn skills again; rows of a removed or reclassified scope keep approved text unreachably; a writer without read learns version counts and open names; roles follow client names.",
-      "resolution": "Documented in ADR-0198, ADR-0199, the design document and TM-10; operators withdraw skills before removing a scope and after a restore, and keep at least two reviewers. Not accepted by this review: only the maintainer accepts a risk.",
-      "disposition": "baseline"
-    }
-  ],
-  "tests": [
-    {
-      "command": "python test/selftest_memory_skills.py",
-      "result": "passed",
-      "evidence": "30 tests, 18 run (12 HTTP contract tests on SQLite plus validation, configuration and migration); the 12 PostgreSQL contract tests skipped locally. Covers unreviewed not served, self-approval and non-reviewer approval refused, oversized and invalid front matter refused, withdrawn gone, scope isolation, fact paths refused, the review findings above. Seven mutations undoing each review fix were all caught."
-    },
-    {
-      "command": "every test/selftest_*.py listed in .github/workflows/*.yml (125) and the four session-store integrations on SQLite",
-      "result": "passed",
-      "evidence": "129 scripts, 0 failures, on the final commit."
-    },
-    {
-      "command": "python test/run_tests.py",
-      "result": "passed",
-      "evidence": "346 of 346 checks on the final commit; an earlier run under load failed one residency timing check (prewarm after evictor idle), unrelated to memory, and passed on rerun."
-    },
-    {
-      "command": "ruff check .; router.py --check config.example.yaml --pure; check_adr_index.py; check_pinned_references.py; lock_requirements.py check; check_training_data.py; selftest_control_flow.py; check_control_flow.py",
-      "result": "passed",
-      "evidence": "All clean; every new except/raise carries # exception-ok."
-    },
-    {
-      "command": "python tools/check_neutral.py (with the private site terms); python test/check_public_changes.py",
-      "result": "passed",
-      "evidence": "Files and branch commits clean; 0 public-change findings."
-    },
-    {
-      "command": "SKIRNIR_TEST_SESSION_DSN=<disposable PostgreSQL> python test/selftest_memory_skills.py and the session-store integrations",
-      "result": "not_run",
-      "evidence": "A throwaway PostgreSQL container was available, but asyncpg is not installed locally; CI's sessions-postgres job runs these. Its first run failed at integration_interoperability.py (the poll finding above, now fixed) and stopped there, so the skills and review self-tests have not run on PostgreSQL yet; the next CI run is their first."
-    },
-    {
-      "command": "bash test/smoke_container.sh --selftests; bash test/unit_hardening_check.sh; Go agent checks",
-      "result": "not_run",
-      "evidence": "The image copies the whole package (test/selftest_container_image.py passed); the systemd unit and the agent are unchanged. CI's container job runs the image self-tests."
-    }
-  ],
-  "limitations": [
-    "PostgreSQL behaviour was not executed locally; it rests on CI's sessions-postgres job.",
-    "Whether real Agent Skills clients or models treat the served text safely is outside the router; approval is a judgement, not proof, and grants no permission.",
-    "Whether skills may ever reach clients that pass them to cloud models is left to the maintainer; the router itself never sends them there and refuses allow_cloud on a skills scope.",
-    "This record attests a review by coding agents, not a cryptographic proof, and does not claim the absence of vulnerabilities."
-  ]
+ "schema_version": 1,
+ "status": "completed",
+ "reviewer": "Claude Code (Opus 5.5) repository security review",
+ "base_sha": "700d4470507571e8ece1ce5ba39d7af86483b09f",
+ "change_digest": "0eba82fc8acfcc02e411d8aef4236961b4c89b7f343449760d1663babfb9985b",
+ "reviewed_paths": [
+  ".github/workflows/ci.yml",
+  "CHANGELOG.md",
+  "design/control-ui.md",
+  "design/memory-reliability.de.md",
+  "design/memory-reliability.md",
+  "docs/adr/0200-storage-failures-are-reported-as-problems.md",
+  "docs/adr/README.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
+  "docs/security/reviews/current.json",
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md",
+  "router/skirnir_router/auth.py",
+  "router/skirnir_router/cloud.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/deletion_journal.py",
+  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/poll.py",
+  "router/skirnir_router/problems.py",
+  "router/skirnir_router/registry.py",
+  "router/skirnir_router/wakers.py",
+  "router/ui.js",
+  "test/selftest_problems.py",
+  "test/selftest_storage_problems.py"
+ ],
+ "risk_ids": [
+  "TM-12",
+  "TM-15",
+  "TM-07"
+ ],
+ "boundaries": [
+  "B2",
+  "B3",
+  "B4",
+  "B6",
+  "B9"
+ ],
+ "summary": "Router 0.71.0 (ADR-0200). Storage and wake failures become problem records in /admin/problems (and thereby the UI, Home Assistant and /metrics) instead of one journal line. Node register (B2/B3, enrollment state, TM-07): a nodes.json that cannot be read or has no 'nodes' mapping is renamed to nodes.json.corrupt-<UTC> (never replacing an earlier copy; same folder, so owner and mode stay) before the router starts with an empty register; if the rename fails, save() refuses to write so the damaged file is never overwritten. Before, the next save replaced it and every approval and learned baseline was lost. An empty register approves nothing by itself: nodes must be approved again or the copy restored, so no node gains access through this path. Audit log (TM-15, B9): audit_log_not_writable clears on the next written line. Deletion journal (TM-12, B4): lines that cannot be written wait in memory (at most 10000, owner and id only, no content), are written with the next deletion or a retry every 60 s, and deletion_journal_incomplete reports lines lost beyond the cap; before, a failed write was logged once and the deletion was missing from the journal for good. Cloud (B6): read_env_entry reports a missing or unreadable secrets_file as a value (a non-UTF-8 file no longer raises), cloud_secrets_file_unreadable only for an enabled provider without a key in the environment and an existing unreadable file; the key value never enters a problem text. Wake: node_wake_failed while the node stays offline. Problem texts carry local file paths and OS reasons (strerror), never key material; /admin/problems is behind control auth, and the Home Assistant problem list goes to the operator's broker as before. Session store or deletion journal failures at start already stop the router with the reason and are left as they are.",
+ "findings": [
+  {
+   "id": "TM-07",
+   "evidence": "registry.NodeRegistry.load() logged a damaged nodes.json and started empty; save() then os.replace'd the damaged file, destroying every approval and learned baseline (test against the old registry.py: no copy, file overwritten).",
+   "resolution": "The damaged file is moved aside first and reported (node_register_damaged); if that fails, save() writes nothing (node_register_damaged_not_moved). test/selftest_storage_problems.py.",
+   "disposition": "fixed"
+  },
+  {
+   "id": "TM-12",
+   "evidence": "deletion_journal.record() logged a failed write once and dropped the line, so a later database restore could bring the deletion back without anyone being told.",
+   "resolution": "Lines wait in memory (bounded), are retried, and deletion_journal_not_writable / deletion_journal_incomplete report the state; risk register and threat model TM-12 controls updated.",
+   "disposition": "fixed"
+  },
+  {
+   "id": "TM-15",
+   "evidence": "auth.audit() set an internal flag and logged once when the audit log was not writable; nothing showed it to the operator.",
+   "resolution": "audit_log_not_writable problem, cleared on the next written line or when the configuration no longer names that file.",
+   "disposition": "fixed"
+  }
+ ],
+ "tests": [
+  {
+   "command": "python test/selftest_storage_problems.py; python test/selftest_problems.py",
+   "result": "passed",
+   "evidence": "every new code is raised at its real site and cleared where clearing is implemented; the damaged nodes.json test fails against the old registry.py (no copy, the save overwrote the file)."
+  },
+  {
+   "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
+   "result": "passed",
+   "evidence": "128 workflow commands: only restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; check_adr_index.py passes; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures."
+  },
+  {
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
+   "result": "passed",
+   "evidence": "run after staging this record and after committing; files, commits and the PR text."
+  },
+  {
+   "command": "python tools/security/review.py check --base origin/main --head INDEX",
+   "result": "passed",
+   "evidence": "run after staging this record."
+  }
+ ],
+ "limitations": [
+  "Waiting deletion-journal lines live in memory only: a restart while the journal is not writable loses them; the problem text says so.",
+  "Problem texts include local file paths; they reach whoever can read /admin/problems or the operator's MQTT broker, as other problem parameters (node names) already do.",
+  "A damaged register stays reported until restart by design (the router cannot tell whether the operator recovered the copy).",
+  "check_adr_index.py passes on this branch (ADR-0200 is the next number); the parallel pull requests depend on this one."
+ ]
 }

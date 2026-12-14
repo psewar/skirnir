@@ -17,7 +17,7 @@ if importlib.util.find_spec("cryptography") is not None:   # Debian: python3-cry
 else:  # pragma: no cover
     InvalidSignature = Ed25519PublicKey = None
 
-from . import agentupdate, hosting, nodes, ollamaupdate, state, tunnel, values
+from . import agentupdate, hosting, nodes, ollamaupdate, problems, state, tunnel, values
 from .common import BASE64, VERSION, log, normalize_mac, open_private, read_env_value, read_json, safe_node_name
 from .outcome import Problem, failed, invalid, unauthenticated
 from .waker_config import check_choice as check_waker_choice
@@ -59,23 +59,65 @@ class NodeRegistry:
         self.nodes = {}
         self.dirty = False
         self.last_save = 0.0
+        # ADR-0200: facts about the file, reported as problems (problems.py). damaged = {"reason", "copy", "move_error"}
+        # when nodes.json could not be used at load (copy None: it could not be moved aside, so save() never overwrites
+        # it); save_failure = the reason the last save failed, None after one that worked.
+        self.damaged = None
+        self.save_failure = None
 
     def load(self):
         self.nodes = {}
         if os.path.exists(self.path):
+            damaged = None
             try:
                 with open(self.path, encoding="utf-8") as f:
                     data = json.load(f)
             except (OSError, ValueError) as e:  # exception-ok: file system and the file's JSON (JSONDecodeError, UnicodeDecodeError)
-                log.error("nodes.json unreadable (%s) - starting with an empty register", e)
-                data = {}
+                log.error("nodes.json unreadable (%s)", e)
+                data, damaged = {}, f"unreadable: {type(e).__name__}"
             nodes_ = data.get("nodes") if isinstance(data, dict) else None
             if isinstance(nodes_, dict):
                 self.nodes = nodes_
             elif data:
-                log.error("nodes.json has no mapping 'nodes' - starting with an empty register")
+                damaged = "no mapping 'nodes'"
+            if damaged:
+                self.set_aside(damaged)
         self.drop_stale_learned()
         return self
+
+    def set_aside(self, reason):
+        """Keep a nodes.json the router cannot use as nodes.json.corrupt-<UTC time> before it runs with an empty register:
+        the next save() would otherwise replace it, and every approval and learned baseline in it would be gone (ADR-0200).
+        A rename in the same folder keeps the file's owner and mode (open_private wrote it 0600). If the move fails, the
+        register is not saved at all, so the damaged file stays where it is."""
+        copy = base = f"{self.path}.corrupt-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+        i = 2
+        while os.path.exists(copy):   # never replace an earlier copy
+            copy, i = f"{base}-{i}", i + 1
+        try:
+            os.rename(self.path, copy)
+        except OSError as e:  # exception-ok: file system boundary (rights, a lock on the file); reported as the register's fact
+            self.damaged = {"reason": reason, "copy": None, "move_error": e.strerror or type(e).__name__}
+            log.error("nodes.json %s and could not be moved aside (%s) - starting with an empty register that is NOT saved, "
+                      "so the file stays as it is; repair or restore it and restart (ADR-0200)", reason, e)
+            return
+        self.damaged = {"reason": reason, "copy": copy, "move_error": None}
+        log.error("nodes.json %s - kept as %s, starting with an empty register; restore the copy while the router is stopped "
+                  "or approve the nodes again (ADR-0200)", reason, copy)
+
+    def storage_problems(self):
+        """Problem records (problems.py, ADR-0200). A damaged register stays until restart: the router cannot tell whether
+        the operator has recovered what the copy holds, and a restored file is only read at start. A failed save clears
+        with the next save that works."""
+        d, out = self.damaged, []
+        if d and d["copy"]:
+            out.append(problems.make("node_register_damaged", reason=d["reason"], copy=d["copy"]))
+        elif d:
+            out.append(problems.make("node_register_damaged_not_moved", reason=d["reason"], path=self.path,
+                                     error=d["move_error"]))
+        if self.save_failure is not None:
+            out.append(problems.make("node_register_not_writable", path=self.path, reason=self.save_failure))
+        return out
 
     def drop_stale_learned(self):
         """One-time on startup: discard learned data in the old format (bucket = a number instead of {n,sum,min}).
@@ -94,16 +136,25 @@ class NodeRegistry:
 
     def save(self):
         """Write registry (atomic). If the filesystem fails, the in-memory state remains valid and dirty - maybe_save
-        will retry; the caller receives the Problem."""
+        will retry; the caller receives the Problem. A damaged nodes.json that could not be moved aside is never
+        overwritten (ADR-0200)."""
+        if self.damaged and not self.damaged["copy"]:
+            self.dirty = True
+            return Problem(503, "nodes.json is damaged and could not be moved aside; the node register is not saved")
         tmp = self.path + ".tmp"
         try:
             with open_private(tmp, "w") as f:
                 json.dump({"nodes": self.nodes, "saved": time.strftime("%Y-%m-%dT%H:%M:%S")}, f, indent=1, ensure_ascii=False)
             os.replace(tmp, self.path)
         except OSError as e:  # exception-ok: file system boundary
-            log.warning("nodes.json save: %s", e)
+            if self.save_failure is None:   # maybe_save retries every second: log the change, not every attempt
+                log.warning("nodes.json save: %s", e)
+            self.save_failure = e.strerror or type(e).__name__
             self.dirty = True
             return Problem(500, "nodes.json not writable")
+        if self.save_failure is not None:
+            log.warning("nodes.json writable again")
+        self.save_failure = None
         self.dirty, self.last_save = False, time.time()
         return None
 
@@ -134,6 +185,11 @@ class NodeRegistry:
         e["last_seen"], e["remote"], e["pubkey"] = now, remote, pub_b64
         self.dirty = True
         return e
+
+
+def storage_problems():
+    """For problems.compute: the register's file problems; a stand-in register without a file (tests) has none."""
+    return state.REG.storage_problems() if isinstance(state.REG, NodeRegistry) else []
 
 
 def read_mqtt_password(m):
