@@ -2,52 +2,41 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "d41346ae3a6e9a1d3d9db7546008f04a412e5436",
- "change_digest": "90c6e9d3d5a6a9074b4fbffba2486caa942dd77515c0003adf5814d779cf21e7",
+ "base_sha": "1817241db51bbfae837655036e697139276ea7bd",
+ "change_digest": "061734fbfa846426f1af6eccb10f2ecf967944bf5e2bc760b72e60ff7c079e74",
  "reviewed_paths": [
+  "AGENTS.md",
   "CHANGELOG.md",
-  "design/memory-reliability.de.md",
-  "design/memory-reliability.md",
-  "docs/adr/0205-the-posture-report-names-an-audit-log-the-router-does-not-rotate.md",
+  "agent/README.md",
+  "agent/config.example.yaml",
+  "agent/config_example_test.go",
+  "docs/adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md",
   "docs/adr/README.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/install-router.de.md",
-  "docs/install-router.md",
-  "docs/security/reviews/current.json",
-  "docs/security/risk-register.json",
-  "docs/security/threat-model.de.md",
-  "docs/security/threat-model.md",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/posture.py",
-  "test/selftest_posture.py"
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
+  "docs/security/reviews/current.json"
  ],
- "risk_ids": [
-  "TM-15"
- ],
+ "risk_ids": [],
  "boundaries": [
-  "B2",
-  "B9"
+  "B8"
  ],
- "summary": "Router 0.74.0 (ADR-0205). Posture report only (posture.py, read by router.py --posture and the start log): a new INFO finding audit_log_unrotated when client_auth.audit_log is on (including its default path) and client_auth.audit_log_max_mib is 0 or unset. Before, the router never rotated the audit log in that case (ADR-0132), install.sh ships no logrotate configuration, and nothing told the operator that the file grows until its disk is full. The finding prints the configured path (like tls_files_changeable and the SQLite finding), no secret; the next step names router-side rotation or an external tool. INFO because the router cannot see an external rotation; no acknowledgement key (ADR-0064: accepted findings stay visible). router.py --posture keeps exit code 0 with findings. No change to what the audit log records, to authentication, the control port, data classes or the cloud path. Docs: configuration, install-router, threat model TM-15, risk register TM-15, design memory-reliability corrected (it called the audit log size-bound, which holds only with the key).",
- "findings": [
-  {
-   "id": "TM-15",
-   "evidence": "With the default audit_log_max_mib 0 the audit log grows without bound on an installation that has no external rotation, and the posture report, the operator's security overview, did not say so.",
-   "resolution": "audit_log_unrotated (INFO, TM-15) in posture.findings; test_audit_log_without_rotation in test/selftest_posture.py fails three times against the old posture.py.",
-   "disposition": "fixed"
-  }
- ],
+ "summary": "No router or agent behaviour change and no version change (ADR-0206). agent/config.example.yaml gains 20 commented keys (13 of gpu_guard, tunnel.upstream_fallback.{child, upstream, max_ram_percent}, mqtt.{device_name, manufacturer, model, stt_fallback_port}) with defaults and effects taken from the code; two comment-only tidy-ups (gpu_guard.enabled shown with its default true; the two commented logging blocks merged so uncommenting cannot produce a duplicate key). The parsed example is unchanged: decoded into Config, into a generic map, through loadConfig, and with Python yaml.safe_load, old (d41346a) and new are equal. New agent/config_example_test.go (test only, not in the binary): walks Config by reflection (unexported fields skipped as yaml.v3 does; types with their own UnmarshalYAML in an explicit configDecoders table that fails when missing or stale), checks the walk against yaml.v3 by decoding a document of all derived paths with unknown keys refused, and requires every path as a real or commented key; exemptions need a reason and a stale one fails. AGENTS.md, docs/install-agent EN/DE and agent/README.md name the test. B8 because agent/ changes (a test file and example comments); no shipped agent binary changes, since tests and the example are not compiled into it. No comment suggests weakening a security default; router.allow_plain_http and the TLS settings keep their meaning.",
+ "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_posture.py",
+   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./...",
    "result": "passed",
-   "evidence": "9 tests; the new test covers present (default path, max_mib 0, explicit path) and absent (rotation set, audit log None or empty); against the old posture.py the three present cases fail."
+   "evidence": "gofmt prints nothing, vet passes for host and windows, go test passes on Windows with Go 1.27.5 (the go.mod toolchain); CI runs go test on Linux and Windows."
   },
   {
-   "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
+   "command": "failure self-check of TestConfigExampleListsEveryKey",
    "result": "passed",
-   "evidence": "130 workflow commands: only restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; check_adr_index.py passes; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures."
+   "evidence": "a deleted key, a key at the wrong nesting and two stale exemptions each fail with the missing paths; the unchanged old example fails with the 20 missing keys."
+  },
+  {
+   "command": "full local run of every workflow command (scratchpad full_check.sh, NO_E2E: no router change)",
+   "result": "passed",
+   "evidence": "128 workflow commands without the end-to-end suite (router unchanged): only check_adr_index.py (gap ADR-0205 until psewar/skirnir#288 is merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; in agent/ gofmt, go vet (host and windows) and go test ./... pass."
   },
   {
    "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
@@ -61,7 +50,8 @@
   }
  ],
  "limitations": [
-  "An installation that rotates the audit log with an external tool keeps one INFO line on every start; by design there is no key to hide it (ADR-0205).",
-  "The advice to use one rotator per file (router or external, not both) is reasoned, not tested."
+  "The commented-key scanner needs one key per line; commented flow mappings are not read (the agent example has none).",
+  "The new example comments are English inside a mostly German example file.",
+  "check_adr_index.py failed on this branch alone until ADR-0205 was merged; resolved by merging main after psewar/skirnir#288."
  ]
 }
