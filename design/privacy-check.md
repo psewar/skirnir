@@ -8,7 +8,8 @@ classes), [ADR-0038](../docs/adr/0038-content-check-before-a-cloud-tier-opt-in.m
 [ADR-0099](../docs/adr/0099-institutional-providers-take-their-own-data-class-limit.md) (institutional providers),
 [ADR-0119](../docs/adr/0119-privacy-redaction-per-tool-format-and-locale-pack.md) (redactors per tool format and locale packs) and
 [ADR-0125](../docs/adr/0125-unrecognised-tool-results-pass-unless-the-operator-keeps-them-local.md) (unrecognised tool
-results). Configuration: [docs/configuration.md](../docs/configuration.md#content-check-locale-packs-and-redactors).
+results) and [ADR-0204](../docs/adr/0204-the-privacy-classifier-keeps-one-long-lived-http-session.md) (the classifier's
+long-lived session). Configuration: [docs/configuration.md](../docs/configuration.md#content-check-locale-packs-and-redactors).
 
 ## Where it runs
 
@@ -25,7 +26,12 @@ configured refusal as an ordinary answer.
    operator's `terms`, then the patterns and keyword groups of the locale pack (`privacy_locale.PACKS[locale]`). The
    first hit keeps the request local (`by: rules:<name>`).
 2. **Classifier** (`privacy.classify`): decision-embed on loopback, `POST /privacy`. No answer, a late answer or a
-   malformed one keeps the request local; a probability at or above the threshold too.
+   malformed one keeps the request local; a probability at or above the threshold too. Since router 0.73.2 every check
+   goes through one long-lived session (`privacy.TRANSPORT`, ADR-0204) that holds no configuration: `endpoint` and
+   `timeout_s` apply per call, so a reload needs no new session. Before each call the transport replaces a session that
+   is missing, closed or of another event loop, so neither reaches the request; the API app's cleanup context
+   (`privacy.lifecycle`) closes it at shutdown. The call follows no redirect: a redirect, like any status but 200,
+   is no usable answer, so the text never goes past the configured endpoint and no other host's verdict counts.
 3. **Redaction** (`privacy.redact_request`) on a copy of the request, for every `tool` message:
    * a tool in `redact_tools` loses its whole result (the pack's marker);
    * otherwise the result runs through the configured redactors in order (`redactors.py`). Each returns a `Redaction`:
@@ -68,3 +74,6 @@ The privacy classifier stays German and English (ADR-0077).
   redacted (same test, and `test/selftest_privacy_check.py`).
 * Configurations that would redact nothing while looking configured are refused at load: an empty `redactors` list,
   `generic_json` without its redactor or the redactor without its section, unknown names, malformed paths.
+* The classifier against a local server: two checks share one session and connection; an error status, nonsense, a late
+  answer, an unreachable endpoint, a session closed underneath and a redirect yield no answer, and the request stays
+  local; the redirect target receives nothing (`test/selftest_request_overhead.py`).

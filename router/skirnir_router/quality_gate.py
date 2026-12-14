@@ -280,7 +280,7 @@ def hold(e, cfg, version):
 def _save(e, key, value, event):
     e[key] = value
     state.REG.save()
-    state.MQTT_DIRTY.append(True)
+    state.mqtt_dirty()
     state.remember(event)
 
 

@@ -28,7 +28,7 @@ from aiohttp import ClientError, ClientTimeout, web
 from . import admission, metrics, nodes, perf, scheduler, state
 from .common import load_json_file, log
 
-IDEM = {}            # key -> {"t", "fut", "status", "body", "content_type", "headers"}
+IDEM = {}            # key -> {"t" (time.monotonic), "fut", "status", "body", "content_type", "headers"}, in the order of "t"
 IDEM_MAX = 500
 IDEM_MAX_BODY = 1024 * 1024
 SHADOW_BUSY = [False]
@@ -49,18 +49,32 @@ def idem_key(request, body, path):
 
 
 def _prune(now):
-    ttl = state.CFG.idempotency_ttl_s
-    for k in [k for k, e in IDEM.items() if e.get("fut") is None and now - e["t"] > ttl]:
-        IDEM.pop(k, None)
-    if len(IDEM) > IDEM_MAX:
-        for k in sorted(IDEM, key=lambda k: IDEM[k]["t"])[: len(IDEM) - IDEM_MAX]:
-            if IDEM[k].get("fut") is None:
-                IDEM.pop(k, None)
+    """Drop answers older than idempotency_ttl_s and keep at most IDEM_MAX entries; a running request's entry stays.
+    IDEM is kept in the order of `t` (_keep moves a key whose `t` changes to the end, and `t` is monotonic), so the
+    expired and oldest answers lie at the front: the scan ends at the first answer that stays, instead of reading every
+    entry and sorting them on every request (until router 0.73.2). Running requests at the front are stepped over;
+    there are no more of them than requests in flight."""
+    ttl, excess, drop = state.CFG.idempotency_ttl_s, len(IDEM) - IDEM_MAX, []
+    for k, e in IDEM.items():
+        if e.get("fut") is not None:
+            continue
+        if now - e["t"] <= ttl and len(drop) >= excess:
+            break
+        drop.append(k)
+    for k in drop:
+        del IDEM[k]
+
+
+def _keep(key, entry):
+    """Store `entry` under `key` at the end of IDEM, the place of the newest `t` (a dict keeps a replaced key where it
+    was)."""
+    IDEM.pop(key, None)
+    IDEM[key] = entry
 
 
 async def idem_wait(key):
     """Cached response (dict) or None if this request is the first (then the key is now reserved)."""
-    now = time.time()
+    now = time.monotonic()
     _prune(now)
     e = IDEM.get(key)
     if e is not None and e.get("fut") is not None:
@@ -72,7 +86,7 @@ async def idem_wait(key):
         e = IDEM.get(key)
     if e is not None and e.get("body") is not None and now - e["t"] <= state.CFG.idempotency_ttl_s:
         return e
-    IDEM[key] = {"t": now, "fut": asyncio.get_running_loop().create_future(), "body": None}
+    _keep(key, {"t": now, "fut": asyncio.get_running_loop().create_future(), "body": None})
     return None
 
 
@@ -83,8 +97,9 @@ def idem_finish(key, resp):
     fut = e.pop("fut", None)
     ok = isinstance(resp, web.Response) and resp.status == 200 and resp.body is not None and len(resp.body) <= IDEM_MAX_BODY
     if ok:
-        e.update({"t": time.time(), "status": resp.status, "body": bytes(resp.body), "content_type": resp.content_type,
+        e.update({"t": time.monotonic(), "status": resp.status, "body": bytes(resp.body), "content_type": resp.content_type,
                   "headers": {k: v for k, v in resp.headers.items() if k.startswith("X-Skirnir")}})
+        _keep(key, e)
     else:
         IDEM.pop(key, None)
     if fut is not None and not fut.done():

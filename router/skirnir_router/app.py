@@ -13,7 +13,7 @@ import sys
 from aiohttp import ClientSession, web
 
 from . import admin, agentupdate, anthropic_api, auth, cloud, config, ha, metrics, nodes, ollamaupdate, openai_api, perf, poll, proxy, registry, state
-from . import decision, fallback_observation, grants, memory, quiet, rerank, responses_api, session_api, context_ops, speech
+from . import decision, fallback_observation, grants, memory, privacy, quiet, rerank, responses_api, session_api, context_ops, speech
 from .unexpected import unexpected_error_middleware
 from . import hosting, posture, process_view
 from . import browser_headers
@@ -50,6 +50,7 @@ def build_apps():
     session_api.register(api)
     memory.register(api)
     api.cleanup_ctx.append(context_ops.lifecycle)
+    api.cleanup_ctx.append(privacy.lifecycle)   # router 0.73.2: closes the classifier session at shutdown (ADR-0204)
     api.router.add_get("/", proxy.handle_root)
     api.router.add_get("/api/tags", proxy.handle_tags)
     api.router.add_post("/api/show", proxy.handle_show)

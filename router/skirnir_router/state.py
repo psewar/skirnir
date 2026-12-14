@@ -15,7 +15,7 @@ HA_PUB = None
 
 CFG = None
 NODES = {}
-MQTT_DIRTY = []   # non-empty = publish immediately
+MQTT_DIRTY = False   # True = publish on the publisher's next pass; set with mqtt_dirty(), taken with mqtt_take_dirty()
 TASKS = set()     # Background tasks (spawn): the loop holds only weak references; an unreferenced task may be GC'd before completion
 MQTT_EVENTS = []  # HA events for ha.py to send once on the next pass (not retained)
 TRUNCATIONS = {"count": 0, "last": None}   # confirmed silent truncations since router start (context_check.py)
@@ -171,11 +171,26 @@ def decisions_append(entry):
         _decisions_compact()
 
 
+def mqtt_dirty():
+    """Mark the status as changed: the MQTT publisher (ha.py) sends it on its next pass instead of at its interval.
+    A flag, not a queue: without a publisher (no mqtt.host) nothing takes it, and it stays one value. Until router
+    0.73.2 this was a list that grew by one entry per event for the router's whole life when MQTT was off."""
+    global MQTT_DIRTY
+    MQTT_DIRTY = True
+
+
+def mqtt_take_dirty():
+    """Whether the status changed since the last call; resets the mark (the publisher's side)."""
+    global MQTT_DIRTY
+    dirty, MQTT_DIRTY = MQTT_DIRTY, False
+    return dirty
+
+
 def remember(entry):
     entry["ts"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     entry["t"] = time.time()
     if entry.get("event") in ("busy", "free", "wol", "no_node", "context_truncated"):
-        MQTT_DIRTY.append(True)
+        mqtt_dirty()
     DECISIONS.append(entry)
     del DECISIONS[:-DECISIONS_KEEP]
     decisions_append(entry)

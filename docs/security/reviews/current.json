@@ -2,51 +2,71 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "a1536a2874063e9d56cff26b9afb60ffd15afbc1",
- "change_digest": "e3e456690eb39b3d36e6a883d4aa38693316af14a1f9b698e803cd42d50628c7",
+ "base_sha": "1e3d5233009fda206f54c2ec7d85d70830171f47",
+ "change_digest": "5d7425d4716575b0d003ad52281042c782832ddc96f1f92bfd2b8023fc73ebc5",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
-  "AGENTS.md",
   "CHANGELOG.md",
-  "docs/adr/0203-the-example-configuration-lists-every-key-checked-in-ci.md",
+  "design/privacy-check.md",
+  "docs/adr/0204-the-privacy-classifier-keeps-one-long-lived-http-session.md",
   "docs/adr/README.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
   "docs/security/reviews/current.json",
-  "router/config.example.yaml",
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md",
+  "router/skirnir_router/agentupdate.py",
+  "router/skirnir_router/app.py",
   "router/skirnir_router/common.py",
-  "test/check_config_example.py",
-  "test/selftest_check_config_example.py"
+  "router/skirnir_router/ha.py",
+  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/ollamaupdate.py",
+  "router/skirnir_router/ops.py",
+  "router/skirnir_router/poll.py",
+  "router/skirnir_router/privacy.py",
+  "router/skirnir_router/quality_gate.py",
+  "router/skirnir_router/quiet.py",
+  "router/skirnir_router/registry.py",
+  "router/skirnir_router/state.py",
+  "test/selftest_request_overhead.py",
+  "test/selftest_slowness_signals.py"
  ],
- "risk_ids": [],
+ "risk_ids": [
+  "TM-05"
+ ],
  "boundaries": [
-  "B2",
-  "B9"
+  "B6",
+  "B7"
  ],
- "summary": "Router 0.73.1 (ADR-0203), documentation and repository tooling only. router/config.example.yaml gains commented lines for the 98 schema keys it lacked (each with its default from config.py / settings.EDITABLE / the parsers and a one-line explanation) and commented sample entries for empty sections; the parsed YAML of the example is identical to main, so router behaviour and the --check result do not change. New check test/check_config_example.py walks SCHEMA and fails when a leaf path is missing from the example (real key via yaml.safe_load, commented key via a line scanner); it reads only repository files, runs no code from them and has no network access; its exemption list holds two old key names with reasons. CI (ci.yml, the router job) runs its self-test and the check; AGENTS.md names the check. docs/configuration.md and .de.md gain a section for keys documented nowhere before (idempotency_ttl_s, hindsight.allow_http_loopback with its development-only warning, cloud.data_classes, static node facts and certificate pinning, measurement records, client created/token_rotated, calibration_path). Reviewed the added example comments for security-relevant defaults: allow_http_loopback is shown as false and marked development only; no comment suggests weakening a default; no secrets or real addresses (loopback and example values only). Checker and CI change flagged for maintainer review: a new CI step and a new check tool; no existing check or rule is weakened.",
+ "summary": "Router 0.73.2 (ADR-0204). Cloud path (TM-05): privacy.classify, the classifier gate before a cloud tier, now uses one long-lived aiohttp session (privacy.TRANSPORT) instead of a session per call. Traced: privacy.check is the only caller; classify is called only for clients with privacy_check before a cloud tier; every failure returns (None, None) and check() then keeps the request local with by=classifier result=unavailable. The shared session carries no configuration (endpoint and timeout_s per call), uses DummyCookieJar (no cookies between checks of different clients), trust_env=False (no proxy from the environment, as aiohttp's default before) and no connection limit (one connection per in-flight check, as before); a missing, closed or foreign-loop session is replaced before use, so no RuntimeError reaches the request path; the API app's cleanup context closes it. Found in this review and fixed here: classify followed redirects (aiohttp's default for POST); a 307/308 from the classifier endpoint resent the checked text to the redirect target and the router used that host's verdict, so a redirect could carry personal text off the router host and pass it to a cloud tier. The call now sets allow_redirects=False and any redirect is no usable answer. Not security-relevant parts: the MQTT 'status changed' mark is a bool instead of a list that grew per event without a publisher (availability; static test that no router module touches MQTT_DIRTY outside state.py); the idempotency map is kept in timestamp order and pruned from the front with time.monotonic (TTL, IDEM_MAX=500 and replay unchanged; keys and their client binding unchanged). No change to authentication, grants, data classes, the control port, enrollment or the protocol.",
  "findings": [
   {
-   "id": "none",
-   "evidence": "Keys such as router.idempotency_ttl_s and hindsight.allow_http_loopback existed in the schema but in no example line and no document, so operators could not discover them and nothing checked it.",
-   "resolution": "Every schema key is in the example now and test/check_config_example.py fails in CI when a new key is missing; the docs describe the formerly undocumented keys in English and German.",
+   "id": "TM-05",
+   "evidence": "privacy.classify called session.post(...) with aiohttp's default allow_redirects=True; the new test test_a_redirect_is_not_followed fails without the fix for 307 and 308: the redirect target received the checked text and its verdict (personal 0.0) was returned.",
+   "resolution": "allow_redirects=False in classify; any redirect (301, 302, 303, 307, 308) yields (None, None) and the target receives nothing (test/selftest_request_overhead.py). ADR-0204, threat model EN/DE and risk register TM-05 controls updated.",
+   "disposition": "fixed"
+  },
+  {
+   "id": "TM-05",
+   "evidence": "A long-lived session adds states a session per call never had: closed underneath a caller, bound to another event loop, outliving a reload of endpoint or timeout_s.",
+   "resolution": "ClassifierTransport.session() replaces a missing, closed or foreign-loop session before each call; endpoint and timeout are per call; tests cover a session closed underneath, a reload to another endpoint and the cleanup context.",
    "disposition": "fixed"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_check_config_example.py; python test/check_config_example.py",
+   "command": "python test/selftest_request_overhead.py",
    "result": "passed",
-   "evidence": "21 synthetic cases plus the repository itself; 397 schema keys (226 real, 169 commented, 2 exempt). Against the former example the check reports 98 missing keys. Disabling four rules of the tool one at a time makes the self-test fail."
+   "evidence": "18 tests: one session and one connection for two calls; error status, non-JSON, non-object, out-of-range values, missing threshold, late answer, unreachable endpoint and a session closed underneath yield (None, None) and privacy.check keeps the request local; a redirect (301/302/303/307/308) is not followed and the target receives nothing; reload to another endpoint reuses the session; cleanup context closes it and build_apps registers it; MQTT mark stays one bool over 20,000 events; idempotency replay, expiry, size bound and front-only pruning."
   },
   {
-   "command": "python router/router.py --check router/config.example.yaml --pure",
+   "command": "selftest_request_overhead.py against the code before the change",
    "result": "passed",
-   "evidence": "the example still loads; its parsed YAML equals main's."
+   "evidence": "with the router changes reverted 16 errors and 2 failures (only replay/expiry pass, as they should); with only allow_redirects reverted the redirect test fails for 307 and 308."
   },
   {
    "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
    "result": "passed",
-   "evidence": "128 workflow commands before merging main: only check_adr_index.py (gap ADR-0200 to ADR-0202, since merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283, #284 and #285: check_config_example.py (397 keys), its self-test, the memory, stream and storage self-tests, check_adr_index.py, check_control_flow.py, ruff and the config check pass."
+   "evidence": "Before merging main: 128 workflow commands: only check_adr_index.py (the expected gap ADR-0200 to ADR-0203 until the parallel pull requests are merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283 to #286: 130 workflow commands: only restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; check_adr_index.py passes; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346/346."
   },
   {
    "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
@@ -60,8 +80,9 @@
   }
  ],
  "limitations": [
-  "agent/config.example.yaml is not checked (about 125 yaml-tagged Go fields with nested types); recorded as out of scope in ADR-0203.",
-  "The commented-key scanner is tolerant by design: a prose line that looks like 'word: text' can add a path nobody looks for; it cannot hide a missing key.",
-  "check_adr_index.py failed on this branch alone until ADR-0200 to ADR-0202 were merged; resolved by merging main after psewar/skirnir#283, #284 and #285."
+  "check_adr_index.py failed on this branch alone until ADR-0200 to ADR-0203 were merged; resolved by merging main after psewar/skirnir#283 to #286 (the merge also moved the ADR-0200 wake reset in poll.py onto mqtt_dirty()).",
+  "The classifier's quality (TM-05 next_action) is unchanged and not measured here; this change concerns only how the router talks to it.",
+  "A shared session is not tested under real concurrent load against decision-embed; the default service closes each connection, so behaviour there equals a session per call apart from the saved setup.",
+  "Accepted by design, not a register risk acceptance: With an endpoint that keeps connections alive, a POST sent on a connection the server is closing fails once and aiohttp does not retry it. Fails closed: that check keeps its request local with the configured refusal (ADR-0204 consequence). decision-embed answers HTTP/1.0 and closes each connection, so the default setup cannot hit it."
  ]
 }

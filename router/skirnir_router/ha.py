@@ -424,8 +424,9 @@ class HAPublisher:
                         self.client.publish(f"{self.base}/truncation", json.dumps(e), qos=1, retain=False)
                     except Exception as ex:  # noqa: BLE001  # exception-ok: MQTT broker boundary; one lost event, the loop goes on
                         log.warning("MQTT event: %s", ex)
-            if state.MQTT_DIRTY or time.time() - last >= self.interval:
-                state.MQTT_DIRTY.clear()
+            # A change marked since the last pass (state.mqtt_dirty) publishes now, else the interval does; taking the mark
+            # before publishing lets a change during the publish come out on the next pass.
+            if state.mqtt_take_dirty() or time.time() - last >= self.interval:
                 try:
                     self.publish_state()
                 except Exception as e:  # noqa: BLE001  # exception-ok: MQTT boundary in a background loop; the next interval publishes again

@@ -25,11 +25,12 @@ outcome and which rule or the probability, never the text.
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import re
 from dataclasses import dataclass, field
 
-from aiohttp import ClientError, ClientSession, ClientTimeout
+from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector
 
 from .outcome import invalid
 from .privacy_locale import DEFAULT_LOCALE, PACKS
@@ -257,15 +258,58 @@ def redact_body(body, cfg):
     return r.body, r.removed
 
 
+class ClassifierTransport:
+    """The one HTTP session to the classifier endpoint (router 0.73.2, ADR-0204). Until then every checked request
+    opened its own session with its own connector. The session holds no configuration: the endpoint and `timeout_s`
+    are given per call, so a reload that changes them needs no new session; an idle connection to a former endpoint is
+    closed by the connector. It is created on first use in the running event loop and closed at shutdown
+    (`lifecycle`, a cleanup context of the API app). As with a session per call: no cookies carried from one call to
+    the next (DummyCookieJar), no proxy from the environment, and no connection limit (each check holds at most one
+    connection, so their number stays bounded by the requests in flight)."""
+
+    def __init__(self):
+        self.http = None
+        self.loop = None
+
+    def session(self):
+        """The open session of the running event loop: a new one on first use, after `close`, or when the previous one
+        belongs to another loop (a self-test may run several), instead of failing on a closed or foreign session."""
+        loop = asyncio.get_running_loop()
+        if self.http is None or self.http.closed or self.loop is not loop:
+            self.http = ClientSession(trust_env=False, cookie_jar=DummyCookieJar(), connector=TCPConnector(limit=0))
+            self.loop = loop
+        return self.http
+
+    async def close(self):
+        http, self.http, self.loop = self.http, None, None
+        if http is not None and not http.closed:
+            await http.close()
+
+
+TRANSPORT = ClassifierTransport()
+
+
+async def lifecycle(app):
+    """Close the classifier session when the router stops (registered on the API app in app.py)."""
+    try:
+        yield
+    finally:
+        await TRANSPORT.close()
+
+
 async def classify(texts, cfg):
     """Probability that the text is personal, from the embedding service, and the threshold to apply.
-    (None, None) = no usable answer (the caller keeps the request local)."""
+    (None, None) = no usable answer (the caller keeps the request local). Uses the long-lived session of TRANSPORT;
+    `cfg.timeout_s` bounds each call as a whole (connection, request and reading the answer). A redirect is not
+    followed (ADR-0204): a 307/308 would resend the user's text to wherever the answer points, past the endpoint the
+    operator configured; it counts as no usable answer like any other status but 200."""
+    session = TRANSPORT.session()
     try:
-        async with ClientSession(timeout=ClientTimeout(total=cfg.timeout_s)) as s:
-            async with s.post(cfg.endpoint.rstrip("/") + "/privacy", json={"text": "\n".join(texts)}) as r:
-                if r.status != 200:
-                    return None, None
-                d = await r.json(content_type=None)
+        async with session.post(cfg.endpoint.rstrip("/") + "/privacy", json={"text": "\n".join(texts)},
+                                timeout=ClientTimeout(total=cfg.timeout_s), allow_redirects=False) as r:
+            if r.status != 200:
+                return None, None
+            d = await r.json(content_type=None)
     except (ClientError, TimeoutError, ValueError, OSError):  # exception-ok: network boundary to the local service
         return None, None
     p, th = d.get("personal") if isinstance(d, dict) else None, d.get("threshold") if isinstance(d, dict) else None
