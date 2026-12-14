@@ -11,9 +11,9 @@ import json
 import time
 from dataclasses import dataclass
 
-from aiohttp import ClientError, ClientTimeout, web
+from aiohttp import ClientTimeout, web
 
-from . import admission, answer_check, auth, fallback_observation, hosting, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, reasoning, scheduler, state, toolcall_rescue, wakers
+from . import admission, answer_check, auth, fallback_observation, hosting, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, reasoning, scheduler, state, stream_end, toolcall_rescue, wakers
 from . import request as request_mod
 from .common import VERSION, GIB, log, ollama_error, read_json
 from .outcome import Problem, bad_gateway, failed
@@ -21,7 +21,7 @@ from .shape import OllamaShape
 
 STREAM_PATHS = ("/api/chat", "/api/generate")   # only here does Ollama stream line-by-line NDJSON
 CONNECT_TIMEOUT_S = 5                            # Connection setup to the node; the response may take request_timeout_s
-UPSTREAM_ERRORS = (ClientError, asyncio.TimeoutError, OSError)
+UPSTREAM_ERRORS = stream_end.NETWORK_ERRORS       # ClientError, asyncio.TimeoutError, OSError
 CLIENT_FAULT_STATUSES = (400, 404, 413, 422)     # Cloud errors that another node cannot handle better -> to the client
 
 
@@ -574,6 +574,7 @@ class _Relay:
         self.info = self.headers = None
         self.offload = None          # GiB of the model in system RAM once the node answers (X-Skirnir-Offload, ADR-0161)
         self.resp = None             # Response to the client as soon as the stream is open (_open_stream)
+        self.stream_ended = False    # ADR-0201: the node's last line arrived (Ollama's done chunk or its error line)
         self.memory_capture = memory.Capture(request, req, body) if req.memory and req.memory["retain"] else None
         self.context_sensitive = req.context_sensitive
         self.managed_turn = request.get(managed.KEY)
@@ -606,7 +607,9 @@ class _Relay:
                 return await self._via_openai_node()
             return await self._via_node()
         except (*UPSTREAM_ERRORS, ConnectionResetError) as e:  # exception-ok: network to the node/client mid-answer
-            # Error after the first byte: nothing left to save, connection ends
+            # Error after the first byte: nothing left to save, connection ends. A streamed body is read behind
+            # stream_end.guarded (ADR-0201), so what lands here is a client that went away or a fault outside that read
+            # (a unary body, an error body).
             log.warning("stream from %s aborted: %s", self.node.name, e)
             if self.resp is not None and self.shape.reports_abort_in_stream:
                 return await self._end_with_error(502, f"upstream {self.node.name} aborted")
@@ -841,7 +844,11 @@ class _Relay:
         first_at = None
         terminal = b""
         lines = managed.lines(upstream.content, self.managed_turn.cfg.max_response_bytes) if self.managed_turn else upstream.content
-        async for line in lines:
+        async for line in stream_end.guarded(lines):
+            if isinstance(line, stream_end.StreamCut):   # ADR-0201: the connection failed while the answer was read
+                if self.stream_ended:
+                    break   # after the node's last line nothing is lost (e.g. the chunked body's terminator): the answer stands
+                return await self._stream_cut(line)
             if isinstance(line, Problem):   # managed.lines: reply exceeded the persistence limit
                 return await self._answer_problem(line)
             if not line.strip():
@@ -861,6 +868,8 @@ class _Relay:
                 chunk = self.shape.raw_line(line)
             if chunk:
                 await resp.write(chunk)
+        if not self.stream_ended:   # ADR-0201: the body ended before Ollama's final chunk (done) or its error line
+            return await self._stream_cut(stream_end.incomplete())
         self._note_stream_rescue(rescuer)
         return await self._close_stream(resp, terminal)
 
@@ -876,6 +885,8 @@ class _Relay:
             return None
         if isinstance(j, dict) and j.get("error") and "message" not in j and not j.get("done"):
             return self._stream_error(line, str(j["error"]))
+        if isinstance(j, dict) and j.get("done"):
+            self.stream_ended = True   # ADR-0201: Ollama's final chunk; what the rescuer does with it does not change that
         if self.memory_capture is not None:
             self.memory_capture.observe(j)
         out = b""
@@ -899,8 +910,10 @@ class _Relay:
         unexpected EOF", the model had written a tool call with broken XML, Ollama discarded the whole response.
         Until 0.6.3 the router passed the line through and counted the request as ok; now it counts as an error, appears in the log
         and the decision protocol, and foreign formats get an error event in their form. Not a Breaker case: the node
-        is working, the model's output was broken."""
+        is working, the model's output was broken. The error line is Ollama's last line: the stream has ended and is
+        not reported again as cut (ADR-0201)."""
         self.outcome = "error"
+        self.stream_ended = True
         safe_message = "context response redacted" if self.context_sensitive else msg[:200]
         log.warning("stream from %s: Ollama error in the middle of the answer (%s, req=%s): %s", self.node.name, self.model,
                     self.req.request_id, safe_message)
@@ -908,6 +921,24 @@ class _Relay:
                         "client": self.request.get("client"), "request_id": self.req.request_id, "error": safe_message})
         # Ollama clients get the line verbatim, as from Ollama itself; other formats their error event (or nothing)
         return self.shape.upstream_error_line(line, 502, f"upstream {self.node.name}: {msg}")
+
+    async def _stream_cut(self, cut):
+        """ADR-0201: the upstream's stream ended before its final chunk after the client's stream had opened - the body
+        ended early (a node or provider that stops sending) or the connection failed while the answer was read
+        (stream_end.StreamCut). Not a success: the outcome is error (timeout when the request's time ran out), the
+        node's breaker counts it (a node or network fault, unlike Ollama's error line in _stream_error), the log and the
+        journal (`stream_cut`) say so, and the client gets its format's error event instead of the clean tail. Nothing of
+        a managed turn is committed (_close_stream is not reached). The log names the kind and the error's class only,
+        never response text, so a context-sensitive request needs no redaction here. Not retried: part of the answer
+        has reached the client already."""
+        self.outcome = "timeout" if cut.kind == stream_end.TIMEOUT else "error"
+        self.node.breaker_fail(time.time(), f"stream {cut.kind}")
+        log.warning("stream from %s cut before its final chunk (%s%s, %s, req=%s)", self.node.name, cut.kind,
+                    f": {cut.fault}" if cut.fault else "", self.model, self.req.request_id)
+        state.remember({"event": "stream_cut", "node": self.node.name, "model": self.model, "role": self.role["name"],
+                        "client": self.request.get("client"), "request_id": self.req.request_id, "reason": cut.kind,
+                        "fault": cut.fault})
+        return await self._end_with_error(502, f"upstream {self.node.name}: {cut.message}")
 
     # -- Cloud (stage 5) --
 
@@ -1021,11 +1052,21 @@ class _Relay:
     async def _cloud_stream(self, chunks, cinfo):
         """cinfo fills cloud.run only during the stream (usage comes at the end) - read tokens only after write_eof.
         A managed turn (OpenAI-compatible nodes; cloud tiers never get one) captures every chunk and holds the final one
-        until the database commit, as _complete_stream does for Ollama."""
+        until the database commit, as _complete_stream does for Ollama.
+        ADR-0201: the generator yields a stream_end.StreamCut instead of its final chunk when the provider's stream ended
+        without its end, and stream_end.guarded turns a network fault of the generator (its request is sent on the
+        first read, so also a failed connection) into one. Before anything reached the client that is an error before the
+        first byte (next candidate); after it, _stream_cut."""
         resp = None
         terminal = None
         try:
-            async for j in chunks:
+            async for j in stream_end.guarded(chunks):
+                if isinstance(j, stream_end.StreamCut):
+                    if resp is None:   # nothing sent yet -> next candidate, the breaker counts it
+                        log.warning("%s: %s -> stream ended before its first chunk (%s%s)", self.node.name, self.model,
+                                    j.kind, f": {j.fault}" if j.fault else "")
+                        return self._fail("timeout" if j.kind == stream_end.TIMEOUT else "error", f"stream {j.kind}")
+                    return await self._stream_cut(j)
                 if self.memory_capture is not None:
                     self.memory_capture.observe(j)
                 if self.managed_capture is not None and failed(problem := self.managed_capture.observe(j)):
@@ -1056,7 +1097,8 @@ class _Relay:
     async def _close_stream(self, resp, terminal, cinfo=None):
         """End of a relayed stream (Ollama node, cloud, OpenAI-compatible node): a managed turn is committed before its
         held final chunk goes out, then the format's tail. `cinfo` (translated backends) carries the usage, filled only
-        once the stream is through. An error in the middle of the stream (_stream_error) remains an error."""
+        once the stream is through. An error in the middle of the stream (_stream_error) remains an error. Reached only
+        after the upstream's final chunk; a stream cut before it ends in _stream_cut (ADR-0201)."""
         if self.managed_capture is not None:
             problem = await self.managed_turn.commit(self.managed_capture)
             if failed(problem):

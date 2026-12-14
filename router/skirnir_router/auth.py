@@ -11,7 +11,7 @@ from collections import deque
 
 from aiohttp import web
 
-from . import hosting, state, values
+from . import hosting, problems, state, values
 from .common import (AUDIT_LOG_KEEP_DEFAULT, BODY_PREREAD, BODY_READ, BODY_TOO_LARGE, anthropic_error, basic_credentials, log, ollama_error,
                      open_private, openai_error, read_body_bounded, with_body_limit)
 from .outcome import Problem
@@ -32,7 +32,8 @@ UNAUTH_AUDIT_PER_MIN = 120             # audit lines for unauthenticated request
 CLIENT_AUDIT_EVERY_S = 60              # ADR-0134: at most one refusal line per identified client and event kind in this time
 _UNAUTH_AUDIT_TIMES = deque()          # times of those lines in the last minute
 _UNAUTH_SUPPRESSED = [0]               # lines withheld by the global budget since the last written one
-_audit_failed = [False]
+# ADR-0200: {"path", "reason"} while the audit log cannot be written (the last attempt failed), None after a written line.
+AUDIT_FAILURE = [None]
 
 
 def client_auth_cfg():
@@ -73,10 +74,23 @@ def audit(event, **fields):
             with open_private(path, "a") as f:
                 f.write(line + "\n")
         except OSError as e:  # exception-ok: file system boundary; the event still goes to the journal below
-            if not _audit_failed[0]:
+            if AUDIT_FAILURE[0] is None:
                 log.warning("audit log %s not writable (%s) - events only in the journal", path, e)
-                _audit_failed[0] = True
+            AUDIT_FAILURE[0] = {"path": path, "reason": e.strerror or type(e).__name__}
+        else:
+            if AUDIT_FAILURE[0] is not None:
+                log.warning("audit log %s writable again; the events in between are only in the journal", path)
+            AUDIT_FAILURE[0] = None
     log.info("AUDIT %s", line)
+
+
+def audit_problems():
+    """Problem records (problems.py, ADR-0200): the configured audit log could not be written at the last attempt. Clears
+    with the next line that is written, or when the configuration names another file or none (TM-15)."""
+    f = AUDIT_FAILURE[0]
+    if f is None or client_auth_cfg().get("audit_log") != f["path"]:
+        return []
+    return [problems.make("audit_log_not_writable", path=f["path"], reason=f["reason"])]
 
 
 def _audit_client(name, event, **fields):

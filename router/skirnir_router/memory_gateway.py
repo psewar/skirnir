@@ -244,9 +244,11 @@ async def gateway_recall(service, scope, data):
         return recalled
     # A fact from a further project (recall_with) names it in the text: Hermes' plugin passes on only the text, so the
     # model would otherwise not know a statement comes from the shared memory. Also as metadata for clients that read it.
+    # Dates and proof_count keep Hindsight's own field names (ADR-0202): Hermes' plugin shows the dates next to the text.
     return memory.recall_response({"results": [
         {"id": x["source"], "text": (f"[{x['project']}] " if x.get("project") else "") + x["text"],
-         "metadata": {**x.get("provenance", {}), **({"memory_project": x["project"]} if x.get("project") else {})}}
+         "metadata": {**x.get("provenance", {}), **({"memory_project": x["project"]} if x.get("project") else {})},
+         **{key: x[key] for key in (*memory.DATE_FIELDS, "proof_count") if key in x}}
         for x in recalled.items], "trusted": False}, recalled)
 
 

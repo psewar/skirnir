@@ -7,7 +7,8 @@
 > [ADR-0152](../docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md) (no deletion after an upstream cancellation, rejected),
 > [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (memory tools through an MCP endpoint on the API port),
 > [ADR-0198](../docs/adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md) (reviewed shared skills in a skills scope),
-> [ADR-0199](../docs/adr/0199-a-proposed-skill-is-refused-never-repaired.md) (what a proposed skill must look like)
+> [ADR-0199](../docs/adr/0199-a-proposed-skill-is-refused-never-repaired.md) (what a proposed skill must look like),
+> [ADR-0202](../docs/adr/0202-recall-passes-on-hindsights-fact-dates-and-proof-count.md) (which fields of a recalled fact are passed on)
 
 [Deutsche Anleitung](shared-memory-interoperability.de.md). This extends the existing
 [session store](session-store.md), [memory adapter](hindsight-memory.md) and
@@ -195,7 +196,7 @@ Implemented gateway contracts under `/v1/skirnir/hindsight`:
 | Method/path | Meaning |
 | --- | --- |
 | `GET /version` or `/v1/version` | Versionless capabilities; never advertises full-server/append support. |
-| `POST /v1/default/banks/{alias}/memories/recall` | Bounded untrusted text recall with `memory_state`, `trimmed`, `duplicates` and `limited_by`; a client's `max_tokens` counts fact text, as in Hindsight; 503 with `memory_state` when the memory is unavailable (never an empty list). |
+| `POST /v1/default/banks/{alias}/memories/recall` | Bounded untrusted text recall with `memory_state`, `trimmed`, `duplicates` and `limited_by`; each result carries `id`, `text`, `metadata` (provenance) and, where Hindsight has them, its `mentioned_at`, `occurred_start`, `occurred_end` and `proof_count` under Hindsight's names (ADR-0202); a client's `max_tokens` counts fact text, as in Hindsight; 503 with `memory_state` when the memory is unavailable (never an empty list). |
 | `POST /v1/default/banks/{alias}/memories` | One bounded item with optional `context` and `timestamp`, `async: true` or `false`, persistent outbox required. |
 | `GET /v1/default/banks/{alias}/operations/{uuid}` | Owner-scoped operation status; accepted waits for actual upstream completion. |
 
@@ -217,6 +218,9 @@ reflect, bank administration, extraction strategies and append are unsupported
 and rejected; retain item `tags`, `entities`, `strategy` and `resolve_entities: false`
 are refused with 400 and `error.reason` naming the option. Tags stay refused: the
 separation runs over banks and scopes. Provider metadata is not trusted as confirmation.
+Recall results keep Hindsight's dates and an observation's `proof_count`, so the Hermes plugin shows when a memory was
+stated and when its event happened; they are untrusted like the text, and `proof_count` is the memory's own count of
+backing facts, not proof ([hindsight-memory.md](hindsight-memory.md#dates-and-proof-count)).
 
 Retain items may carry Hindsight's `context` and `timestamp`; both reach Hindsight,
 so a date need not be written into the text:

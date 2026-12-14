@@ -36,12 +36,19 @@ def policy(read=True, write=True, owner="skirnir", allow_cloud=False, allow_priv
 PRIVATE = ".".join(("10", "23", "45", "67"))   # synthetic private IPv4 address, assembled so the publication guard stays quiet
 
 
-def realistic_fact(source, text):
-    """A Hindsight result carrying the full provenance Skirnir writes on retain (synthetic values)."""
-    return {"id": source, "text": text, "created_at": "2026-01-02T03:04:05.678901+00:00", "updated_at": "2026-01-02T03:04:05.678901+00:00",
-            "metadata": {"kind": "confirmed_knowledge", "confirmed": "true", "origin_client": "client-a",
-                         "observed_at": "2026-01-02T03:04:05.678901+00:00", "version": "6f1c2d3e-4a5b-5c6d-8e7f-90a1b2c3d4e5",
-                         "source": "skirnir-gateway", "source_refs": json.dumps(["synthetic-session-0001", "synthetic-event-0001"])}}
+def realistic_fact(source, text, kind="world", **fields):
+    """A Hindsight recall result with every field of Hindsight's RecallResult (hindsight_client_api RecallResult, 1.3.x)
+    and the full provenance Skirnir writes on retain (synthetic values). A recall result has no created_at/updated_at."""
+    value = {"id": source, "text": text, "type": kind, "entities": None, "context": "Client-confirmed knowledge",
+             "occurred_start": "2025-12-30T00:00:00+00:00", "occurred_end": "2025-12-31T00:00:00+00:00",
+             "mentioned_at": "2026-01-02T03:04:05.678901+00:00", "document_id": "6f1c2d3e-4a5b-5c6d-8e7f-90a1b2c3d4e5",
+             "metadata": {"kind": "confirmed_knowledge", "confirmed": "true", "origin_client": "client-a",
+                          "observed_at": "2026-01-02T03:04:05.678901+00:00", "version": "6f1c2d3e-4a5b-5c6d-8e7f-90a1b2c3d4e5",
+                          "source": "skirnir-gateway", "source_refs": json.dumps(["synthetic-session-0001", "synthetic-event-0001"])},
+             "chunk_id": "skirnir-synthetic_6f1c2d3e-4a5b-5c6d-8e7f-90a1b2c3d4e5_0", "tags": [], "source_fact_ids": None,
+             "proof_count": None, "scores": {"final": 0.8, "reranker": 0.8, "semantic": 0.7, "text": 0.5}, "attachments": None}
+    value.update(fields)
+    return value
 
 
 def trimmed_count(outcome="trimmed"):
@@ -582,6 +589,29 @@ class MemoryHttpTests(MemoryHarness):
         self.assertEqual(value["items"][0]["provenance"]["origin_client"], "client-a")
         self.assertGreater(len(memory.packed(value["items"]).encode()), 512)
         self.assertEqual(trimmed_count(), before)
+
+    async def test_recall_passes_on_hindsights_dates_and_proof_count(self):
+        # ADR-0202: Hindsight's recall result dates a fact with mentioned_at and occurred_start/_end and counts an
+        # observation's backing facts in proof_count; it has no created_at/updated_at, which the router used to read, so
+        # with a real Hindsight no recalled fact carried a date. They reach REST recall and the model's context under
+        # Hindsight's names, behind the untrusted notice (MCP: selftest_memory_mcp; gateway: selftest_memory_backend).
+        self.results = [realistic_fact("world-1", "Synthetic project uses versioned events."),
+                        realistic_fact("obs-1", "Synthetic projects version their events.", "observation", occurred_start=None,
+                                       occurred_end=None, source_fact_ids=["world-1", "world-2"], proof_count=2)]
+        value = await (await self.call()).json()
+        world, observation = value["items"]
+        self.assertEqual({k: world.get(k) for k in ("source", "mentioned_at", "occurred_start", "occurred_end", "proof_count")},
+                         {"source": "world-1", "mentioned_at": "2026-01-02T03:04:05.678901+00:00",
+                          "occurred_start": "2025-12-30T00:00:00+00:00", "occurred_end": "2025-12-31T00:00:00+00:00", "proof_count": None})
+        self.assertEqual(observation, {"source": "obs-1", "text": "Synthetic projects version their events.", "provenance": world["provenance"],
+                                       "mentioned_at": "2026-01-02T03:04:05.678901+00:00", "proof_count": 2})
+        for key in ("created_at", "updated_at", "document_id", "chunk_id", "context", "scores", "tags"):
+            self.assertNotIn(key, world, "only what ADR-0202 names is passed on")
+        r = await self.infer()
+        self.assertEqual(r.status, 200)
+        block = self.upstream_bodies[-1]["messages"][-2]["content"]
+        self.assertTrue(block.startswith(memory.NOTICE) and "dates and counts may be wrong" in block)
+        self.assertEqual(json.loads(block[len(memory.NOTICE):]), value["items"])
 
     async def test_oversized_fact_is_dropped_and_counted(self):
         self.results = [realistic_fact("oversized", "x" * 5000), realistic_fact("source-2", "Synthetic small fact.")]

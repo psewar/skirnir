@@ -1,154 +1,82 @@
 {
-  "schema_version": 1,
-  "status": "completed",
-  "reviewer": "Claude Code (Opus 5.5) repository security review, with an independent read by a second agent",
-  "base_sha": "59b9209f71e9db1f54ce0bc14f81d47c36784166",
-  "change_digest": "c2ec6cbc42ec9a88d038c671d8b188a6d3824d06f0229de397b508095a6f2714",
-  "reviewed_paths": [
-    ".github/workflows/ci.yml",
-    "CHANGELOG.md",
-    "design/memory-reliability.de.md",
-    "design/memory-reliability.md",
-    "design/session-store.md",
-    "design/shared-memory-interoperability.de.md",
-    "design/shared-memory-interoperability.md",
-    "docs/adr/0198-agents-share-reviewed-skills-through-a-skills-scope.md",
-    "docs/adr/0199-a-proposed-skill-is-refused-never-repaired.md",
-    "docs/adr/README.md",
-    "docs/clients.de.md",
-    "docs/clients.md",
-    "docs/reference.de.md",
-    "docs/reference.md",
-    "docs/security/risk-register.json",
-    "docs/security/threat-model.de.md",
-    "docs/security/threat-model.md",
-    "docs/troubleshooting.de.md",
-    "docs/troubleshooting.md",
-    "router/config.example.yaml",
-    "router/skirnir_router/common.py",
-    "router/skirnir_router/config.py",
-    "router/skirnir_router/context_ops.py",
-    "router/skirnir_router/memory.py",
-    "router/skirnir_router/memory_mcp.py",
-    "router/skirnir_router/memory_skills.py",
-    "router/skirnir_router/session_migrations.py",
-    "router/skirnir_router/session_store.py",
-    "router/skirnir_router/shared_config.py",
-    "router/skirnir_router/skill_store.py",
-    "router/skirnir_router/skills.py",
-    "router/skirnir_router/sqlite_migrations.py",
-    "router/skirnir_router/sqlite_store.py",
-    "test/selftest_memory_skills.py",
-    "tools/memory_review.py"
-  ],
-  "risk_ids": [
-    "TM-10"
-  ],
-  "boundaries": [
-    "B1",
-    "B4",
-    "B5",
-    "B6",
-    "B9"
-  ],
-  "summary": "Router 0.70.0 (ADR-0198, ADR-0199): an optional memory scope with kind: skills (off by default) shares Agent Skills (SKILL.md) that a writer proposes and a reviewer other than the proposer approves. New API routes under /v1/skirnir/memory/skills (B1) and MCP tools skill_list, skill_get, skill_propose reuse client identity and memory grants; skills live in a new session-store table memory_skills (B4, PostgreSQL migration 8, SQLite migration 3) and never reach Hindsight, inference or a cloud provider (B5, B6); fact paths refuse skills projects and skill paths refuse fact projects through memory.scope_for_principal(kind=...). CI adds the new self-test to the main job and the PostgreSQL job (B9): the maintainer should review that workflow change explicitly. Traced: client authentication and memory principal resolution, scope_for/scope_for_principal for every fact path (REST recall, retain, list, gateway, automatic recall, curation, held-write review, MCP grants, outbox delivery), the id-based decision and status routes (same 404 for another scope or an unknown id), four-eyes approval and the proposer recheck, the advisory lock and partial unique indexes, SQLite statement translation, YAML token allowlist and node walk, content filter at proposal and at serve, logs (no names or text). An independent read found seven issues introduced by the change; all were fixed with rejected-case tests before the pull request.",
-  "findings": [
-    {
-      "id": "TM-10",
-      "evidence": "skills.py checked the character rules only on the raw text; a double-quoted YAML value decodes escapes, so a description such as \"safe \\u202Eevil\", a terminal escape \\x1b or tag characters \\U000E0041 were accepted, served to readers and printed raw by tools/memory_review.py.",
-      "resolution": "skills.decoded() applies the character rules to every key and value as parsed; memory_review.py shows any hidden character as <U+XXXX>. Tests: seven escape cases in ValidationTests, one through the HTTP API, and the review tool's visible().",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "Default-ignorable code points outside the refused categories passed: variation selectors (can carry arbitrary bytes invisibly), combining grapheme joiner, Hangul fillers, blank Braille pattern.",
-      "resolution": "skills.INVISIBLE lists them as explicit ranges and hidden() refuses them; five test cases.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "A proposer could withdraw its own approved skill: handle_decision checked 'approved' on a row read before the store's lock, and the request body is read after that check, so a proposer could hold the request until a reviewer approved.",
-      "resolution": "skill_decide takes the caller's allowed states and checks them under the lock (a proposer: its open proposal only). Test calls the store as the racing request would and asserts not_open and an unchanged approved row.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "A proposal past its review deadline could be approved until maintenance expired it.",
-      "resolution": "skill_decide refuses approving an overdue proposal (409 not_open); test sets the deadline to now.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "Listing offsets had no upper bound: on SQLite 10**30 overflowed into an unhandled exception and an HTTP 500, on PostgreSQL a misleading 503.",
-      "resolution": "memory_skills.valid_offset bounds offset to 0..100000 for REST list and review and MCP skill_list (also in the tool's input schema); tests for all three.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "Plain values that PyYAML reads as text but other YAML parsers as booleans or numbers (y, n, 1e3, 0o17) were accepted, so a client's parser could read a different name or description.",
-      "resolution": "skills.AMBIGUOUS refuses such plain scalars in values and keys; quoted they are accepted. Six refusal cases and one accepted quoted case.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "The status poll stored whatever skill_counts returned, and queried it on every installation with a session store (found by selftest_interoperability with a store stub).",
-      "resolution": "context_ops.poll asks for skill counts only while a skills scope is configured; the test asserts both cases.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "CI's PostgreSQL job (sessions-postgres) failed in integration_interoperability.py OrderedShutdownTests.test_maintenance_ends_its_cleanup_before_the_pool_closes: context_ops.poll read state.CFG.memory_scopes directly, and a minimal configuration without that attribute raised AttributeError inside the status poll (a crash of the maintenance task, not a disclosure). The test is PostgreSQL-only, so the local SQLite runs skipped it.",
-      "resolution": "poll reads getattr(state.CFG, 'memory_scopes', {}) as memory.py and memory_skills.policy do. New test test_the_status_poll_takes_a_configuration_without_memory_scopes runs on both engines and fails with that AttributeError without the fix. The PostgreSQL-only statements were re-read against their ADR-0145 counterparts (int days in $n*interval '1 day', lists for ANY($n::text[]), record() for UUIDs and datetimes); no further difference found.",
-      "disposition": "fixed"
-    },
-    {
-      "id": "TM-10",
-      "evidence": "Residual, recorded in the register's validation gap: a skill is an instruction; a writer and a reviewer together, or a stolen reviewer token with a writer token, can publish a harmful one; look-alike letters pass; withdrawals are not journaled, so restoring an older store serves withdrawn skills again; rows of a removed or reclassified scope keep approved text unreachably; a writer without read learns version counts and open names; roles follow client names.",
-      "resolution": "Documented in ADR-0198, ADR-0199, the design document and TM-10; operators withdraw skills before removing a scope and after a restore, and keep at least two reviewers. Not accepted by this review: only the maintainer accepts a risk.",
-      "disposition": "baseline"
-    }
-  ],
-  "tests": [
-    {
-      "command": "python test/selftest_memory_skills.py",
-      "result": "passed",
-      "evidence": "30 tests, 18 run (12 HTTP contract tests on SQLite plus validation, configuration and migration); the 12 PostgreSQL contract tests skipped locally. Covers unreviewed not served, self-approval and non-reviewer approval refused, oversized and invalid front matter refused, withdrawn gone, scope isolation, fact paths refused, the review findings above. Seven mutations undoing each review fix were all caught."
-    },
-    {
-      "command": "every test/selftest_*.py listed in .github/workflows/*.yml (125) and the four session-store integrations on SQLite",
-      "result": "passed",
-      "evidence": "129 scripts, 0 failures, on the final commit."
-    },
-    {
-      "command": "python test/run_tests.py",
-      "result": "passed",
-      "evidence": "346 of 346 checks on the final commit; an earlier run under load failed one residency timing check (prewarm after evictor idle), unrelated to memory, and passed on rerun."
-    },
-    {
-      "command": "ruff check .; router.py --check config.example.yaml --pure; check_adr_index.py; check_pinned_references.py; lock_requirements.py check; check_training_data.py; selftest_control_flow.py; check_control_flow.py",
-      "result": "passed",
-      "evidence": "All clean; every new except/raise carries # exception-ok."
-    },
-    {
-      "command": "python tools/check_neutral.py (with the private site terms); python test/check_public_changes.py",
-      "result": "passed",
-      "evidence": "Files and branch commits clean; 0 public-change findings."
-    },
-    {
-      "command": "SKIRNIR_TEST_SESSION_DSN=<disposable PostgreSQL> python test/selftest_memory_skills.py and the session-store integrations",
-      "result": "not_run",
-      "evidence": "A throwaway PostgreSQL container was available, but asyncpg is not installed locally; CI's sessions-postgres job runs these. Its first run failed at integration_interoperability.py (the poll finding above, now fixed) and stopped there, so the skills and review self-tests have not run on PostgreSQL yet; the next CI run is their first."
-    },
-    {
-      "command": "bash test/smoke_container.sh --selftests; bash test/unit_hardening_check.sh; Go agent checks",
-      "result": "not_run",
-      "evidence": "The image copies the whole package (test/selftest_container_image.py passed); the systemd unit and the agent are unchanged. CI's container job runs the image self-tests."
-    }
-  ],
-  "limitations": [
-    "PostgreSQL behaviour was not executed locally; it rests on CI's sessions-postgres job.",
-    "Whether real Agent Skills clients or models treat the served text safely is outside the router; approval is a judgement, not proof, and grants no permission.",
-    "Whether skills may ever reach clients that pass them to cloud models is left to the maintainer; the router itself never sends them there and refuses allow_cloud on a skills scope.",
-    "This record attests a review by coding agents, not a cryptographic proof, and does not claim the absence of vulnerabilities."
-  ]
+ "schema_version": 1,
+ "status": "completed",
+ "reviewer": "Claude Code (Opus 5.5) repository security review",
+ "base_sha": "71c30ad451b6602e43f702d91f775d58985c3b80",
+ "change_digest": "5c267fb90fd756569b38d0a9ff6577223f92d32f349b63f670508cbb392b0380",
+ "reviewed_paths": [
+  "CHANGELOG.md",
+  "design/hindsight-memory.md",
+  "design/shared-memory-interoperability.de.md",
+  "design/shared-memory-interoperability.md",
+  "docs/adr/0202-recall-passes-on-hindsights-fact-dates-and-proof-count.md",
+  "docs/adr/README.md",
+  "docs/clients.de.md",
+  "docs/clients.md",
+  "docs/security/reviews/current.json",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/hindsight.py",
+  "router/skirnir_router/memory.py",
+  "router/skirnir_router/memory_backend.py",
+  "router/skirnir_router/memory_gateway.py",
+  "router/skirnir_router/memory_mcp.py",
+  "test/integration_live_memory.py",
+  "test/selftest_memory.py",
+  "test/selftest_memory_backend.py",
+  "test/selftest_memory_mcp.py"
+ ],
+ "risk_ids": [
+  "TM-10"
+ ],
+ "boundaries": [
+  "B5"
+ ],
+ "summary": "Router 0.73.0 (ADR-0202). Memory recall (TM-10, B5): the router read created_at/updated_at from Hindsight recall results, fields Hindsight never sends in a recall (checked read-only in hindsightai/hindsight: client model recall_result.py at 0.4.0 to 1.3.2 and main, server http.py at 0.10.1, 1.0.0, 1.3.0 and main); it now reads mentioned_at, occurred_start, occurred_end and proof_count. New data from the backend that reaches clients and models: the three dates pass only as ISO 8601 text matching an anchored, bounded pattern (at most 35 characters, digits and separators only), so no free text enters a prompt through them, and they also pass the content filter (a rejected one drops the fact, as rejected provenance does); proof_count passes only as an int (bool refused) from 0 to 1,000,000. Traced consumers: MemoryService.recall feeds REST recall items, the model-context data message, managed sessions, the MCP tool memory_recall and the Hindsight-compatible gateway (memory_gateway.gateway_recall), all after grants and scope checks that this change does not touch; every field counts toward recall_max_bytes. The untrusted-memory notice now says facts, their dates and counts may be wrong; the MCP tool description says the same. document_id, chunk_id, context, tags, entities and attachments are deliberately not passed on. The curator listing (listed_fact: date, updated_at) is unchanged and matches Hindsight's MemoryUnitListItem. No change to authentication, grants, scopes, review, retention, the cloud path or the protocol.",
+ "findings": [
+  {
+   "id": "TM-10",
+   "evidence": "Recalled facts reached clients and models without any date with a real Hindsight (created_at/updated_at were only in the synthetic test fixtures), so a model could not tell stale from fresh memory, and the fixtures hid it.",
+   "resolution": "The adapter reads Hindsight's real fields; fixtures use the full RecallResult field set; test/integration_live_memory.py asserts mentioned_at against a real Hindsight.",
+   "disposition": "fixed"
+  },
+  {
+   "id": "TM-10",
+   "evidence": "New backend-controlled fields in the model's context could carry text or instructions if passed unchecked.",
+   "resolution": "Dates only as anchored ISO 8601 (bounded length, no letters but T/Z), plus the content filter; proof_count only as a bounded int; tests cover a non-ISO date, a date hitting a deny term, a bool and out-of-range counts.",
+   "disposition": "fixed"
+  }
+ ],
+ "tests": [
+  {
+   "command": "python test/selftest_memory.py; python test/selftest_memory_backend.py; python test/selftest_memory_mcp.py",
+   "result": "passed",
+   "evidence": "REST recall and model context carry exactly mentioned_at, occurred_start, occurred_end and proof_count from a realistic Hindsight answer; byte-for-byte gateway and REST expectations; adapter type checks; policy cases. They fail against the former code (no dates; KeyError mentioned_at in the MCP test; unknown keyword in the typed-Fact tests)."
+  },
+  {
+   "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
+   "result": "passed",
+   "evidence": "128 workflow commands before merging main: only check_adr_index.py (gap ADR-0200/0201, since merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283 and #284: the memory, memory backend, memory MCP, stream, storage and context self-tests, check_adr_index.py, check_control_flow.py, ruff and the config check pass."
+  },
+  {
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
+   "result": "passed",
+   "evidence": "run after staging this record and after committing; files, commits and the PR text."
+  },
+  {
+   "command": "python tools/security/review.py check --base origin/main --head INDEX",
+   "result": "passed",
+   "evidence": "run after staging this record."
+  },
+  {
+   "command": "python test/integration_live_memory.py against a real Hindsight",
+   "result": "not_run",
+   "evidence": "needs a running Hindsight and a model key (live-memory.yml, dispatched by the maintainer); the new mentioned_at assertion first runs there."
+  }
+ ],
+ "limitations": [
+  "Not checked against a running Hindsight in this session; the field names come from Hindsight's published models and server code.",
+  "Each fact takes up to about 150 bytes more of recall_max_bytes, so the default cap holds fewer facts.",
+  "check_adr_index.py failed on this branch alone until ADR-0200 and ADR-0201 were merged; resolved by merging main after psewar/skirnir#283 and psewar/skirnir#284.",
+  "Accepted by design, not a register risk acceptance: A model may read proof_count as evidence, although it counts facts in the same memory, possibly from the same writer. Notice, MCP description and documentation say it is the memory's own count, not proof; weighing it is the model's and the operator's matter (ADR-0202 consequence)."
+ ]
 }
