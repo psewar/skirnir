@@ -1,35 +1,37 @@
 {
- "schema_version": 1,
- "status": "completed",
- "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "99cb6df43adc664e3dae5c4a21035b407e7be85e",
- "change_digest": "b14b0575e91808a7318bac83d7093442007da834994fe3c80a73070a5d648d6f",
- "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
- ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only: two rows of CHANGELOG.md. The v0.70.0 row now links its published release; the v0.69.1 row says it was not released on its own and is included in v0.70.0 (router 0.64.0 contains router 0.63.3). No code, configuration, dependency, workflow or security control changes; no trust boundary is touched.",
- "findings": [],
- "tests": [
-  {
-   "command": "python tools/check_neutral.py (full private site term lists)",
-   "result": "passed",
-   "evidence": "clean; run again on the commit before pushing."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings."
-  },
-  {
-   "command": "python tools/security/review.py check --base origin/main --head INDEX",
-   "result": "passed",
-   "evidence": "run after staging this record."
-  }
- ],
- "limitations": [
-  "Nothing to test beyond the text: the release link was checked to exist (gh release view v0.70.0)."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "reviewer": "Claude Code (Opus 5.5) repository security review",
+  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
+  "change_digest": "0d73ed7b96bf9b55a8d15cd904f6e3c9d0427e36ac242499e625d08e91bb3d3e",
+  "reviewed_paths": [
+    "CHANGELOG.md",
+    "agent/go.mod",
+    "agent/go.sum",
+    "docs/security/reviews/current.json"
+  ],
+  "risk_ids": [
+    "TM-16"
+  ],
+  "boundaries": [
+    "B8"
+  ],
+  "summary": "Dependency and toolchain update of the Go agent (B8, TM-16): golang.org/x/net 0.62.0 -> 0.64.0 (indirect; go.sum updated by go mod tidy, hashes from the Go checksum database) and `toolchain go1.27.5` in agent/go.mod. Both fix GO-2026-7052 / CVE-2026-97047 (excessive CPU on very many HTTP trailers), which govulncheck v1.9.0 found reachable from agent.HealthServer.Run and agent.printHealth and which failed the go-security job on every pull request. CI's actions/setup-go reads go-version-file agent/go.mod; with only `go 1.27` it took 1.27.4 from the runner's tool cache, the toolchain line makes it 1.27.5. The `go 1.27` language line is unchanged, so no language or module semantics change; no source file changes. Release provenance rebuilds a release with the Go version recorded in its binary (release-provenance.yml), so earlier releases stay reproducible. Broader than Dependabot's version-only exemption (ADR-0050) because of the toolchain line, hence this ordinary review. The changelog row is v0.70.1 because this pull request merges first of the batch (record re-bound, no code change).",
+  "findings": [],
+  "tests": [
+    {
+      "command": "cd agent && go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...",
+      "result": "passed",
+      "evidence": "No vulnerabilities found (go1.27.5); on main the same check reports GO-2026-7052."
+    },
+    {
+      "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./...",
+      "result": "passed",
+      "evidence": "gofmt clean, vet clean on both platforms, go test ok on Windows (19 s)."
+    }
+  ],
+  "limitations": [
+    "go test on Linux runs in CI only.",
+    "Released agent binaries keep the old toolchain until the maintainer builds 0.43.1."
+  ]
 }
