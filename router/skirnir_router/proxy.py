@@ -313,8 +313,9 @@ def _context_refusal(name, role, tiers, req):
 
 
 def _client_num_ctx(body):
+    """The request's own num_ctx, or None for none or 0; request.parse has made it a whole number (router 0.64.1)."""
     ctx = (body.get("options") or {}).get("num_ctx")
-    return int(ctx) if ctx else None
+    return ctx or None
 
 
 def _priority_for(req, role, request):

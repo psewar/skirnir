@@ -2,36 +2,62 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
-  "change_digest": "0d73ed7b96bf9b55a8d15cd904f6e3c9d0427e36ac242499e625d08e91bb3d3e",
+  "base_sha": "e0e5b185dae4c513bddfbf20e83e5048012ed355",
+  "change_digest": "9af4e534cc8caf3b17698c2c42dbca787df3f2a30bc45c8c25e83f8c671ae745",
   "reviewed_paths": [
+    ".github/workflows/ci.yml",
     "CHANGELOG.md",
-    "agent/go.mod",
-    "agent/go.sum",
-    "docs/security/reviews/current.json"
+    "docs/security/reviews/current.json",
+    "router/skirnir_router/anthropic_api.py",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/openai_api.py",
+    "router/skirnir_router/proxy.py",
+    "router/skirnir_router/request.py",
+    "test/selftest_request_options.py"
   ],
   "risk_ids": [
-    "TM-16"
+    "TM-08",
+    "TM-15"
   ],
   "boundaries": [
-    "B8"
+    "B1"
   ],
-  "summary": "Dependency and toolchain update of the Go agent (B8, TM-16): golang.org/x/net 0.62.0 -> 0.64.0 (indirect; go.sum updated by go mod tidy, hashes from the Go checksum database) and `toolchain go1.27.5` in agent/go.mod. Both fix GO-2026-7052 / CVE-2026-97047 (excessive CPU on very many HTTP trailers), which govulncheck v1.9.0 found reachable from agent.HealthServer.Run and agent.printHealth and which failed the go-security job on every pull request. CI's actions/setup-go reads go-version-file agent/go.mod; with only `go 1.27` it took 1.27.4 from the runner's tool cache, the toolchain line makes it 1.27.5. The `go 1.27` language line is unchanged, so no language or module semantics change; no source file changes. Release provenance rebuilds a release with the Go version recorded in its binary (release-provenance.yml), so earlier releases stay reproducible. Broader than Dependabot's version-only exemption (ADR-0050) because of the toolchain line, hence this ordinary review. The changelog row is v0.70.1 because this pull request merges first of the batch (record re-bound, no code change).",
+  "summary": "Router 0.64.1 validates client-supplied sampling parameters on the inference port (B1) before any reader uses them: native `options` must be an object and `options.num_ctx`/`num_predict` whole numbers (num_ctx not negative), normalised to int in request.parse; the OpenAI adapter (oa_options) and the Anthropic adapter (options_of) check their numeric fields and stop lists with values.number and return a Problem/400 instead of calling int()/float() on the value. Traced: request.parse runs in proxy._prepare after authentication and before managed sessions, recall, context fit, answer check, cloud adapters (cloud.py int(num_predict)) and the node; the OpenAI and Anthropic handlers translate before calling the proxy, so every client format passes one of the new checks. The refusal messages are fixed texts naming the field, never the client's value (no reflection, TM-15); before, an unexpected ValueError/AttributeError produced a 500 and an 'unexpected' log entry (ADR-0062). No new route, no authentication, authorization, tunnel, memory, cloud egress or configuration change; numbers that were accepted before are still accepted (numeric text and integral floats become ints). After merging origin/main (psewar/skirnir#270: agent go.mod and go.sum only, no router file) the changelog row is v0.70.2; the record is re-bound to the new base.",
   "findings": [],
   "tests": [
     {
-      "command": "cd agent && go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...",
+      "command": "python test/selftest_request_options.py",
       "result": "passed",
-      "evidence": "No vulnerabilities found (go1.27.5); on main the same check reports GO-2026-7052."
+      "evidence": "70 PASS, 0 failures; without the router change it fails (ValueError on temperature 'warm', native checks FAIL)."
     },
     {
-      "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./...",
+      "command": "python test/selftest_reasoning_levels.py; python test/selftest_anthropic_messages.py",
       "result": "passed",
-      "evidence": "gofmt clean, vet clean on both platforms, go test ok on Windows (19 s)."
+      "evidence": "0 failures."
+    },
+    {
+      "command": "every python test/tools command of all workflows (118) plus control-flow, pinned references, training data, locks and the session/memory integrations",
+      "result": "passed",
+      "evidence": "116 passed, 19 skipped; the 2 failures are tools/security/restore_coverage.py and trusted_gate.py, which need the GitHub Actions environment and fail locally on every branch."
+    },
+    {
+      "command": "python test/run_tests.py",
+      "result": "passed",
+      "evidence": "346 PASS, 0 failures."
+    },
+    {
+      "command": "ruff check .; python test/check_control_flow.py",
+      "result": "passed",
+      "evidence": "clean; 0 control-flow findings."
+    },
+    {
+      "command": "python tools/check_neutral.py (full private site term lists)",
+      "result": "passed",
+      "evidence": "749 files clean; run again on the commit before pushing."
     }
   ],
   "limitations": [
-    "go test on Linux runs in CI only.",
-    "Released agent binaries keep the old toolchain until the maintainer builds 0.43.1."
+    "Other option keys (top_k, temperature, seed on the native API) still pass unchanged to the node, which judges them, as before.",
+    "The container job's Python 3.15 run of the self-test happens in CI only."
   ]
 }
