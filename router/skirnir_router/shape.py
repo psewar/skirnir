@@ -26,7 +26,9 @@ class Shape(ABC):
     stream_content_type = NDJSON        # Content-Type of a streamed answer
     keepalive_s = 0                     # > 0: pings while the node has not answered yet (proxy._Relay._connect)
     verbatim = False                    # the client speaks Ollama's own format: unparsable upstream bytes reach it unchanged
-    reports_abort_in_stream = False     # a network abort after the first byte ends with an error event, not HTTP 502
+    # a network abort after the first byte that the relay catches outside the body read ends with an error event, not
+    # HTTP 502; a stream cut while its body is read ends with stream_error in every format (ADR-0201)
+    reports_abort_in_stream = False
 
     @staticmethod
     @abstractmethod

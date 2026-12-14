@@ -171,6 +171,26 @@ Errors before the stream use OpenAI's form `{"error": {"message", "type", "param
 reason code in `error.code` and `Retry-After` where waiting helps, as on `/v1`. The model list is `GET /v1/models`
 (`router.openai.enabled`).
 
+## Streamed answers that break off
+
+Since router 0.72.0 ([ADR-0201](adr/0201-a-relayed-stream-that-ends-before-its-final-chunk-is-an-error.md)) a streamed
+answer is complete only when the node's or provider's final chunk arrived. If the node stops sending before it, or the
+connection drops in between, the stream ends with the format's error event instead of its normal ending, and the
+message says what happened (`upstream <node>: ended the stream before its final chunk`, `connection lost before the
+final chunk`, `timed out before the final chunk`):
+
+| Format | Ends with | Missing |
+|---|---|---|
+| Ollama (`/api/chat`, `/api/generate`) | a line `{"error": "..."}`, as Ollama itself writes one | the chunk with `"done": true` |
+| OpenAI (`/v1/chat/completions`, `/v1/completions`) | an SSE event with an `error` object (`code: upstream_error`) | `data: [DONE]` |
+| Anthropic (`/v1/messages`) | `event: error` | `message_delta`, `message_stop` |
+| Responses (`/v1/responses`) | `error`, then `response.failed` | `response.completed` |
+
+Treat such an answer as failed, also the text received before the error. The router does not retry a streamed answer,
+because part of it has already reached the client; ask again if needed. If nothing had been sent yet (a cloud provider
+or OpenAI-compatible node failing before its first chunk), the router tries the next candidate as for any failure
+before the first byte. The journal records `stream_cut`, and the request counts as an error.
+
 ## Reasoning levels
 
 Since router 0.53.0 ([ADR-0166](adr/0166-reasoning-levels-are-carried-through-the-router.md)) a client can ask how much a
