@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// Agent 0.43.2 (ADR-0190, ADR-0073, TM-14): the TLS proxy in front of Ollama forwards the tunnel's passthrough allowlist
+// Agent 0.44.1 (ADR-0190, ADR-0073, TM-14): the TLS proxy in front of Ollama forwards the tunnel's passthrough allowlist
 // and nothing else, and compares the router token in constant time.
 
 func testProxy(t *testing.T, tok string) (*OllamaProxy, *countingServer, string) {
@@ -66,6 +66,7 @@ func TestProxyForwardsOnlyThePassthroughAllowlist(t *testing.T) {
 		{"POST", "/api/copy"}, {"POST", "/api/blobs/sha256:00"}, {"HEAD", "/api/blobs/sha256:00"}, {"DELETE", "/api/chat"},
 		{"DELETE", "/api/tags"}, {"GET", "/api/chat"}, {"POST", "/api/chat/../pull"}, {"POST", "/API/PULL"},
 		{"POST", "/api/%70ull"}, {"POST", "/api/%63hat"}, {"POST", "/api/chat/"}, {"GET", "/"}, {"POST", "/v1/responses"},
+		{"POST", "/models/load"}, {"POST", "/models/unload"}, {"POST", "/models"}, {"DELETE", "/models"},
 	}
 	for _, r := range refused {
 		st, body := proxyCall(t, base, r[0], r[1], routerToken)

@@ -538,8 +538,9 @@ func TestProtocolFrameCodesAndPassthroughMatchIndex(t *testing.T) {
 		Frames map[string]struct {
 			Code int `json:"code"`
 		} `json:"frames"`
-		Passthrough map[string][]string `json:"passthrough"`
-		Limits      map[string]float64  `json:"limits"`
+		Passthrough            map[string][]string `json:"passthrough"`
+		PassthroughLlamaServer map[string][]string `json:"passthrough_llama_server"`
+		Limits                 map[string]float64  `json:"limits"`
 	}
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		t.Fatal(err)
@@ -556,6 +557,9 @@ func TestProtocolFrameCodesAndPassthroughMatchIndex(t *testing.T) {
 	}
 	if !reflect.DeepEqual(idx.Passthrough, passthroughAllowed) {
 		t.Errorf("passthrough allowlist differs:\n index %v\n agent %v", idx.Passthrough, passthroughAllowed)
+	}
+	if !reflect.DeepEqual(idx.PassthroughLlamaServer, passthroughLlamaServer) {
+		t.Errorf("llama-server passthrough differs (ADR-0187):\n index %v\n agent %v", idx.PassthroughLlamaServer, passthroughLlamaServer)
 	}
 	if idx.Limits["ollama_resync_s"] != ollamaResync.Seconds() {
 		t.Errorf("ollama_resync_s: index %v, agent %v", idx.Limits["ollama_resync_s"], ollamaResync.Seconds())

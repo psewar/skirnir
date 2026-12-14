@@ -12,7 +12,7 @@ import (
 // Stored DPAPI-protected (Windows) at <identity_dir>/provisioned.json so the agent starts even if
 // the router is currently unreachable.
 //
-// It holds exactly what the router sends (config-bundle.schema.json) and nothing else (agent 0.43.2, ADR-0190): a field the
+// It holds exactly what the router sends (config-bundle.schema.json) and nothing else (agent 0.44.1, ADR-0190): a field the
 // router does not send cannot be set by it, so node-local settings (mqtt.interval_s, ollama_url, discovery_prefix,
 // alias_model, stt_child, stt_fallback_port, entity_language) come only from the local file or the defaults. Unknown fields,
 // in a bundle or in a provisioned.json an older agent wrote, are ignored.

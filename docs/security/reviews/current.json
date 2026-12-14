@@ -2,8 +2,8 @@
   "schema_version": 1,
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
-  "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
-  "change_digest": "27474911570d9896869b094f8c4f604844bbd50735d3a383f34a09993ddaa92b",
+  "base_sha": "0b7c42de1cbb80070ae33edbfb98ef09c9857574",
+  "change_digest": "fcae267f8bec5cfbd7c68a2d89d033fcf8f8211df014b6bbf0361f62bcadb5b0",
   "reviewed_paths": [
     "CHANGELOG.md",
     "agent/README.md",
@@ -39,7 +39,7 @@
   "boundaries": [
     "B3"
   ],
-  "summary": "Agent 0.43.2 fixes four findings of a static review of the agent's network surface (B3; ADR-0190, proposed). (1) The router's configuration bundle was decoded into MQTTCfg, so a compromised router (or a man in the middle of an http:// router URL) could set mqtt.interval_s to a value that makes time.NewTicker panic, or an unparsable mqtt.ollama_url whose NewRequest error was ignored (nil dereference); MQTT ran outside the module recover and provisioned.json is reloaded at start, so the agent crash-looped with its children. Now the bundle decodes into ProvisionMQTT with exactly the nine fields registry.provision_bundle sends; heartbeat_interval_s is kept only within 1..60 s on receipt and on load; an mqtt block without host or with a port outside 1..65535 is dropped; MQTT runs through runModule; the poller checks the request error, refuses redirects, reads at most 8 MiB and never builds a ticker outside 1..3600 s. (2) The same bundle let the router point the node's poller at any URL (SSRF, GET with chosen path and query) and probe a loopback port: the node-local keys now come only from the local configuration, which check-config validates. (3) ollama_proxy forwarded every method and path to Ollama (model pull/delete/create/push) behind a router-wide token compared with !=: it now applies the tunnel's passthroughAllows to the escaped path after the token check (403 path_not_allowed_on_node), compares the token with subtle.ConstantTimeCompare and sets IdleTimeout 2 min (no Read/WriteTimeout, which would cut streamed answers). (4) A revocation during a session left streams running and the health state connected: one deferred endSession now runs on every exit. The conformance test pins the bundle types to config-bundle.schema.json both ways; TM-14 (EN/DE) and the risk register are updated.",
+  "summary": "Agent 0.44.1 fixes four findings of a static review of the agent's network surface (B3; ADR-0190, proposed). (1) The router's configuration bundle was decoded into MQTTCfg, so a compromised router (or a man in the middle of an http:// router URL) could set mqtt.interval_s to a value that makes time.NewTicker panic, or an unparsable mqtt.ollama_url whose NewRequest error was ignored (nil dereference); MQTT ran outside the module recover and provisioned.json is reloaded at start, so the agent crash-looped with its children. Now the bundle decodes into ProvisionMQTT with exactly the nine fields registry.provision_bundle sends; heartbeat_interval_s is kept only within 1..60 s on receipt and on load; an mqtt block without host or with a port outside 1..65535 is dropped; MQTT runs through runModule; the poller checks the request error, refuses redirects, reads at most 8 MiB and never builds a ticker outside 1..3600 s. (2) The same bundle let the router point the node's poller at any URL (SSRF, GET with chosen path and query) and probe a loopback port: the node-local keys now come only from the local configuration, which check-config validates. (3) ollama_proxy forwarded every method and path to Ollama (model pull/delete/create/push) behind a router-wide token compared with !=: it now applies the tunnel's passthroughAllows to the escaped path after the token check (403 path_not_allowed_on_node), compares the token with subtle.ConstantTimeCompare and sets IdleTimeout 2 min (no Read/WriteTimeout, which would cut streamed answers). (4) A revocation during a session left streams running and the health state connected: one deferred endSession now runs on every exit. The conformance test pins the bundle types to config-bundle.schema.json both ways; TM-14 (EN/DE) and the risk register are updated. After merging origin/main (psewar/skirnir#270, #267, #269, #273, #268, #272, #271 and #275) the agent version is 0.44.1 (after #272's 0.44.0) and the changelog row v0.74.1. #272 gave passthroughAllows a first argument, tunnel.upstream_api; the proxy passes upstreamOllama, so llama-server's POST /models/load and /models/unload, which #272 allows only through the tunnel of a llama-server node, are refused by the proxy (403, new rejected cases in TestProxyForwardsOnlyThePassthroughAllowlist). TM-14 in the threat model (EN/DE) keeps #272's llama-server sentence and this change's bundle sentence; the risk register lists both changes' tests.",
   "findings": [],
   "tests": [
     {
@@ -61,6 +61,11 @@
       "command": "python test/run_tests.py",
       "result": "passed",
       "evidence": "346 PASS, 0 failures."
+    },
+    {
+      "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./... (after merging origin/main)",
+      "result": "passed",
+      "evidence": "gofmt clean, vet clean on both platforms, go test ok on Windows; TestProxyForwardsOnlyThePassthroughAllowlist now also refuses POST /models/load, POST /models/unload, POST /models and DELETE /models through the proxy."
     }
   ],
   "limitations": [

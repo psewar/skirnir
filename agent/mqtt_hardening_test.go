@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Agent 0.43.2 (ADR-0190): the MQTT module's Ollama poller and ticker survive any configuration, and a panic in the module
+// Agent 0.44.1 (ADR-0190): the MQTT module's Ollama poller and ticker survive any configuration, and a panic in the module
 // stops the service in order instead of killing the process with its children.
 
 func TestMQTTIntervalIsNeverZeroOrLess(t *testing.T) {

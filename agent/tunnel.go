@@ -58,6 +58,7 @@ type Tunnel struct {
 	url            string
 	tls            *tls.Config // router.ca_file (ADR-0070); nil = system trust store
 	upstream       string
+	upstreamAPI    string // tunnel.upstream_api: llama-server widens the passthrough allowlist (passthrough.go, ADR-0187)
 	log            *Logger
 	http           *http.Client
 	id             *Identity
@@ -415,7 +416,7 @@ func (t *Tunnel) handle(ctx context.Context, conn *websocket.Conn, sid uint32, p
 		}
 		target = rc.Upstream
 	} else {
-		if !passthroughAllows(head.Method, head.Path) {
+		if !passthroughAllows(t.upstreamAPI, head.Method, head.Path) {
 			t.pathNotAllowed(conn, sid, head.Method, head.Path)
 			return
 		}

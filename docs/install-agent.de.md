@@ -176,6 +176,46 @@ Der Beispieleintrag `children:` für Ollama samt den nötigen Ordnerrechten steh
 [agent/config.example.yaml](../agent/config.example.yaml). Nach einer Änderung der Konfiguration `skirnir-agent check-config`
 ausführen und den Dienst neu starten (`skirnir-agent restart` unter Windows, `systemctl restart skirnir-agent` unter Linux).
 
+## llama-server im Router-Modus hinter dem Agenten
+
+Der `llama-server` von llama.cpp, ohne Modell gestartet (kein `-m`), arbeitet als eigener Router: Er bedient die Modelle
+seines Caches, von `--models-dir <ordner>` oder von `--models-preset <datei>` und lädt und entlädt sie einzeln, jedes in
+einem eigenen Prozess. Seit Agent 0.44.0 und Router 0.66.0
+([ADR-0187](adr/0187-llama-server-in-router-mode-is-an-upstream-whose-models-the-router-loads-and-unloads.md)) steuert der
+Skirnir-Router einen solchen Server Modell für Modell, wie er Ollama steuert:
+
+```yaml
+tunnel:
+  upstream: http://127.0.0.1:8080
+  upstream_api: llama-server      # OpenAI-kompatibel; im Router-Modus lädt und entlädt der Router seine Modelle
+  # upstream_child: llama         # freiwillig: das Kind, das ihn ausführt, für Ersatz-Umschalten und Fenster
+```
+
+- Beginnt ein Spiel, entlädt der Router jedes Modell außer den `busy_ok`-Modellen, eines nach dem anderen; die kleinen
+  Modelle bedienen während des Spiels weiter, ohne Ersatz-Ollama. Ist die Karte frei, wärmt er die Rang-1-Modelle der
+  Rollen vor, und eine Anfrage lädt das Modell, das sie braucht. Einen mit einem Modell (`-m`) gestarteten Server
+  behandelt er wie mit `upstream_api: openai`.
+- Den Server als Agent-Kind ausführen (`children:`, wie in [reference.de.md](reference.de.md#optionaler-openai-kompatibler-knoten))
+  und das Ollama-Kind abschalten: Beide brauchen die GPU. Unter Windows zählt der Grafikspeicher seiner Modellprozesse dann
+  als der eigene des Agenten; unter Linux misst der Agent ihn nicht je Prozess, dort zählt er als fremder Speicher (was das
+  bedeutet, steht in der Referenz).
+- `tunnel.upstream_child` ist freiwillig. Ohne hält der Router den Server nie an; mit bleibt das Anhalten für das
+  Umschalten auf den Ersatz und das Upstream-Fenster verfügbar.
+- Jedes Modell mit `weights_gib` (und `kv_gib_per_1k`) in den Katalog des Routers eintragen: Der Server meldet keine
+  Größen, und der Router plant sein Laden mit diesen Zahlen.
+- Empfohlenes Startargument: `--models-memory-margin <MiB>`. Damit hält der Server so viel Grafikspeicher je Gerät frei und
+  entlädt seine am längsten ungenutzten Modelle, bis ein neues passt, sodass ein Laden, das der Router nicht geplant hat,
+  etwa die Anfrage eines anderen Clients, nicht an Speichermangel scheitert. `--models-max` (Standard 4) begrenzt, wie
+  viele Modelle er geladen hält.
+- `--sleep-idle-seconds <s>` und `busy_ok` arbeiten zusammen: Der Server gibt Modelle frei, die so lange ungenutzt waren,
+  und lädt eines bei seiner nächsten Anfrage neu, der Router entlädt bei Spielbeginn die großen und behält die
+  `busy_ok`-Modelle. Ein schlafendes Modell zählt als nicht geladen, und das Vorwärmen lässt es schlafen.
+- Automatisches Laden (`--models-autoload`, Standard) darf an bleiben oder mit `--no-models-autoload` aus sein: Der Router
+  lädt ein Modell mit `POST /models/load`, bevor er eine Anfrage dafür schickt.
+
+Der Agent reicht nur `POST /models/load` und `POST /models/unload` an den Server durch, nie `/models` selbst, das Modelle
+herunterlädt und löscht; Modelle auf dem Knoten selbst herunterladen.
+
 ## Dem Router-Zertifikat vertrauen
 
 Der Agent prüft das Zertifikat des Routers für den Tunnel und für Update-Downloads mit dem Zertifikatsspeicher des
@@ -220,20 +260,23 @@ braucht keine eigenen Secrets. Kein Token, keine Firewall-Regel, keine IP von Ha
   ([configuration.de.md](configuration.de.md#rollen-und-stufen)).
 - Bekommt nach der Freigabe sein Konfigurationspaket durch den Tunnel: das Heartbeat-Intervall (nur von 1 bis 60 s
   übernommen), den Knotennamen und den MQTT-Zugang samt Home-Assistant-Gerät. Die MQTT-Einstellungen, die zum Knoten gehören,
-  bleiben lokal (Agent 0.43.2, ADR-0190): `mqtt.interval_s` (1 bis 3600 s, Standard 30), `ollama_url` (eine http(s)-URL mit
+  bleiben lokal (Agent 0.44.1, ADR-0190): `mqtt.interval_s` (1 bis 3600 s, Standard 30), `ollama_url` (eine http(s)-URL mit
   Host, Standard `http://127.0.0.1:11434`), `discovery_prefix`, `alias_model`, `stt_child`, `stt_fallback_port` und
   `entity_language` kommen nur aus der eigenen Konfiguration des Agenten oder den Standardwerten, nie vom Router;
   `check-config` lehnt Werte außerhalb dieser Bereiche ab, mit oder ohne lokales `mqtt.host`.
 - Kann Ollama und weitere Dienste als Kinder führen (oben).
 - Reicht an Ollama nur durch, was der Router braucht: `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings`,
   `/api/show`, `GET /api/tags`, `/api/ps`, `/api/version` und für OpenAI-kompatible Server `POST /v1/chat/completions`,
-  `/v1/embeddings`, `GET /v1/models`. Alles andere - Modellverwaltung wie `/api/pull` oder `/api/delete`, Blob-Uploads -
-  beantwortet er mit 403 `path_not_allowed_on_node`, ohne Ollama zu erreichen, das mit den Dienstrechten des Agenten läuft
+  `/v1/embeddings`, `GET /v1/models` und für einen llama-server im Router-Modus (`upstream_api: llama-server`, Agent
+  0.44.0) `POST /models/load` und `POST /models/unload`. Alles andere - Modellverwaltung wie `/api/pull`, `/api/delete`
+  oder `/models` von llama-server (Herunterladen, Löschen), Blob-Uploads - beantwortet er mit 403
+  `path_not_allowed_on_node`, ohne Ollama oder den Server zu erreichen, die mit den Dienstrechten des Agenten laufen
   (Agent 0.31.0, ADR-0073). Modelle werden auf dem Knoten selbst geladen.
 - Stellt optional einen TLS-Proxy vor Ollama (`ollama_proxy`, Port 11443, Zertifikat per Fingerprint gepinnt) für Router, die
   ohne Tunnel direkt zugreifen sollen. Er verlangt das Router-Token (`X-Router-Token`, in konstanter Zeit verglichen; sonst
-  401) und reicht seit Agent 0.43.2 (ADR-0190) dieselben Pfade durch wie der Tunnel und sonst nichts: Modellverwaltung,
-  Blob-Uploads und andere Methoden bekommen 403 `path_not_allowed_on_node`. Die `routes:` des Tunnels gelten für den Proxy
+  401) und reicht seit Agent 0.44.1 (ADR-0190) dieselben Pfade durch wie der Tunnel vor Ollama und sonst nichts:
+  Modellverwaltung, Blob-Uploads, `/models/load` und `/models/unload` von llama-server (ADR-0187, nur über den Tunnel)
+  und andere Methoden bekommen 403 `path_not_allowed_on_node`. Die `routes:` des Tunnels gelten für den Proxy
   nicht, er steht nur vor Ollama. Leerlaufende Verbindungen schließt er nach 2 Minuten; eine gestreamte Antwort hat keine
   Zeitgrenze.
 - **Schützt die GPU** mit einem Power-Limit, standardmäßig an ([reference.de.md](reference.de.md#gpu-schutz)).

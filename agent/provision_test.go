@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Agent 0.43.2 (ADR-0190, TM-14): the configuration bundle carries exactly what the router sends. A field the router does
+// Agent 0.44.1 (ADR-0190, TM-14): the configuration bundle carries exactly what the router sends. A field the router does
 // not send is ignored, a value out of range is dropped with a warning, and neither can reach the MQTT module or the
 // heartbeat - before, a hostile bundle crashed the agent and, saved to provisioned.json, again after every restart.
 

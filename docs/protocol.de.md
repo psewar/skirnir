@@ -53,7 +53,7 @@ des Knotens, Steuernachrichten und alle Inferenz-Anfragen als gemultiplexte Stre
    ([ADR-0009](adr/0009-agent-identity-by-key-and-operator-approval.md)).
 3. Der Router antwortet mit `{"t":"status","state":"pending"|"approved"|"revoked",...}`
    ([status](protocol/status.schema.json)). Mit `approved` kommt das [Konfigurationspaket](protocol/config-bundle.schema.json)
-   (Heartbeat-Intervall, Knotenname, MQTT-Zugang, falls eingerichtet). Seit Agent 0.43.2 (ADR-0190) liest der Agent genau
+   (Heartbeat-Intervall, Knotenname, MQTT-Zugang, falls eingerichtet). Seit Agent 0.44.1 (ADR-0190) liest der Agent genau
    die Felder dieses Schemas: ein Heartbeat-Intervall nur von 1 bis 60 s, einen MQTT-Block nur mit Host und einem Port von 1
    bis 65535, und die MQTT-Einstellungen, die zum Knoten gehören (Intervall, Ollama-URL, Discovery-Präfix, Alias-Modell,
    STT-Kind und -Port, Sprache der Entitäten), nie vom Router.
@@ -117,6 +117,10 @@ anderes nutzen kann (ADR-0073):
 - Jede andere Anfrage geht nur an den Upstream, wenn Methode und Pfad (exakt, ohne Query, ohne Groß-/Kleinschreibung
   anzugleichen) auf der Durchreich-Liste in [`index.json`](protocol/index.json) stehen: Inferenz, Embeddings,
   Modellliste und Versionen. Alles andere, vor allem die Modellverwaltung, bekommt `403`.
+- Mit `tunnel.upstream_api: llama-server` (Agent 0.44.0, ADR-0187) reicht der Agent zusätzlich `POST /models/load` und
+  `POST /models/unload` weiter (`passthrough_llama_server` in `index.json`; eine Query wie `?wait=1` wird nicht
+  verglichen). Im Router-Modus lädt und entlädt llama-server damit einzelne Modelle. `/models` selbst (Herunterladen,
+  Löschen) bleibt mit jeder Methode abgelehnt, und bei `ollama` und `openai` sind beide Pfade ebenfalls abgelehnt.
 
 Eigene Ablehnungen des Agenten sind ein RESP mit `403` oder `405`, ein DATA-Rahmen mit
 [`{"error":{"reason":...}}`](protocol/node-refusal.schema.json) und END.
@@ -182,6 +186,14 @@ dem Routing. Seit Router 0.51.0 (ADR-0161) nutzt der Router `size` und `size_vra
 Zahlen von 0 bis 4 TiB, `size_vram` nur bis 256 MiB über `size`, `context_length` nur als ganze Zahl bis 16 Mi Token
 und `digest` nur als Zeichenkette, dieselben Regeln wie beim Heartbeat (ADR-0137); ein Wert außerhalb ist unbekannt, der
 Rest der Meldung gilt, und die Knotenansicht nennt ihn als `ps.<feld>` in `implausible_fields`.
+
+`model_load_api` (Agent 0.44.0, Router 0.66.0, ADR-0187) sagt, dass der antwortende Upstream einzelne Modelle auf Anfrage
+lädt und entlädt, und mit welcher Schnittstelle. Der einzige Wert ist `llama-server`: `POST /models/load` und
+`POST /models/unload` mit `{"model": id}`. Der Agent schickt ihn bei `tunnel.upstream_api: llama-server`, solange der Server
+antwortet und jedes Modell mit einem Status nennt, also im Router-Modus von llama-server; die Fakten sagen weiter
+`upstream_api: "openai"`, die Chat-Schnittstelle. Er fehlt im Einzelmodell-Modus und solange der Server angehalten, im
+Start, nicht erreichbar oder durch das Bereitschafts-Ollama ersetzt ist. Mit ihm entlädt der Router die Modelle, die sich
+die Karte nicht mit einem Spiel teilen dürfen, einzeln, statt den Server anzuhalten, und wärmt mit `/models/load` vor.
 
 ### Energie
 

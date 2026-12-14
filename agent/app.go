@@ -78,7 +78,7 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	}
 	a.ollamaUp = newOllamaUpdater(cfg.OllamaUpdate, cfg.Children, cfg.Tunnel, sup, log)
 	a.hb.ollamaUp, a.hb.upstream = a.ollamaUp, cfg.Tunnel.Upstream
-	if cfg.Tunnel.UpstreamAPI == upstreamOpenAI {
+	if openAICompatible(cfg.Tunnel.UpstreamAPI) {
 		a.hb.upstream = "" // no Ollama version to report (heartbeat asks /api/version only with an upstream)
 	}
 	a.hb.standby = newStandbyStore(cfg) // nil without tunnel.upstream_fallback
@@ -113,6 +113,8 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 		return f
 	}
 	a.tunnel = newTunnel(cfg.Router.URL, cfg.Tunnel.Upstream, a.id, a.hb, facts, log)
+	// the passthrough allowlist depends on the upstream's kind (llama-server: /models/load and /models/unload, ADR-0187)
+	a.tunnel.upstreamAPI = cfg.Tunnel.UpstreamAPI
 	routerTLS, err := routerTLSConfig(cfg.Router.CAFile) // validated by loadConfig; checked again for the error value
 	if err != nil {
 		return nil, err
@@ -176,7 +178,7 @@ func (a *App) startMQTT(cfg *MQTTCfg) {
 	}
 	ctx, cancel := context.WithCancel(a.rootCtx)
 	a.mq = newMQTT(*cfg, a.cfg.SecretStore, a.cfg.Node, a.log, a.gpu, a.hb, a.sup, a.guard, a.cfg.Children)
-	if a.cfg.Tunnel.UpstreamAPI == upstreamOpenAI { // no /api/ps there: the Ollama entities come from the watcher
+	if openAICompatible(a.cfg.Tunnel.UpstreamAPI) { // no /api/ps there: the Ollama entities come from the watcher
 		a.mq.upstream, a.mq.upstreamChild = a.ollamaW, a.cfg.Tunnel.UpstreamChild
 	}
 	a.mqCancel, a.mqCfg = cancel, cfg
@@ -279,7 +281,7 @@ func (a *App) Run(ctx context.Context) error {
 // runModule runs one module and turns a panic in it into the crashed state. Do not keep running silently: without the
 // module (e.g. Tunnel) the service would be a healthy zombie that no recovery restarts. Stop everything (stop), Run returns
 // an error, the SCM/systemd restarts - with the children stopped in order, not killed with the process. Every module
-// goroutine runs through here, MQTT included (agent 0.43.2): a panic in a goroutine without it ends the whole process.
+// goroutine runs through here, MQTT included (agent 0.44.1): a panic in a goroutine without it ends the whole process.
 func (a *App) runModule(name string, stop context.CancelFunc, f func()) {
 	defer func() {
 		if r := recover(); r != nil {

@@ -14,7 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// TestRevocationMidSessionEndsTheSessionCleanly (agent 0.43.2): a revocation during a session ends it like a broken
+// TestRevocationMidSessionEndsTheSessionCleanly (agent 0.44.1): a revocation during a session ends it like a broken
 // connection does - the tunnel no longer counts as connected and the requests it carried are cancelled, so no upstream
 // call keeps running for a node the router has blocked.
 func TestRevocationMidSessionEndsTheSessionCleanly(t *testing.T) {

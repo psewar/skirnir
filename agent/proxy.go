@@ -27,7 +27,7 @@ import (
 // OllamaProxy is the TLS front-end for the local Ollama (which does not support TLS itself).
 // The router speaks https://<node>:11443 with a pinned certificate (SHA-256, reported via Heartbeat) and
 // router token; without a token, it returns 401. This restricts GPU access to the router only, not the LAN. Like the tunnel
-// it forwards only the passthrough allowlist (passthrough.go); anything else gets 403 (agent 0.43.2, ADR-0190).
+// it forwards only the passthrough allowlist (passthrough.go); anything else gets 403 (agent 0.44.1, ADR-0190).
 type OllamaProxy struct {
 	cfg   ProxyCfg
 	token string
@@ -185,7 +185,8 @@ func (p *OllamaProxy) handler(up *url.URL) http.Handler {
 			return
 		}
 		// EscapedPath is the path the proxy sends on; compared exactly like the tunnel's, so "/api/%70ull" is refused too.
-		if path := r.URL.EscapedPath(); !passthroughAllows(r.Method, path) {
+		// The proxy fronts Ollama, so it checks Ollama's list: llama-server's model calls (ADR-0187) never pass it.
+		if path := r.URL.EscapedPath(); !passthroughAllows(upstreamOllama, r.Method, path) {
 			p.log.Warnf("ollama-proxy: %s %s refused - not an inference path the agent forwards (ADR-0073)", r.Method, path)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)

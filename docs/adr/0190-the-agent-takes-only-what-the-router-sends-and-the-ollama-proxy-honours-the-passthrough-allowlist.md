@@ -6,7 +6,7 @@ decision-makers: maintainer
 
 # The agent takes only what the router sends, and the Ollama proxy honours the passthrough allowlist
 
-> Extends ADR-0073 (the passthrough allowlist) and TM-14 (what a compromised router reaches on a node). Agent 0.43.2.
+> Extends ADR-0073 (the passthrough allowlist) and TM-14 (what a compromised router reaches on a node). Agent 0.44.1.
 
 ## Context and Problem Statement
 
@@ -63,8 +63,9 @@ for the routers that use it.
   and the ticker falls back to 30 s for any interval outside 1 to 3600 s. The module runs through the same recover path as
   every other module: a panic stops the service in order and `Run` returns an error for the service manager to restart.
 * **Proxy.** After the token check the proxy answers 403 `path_not_allowed_on_node` to any method and path the tunnel's
-  allowlist refuses (`passthroughAllows`, called with the method and the escaped path that would be forwarded, exactly as
-  the tunnel calls it with the frame's path; the allowlist does not depend on `tunnel.upstream_api` there either). The
+  allowlist refuses for an Ollama upstream (`passthroughAllows` with `upstreamOllama`, the method and the escaped path that
+  would be forwarded, as the tunnel calls it with the frame's path). llama-server's `/models/load` and `/models/unload`
+  (ADR-0187) pass only the tunnel of a node whose `tunnel.upstream_api` is `llama-server`, never the proxy. The
   tunnel's `routes:` do not apply: they lead to other local services, and the proxy only fronts Ollama. The token is
   compared with `crypto/subtle.ConstantTimeCompare`. The server gets an `IdleTimeout`; no `ReadTimeout` or `WriteTimeout`,
   because both run for the whole request from its head on and would cut streamed answers (model loading alone can take

@@ -4,7 +4,8 @@
 > [ADR-0145](../docs/adr/0145-writes-into-a-shared-memory-scope-can-wait-for-a-reviewer.md) (Prüfung, bevor ein Eintrag eine gemeinsame Bank erreicht),
 > [ADR-0150](../docs/adr/0150-report-the-aggregate-state-of-multi-project-recall.md) (Gesamtzustand eines projektübergreifenden Recalls),
 > [ADR-0151](../docs/adr/0151-verification-of-an-accepted-memory-write-ends-at-its-deadline-also-when-its-status-is-unreadable.md) (Prüffrist auch bei unlesbarem Status),
-> [ADR-0152](../docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md) (kein Löschen nach einem Abbruch im Backend, verworfen)
+> [ADR-0152](../docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md) (kein Löschen nach einem Abbruch im Backend, verworfen),
+> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (Gedächtnis-Werkzeuge über einen MCP-Endpunkt auf dem API-Port)
 
 [Englische Referenz mit vollständigem Konfigurationsbeispiel](shared-memory-interoperability.md).
 Die Erweiterung nutzt den bestehenden Session Store, den Hindsight-Adapter und die
@@ -143,6 +144,38 @@ Die englische Referenz dokumentiert die geprüften offiziellen API-/Plugin-
 Quellversionen. Ein Test verwendet den echten Python-SDK (`>=0.10.1,<2`, CI-Lock 1.3.0, auch 0.10.3 getestet) gegen
 einen synthetischen HTTP-Server. Ein echter Hindsight-Modelltest und ein vollständiger
 Hermes-Agent-Lauf sind damit ausdrücklich nicht durchgeführt.
+
+## MCP-Endpunkt
+
+Standardmäßig aus (`router.hindsight.mcp_enabled`, braucht `hindsight.enabled`; [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md)).
+`POST /v1/skirnir/mcp` auf dem API-Port bietet das Gedächtnis Agenten-Werkzeugen, die das Model Context Protocol
+sprechen, als MCP-Werkzeuge an, ohne eigenen REST-Code. Es ist eine zweite Tür zu denselben Räumen, kein neuer Weg:
+`memory_mcp.py` ruft die Funktionen der REST-API auf und sonst nichts.
+
+* **Grants.** `grants_of` fragt `memory.scope_for_principal` für jedes Projekt der Grants des Clients: lesbare Projekte
+  kommen in die Aufzählung von `memory_recall`, schreibbare private (mit `retention_enabled`) in die von
+  `memory_retain`, schreibbare gemeinsame in die von `memory_share`. Ein Werkzeug ohne Projekt wird nicht gelistet; ein
+  Aufruf ist dann ein unbekanntes Werkzeug (-32602). Beim Aufruf prüft `scope_for` den Grant erneut, ein zwischen
+  Auflisten und Aufruf entzogener Grant wird also abgelehnt.
+* **Gemeinsames Lernen.** Ein Agent ruft `memory_share` mit einer verallgemeinerten Lehre auf. In einem Scope mit
+  `review: true` (und Schreibern, die keine Prüfer sind) wartet der Eintrag als `awaiting_review`; das Werkzeug meldet
+  das mit der Operations-ID. Ein Prüfer gibt ihn über `POST /v1/skirnir/memory/review` frei, die Outbox liefert ihn aus,
+  und jeder Client, der den Scope lesen darf, erhält ihn über `memory_recall` oder den automatischen Recall. Ein
+  Prüfwerkzeug gibt es über MCP nicht.
+* **Herkunft.** MCP-Einträge sind `confirmed: false`, Art `assistant_derivation`, `source_refs: ["mcp:<werkzeug>"]`.
+  Die Event-ID ist `mcp-` plus SHA-256 des Inhalts: Ein wiederholter Aufruf ist dieselbe Operation (idempotent), und eine
+  vom Prüfer abgelehnte Lehre wird mit demselben Text nicht erneut gespeichert.
+* **Protokoll.** Zustandsloses Streamable HTTP mit JSON-Antworten: Revision 2026-07-28 (Version in `_meta` jeder
+  Anfrage, die Header `MCP-Protocol-Version`, `Mcp-Method` und `Mcp-Name`, `server/discover`, `resultType`) und die
+  Revisionen 2025-11-25 und 2025-06-18 mit `initialize`. Keine Session-ID, kein SSE; GET und DELETE antworten 405;
+  eine Nachricht je POST.
+* **Nicht vertrauenswürdige Ausgabe.** Abgerufene Fakten erreichen das aufrufende Modell hinter demselben Hinweis und
+  derselben Maskierung wie bei der Inferenz (`memory.packed`). Eine Lehre in einem gemeinsamen Scope ist Text, den der
+  Agent eines anderen Clients geschrieben hat; gemeinsame Scopes, die über MCP erreichbar sind, sollten darum
+  `review: true` setzen, sonst meldet der Posture-Bericht `memory_mcp_unreviewed_scope`.
+
+Einrichtung im Client, Werkzeuge und Statustabelle: [docs/clients.de.md](../docs/clients.de.md#mcp-clients-gedächtnis-werkzeuge).
+Tests: `test/selftest_memory_mcp.py` (synthetisches Hindsight auf Loopback, SQLite-Prüfspeicher).
 
 ## Persistente Outbox und Wiederanlauf
 

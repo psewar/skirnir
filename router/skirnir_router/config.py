@@ -137,6 +137,7 @@ SCHEMA = {
                                       "trust": None}}},
         "openai": {"enabled": None, "default_think": None},
         "anthropic": {"enabled": None, "keepalive_s": None, "think": None},
+        "responses": {"enabled": None},   # since 0.68.0 (ADR-0189): OpenAI Responses API, off by default
         "wol": {"wait_up_s": None, "retry_interval_s": None, "cooldown_s": None, "broadcast_addresses": None},
         # since 0.41.0 (ADR-0117): named wakers besides Wake-on-LAN, chosen per node with nodes.<name>.waker
         "wakers": {"*": dict.fromkeys(WAKER_FIELDS)},
@@ -505,6 +506,15 @@ class Config:
         self.anthropic_think = str(an.get("think", _d("router.anthropic.think")))
         if self.anthropic_think not in THINK_MODES:
             return invalid(f"router.anthropic.think must be one of {THINK_MODES}, not {self.anthropic_think!r}")
+        # OpenAI Responses API /v1/responses (ADR-0189): stateless, off by default. Like router.anthropic.enabled a start
+        # value (the route is registered at start) and not in settings.EDITABLE: a web UI session opens no API surface.
+        rs = r.get("responses")
+        if rs is not None and not isinstance(rs, dict):
+            return invalid("router.responses must be a mapping")
+        enabled = (rs or {}).get("enabled", False)
+        if type(enabled) is not bool:
+            return invalid("router.responses.enabled must be true or false")
+        self.responses_enabled = enabled
         # Basic Auth for UI + /admin/*: {user: "pbkdf2:<iter>:<salt_hex>:<hash_hex>"}. Without users the control port
         # answers 503 (ADR-0053); unauthenticated loopback access only with the explicit development switch below.
         ctl_auth = r.get("control_auth") or {}

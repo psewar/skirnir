@@ -51,10 +51,14 @@ type TunnelCfg struct {
 	// UpstreamAPI: which API the upstream speaks. "ollama" (default) or "openai" for an OpenAI-compatible inference server
 	// (/v1/models, /v1/chat/completions) such as Strata. With "openai" the agent reports the server's models from
 	// /v1/models in the OLLAMA frame and tells the router in its facts, so the router sends chat requests in OpenAI form.
+	// "llama-server" (agent 0.44.0, ADR-0187) is llama.cpp's server: OpenAI-shaped like "openai" everywhere, and in its
+	// router mode (started without -m) the agent reports that it loads and unloads single models (OLLAMA model_load_api)
+	// and forwards POST /models/load and /models/unload to it, so the router frees the card model by model.
 	UpstreamAPI string `yaml:"upstream_api"`
 	// UpstreamChild: the child (children[].name) that runs an OpenAI-compatible upstream. With it the router may stop the
 	// server to free the GPU while the node is busy (a game) and start it again when the node is free (upstream_hold.go).
 	// An OpenAI server cannot unload its model the way Ollama does, so without this a busy node keeps the card full.
+	// A llama-server in router mode unloads models itself on the router's request; the router then does not stop it.
 	UpstreamChild string `yaml:"upstream_child"`
 	// UpstreamFallback (agent 0.23.0): an Ollama child that serves while the upstream is held for a game. Without it the
 	// node has nothing to offer during a game; with it the small busy_ok models (voice assistant) keep running.
@@ -81,9 +85,16 @@ const defaultMaxRAMPercent = 90
 
 // Values of tunnel.upstream_api.
 const (
-	upstreamOllama = "ollama"
-	upstreamOpenAI = "openai"
+	upstreamOllama      = "ollama"
+	upstreamOpenAI      = "openai"
+	upstreamLlamaServer = "llama-server" // ADR-0187: OpenAI-shaped; in router mode it loads and unloads single models
 )
+
+// openAICompatible: the upstream is an OpenAI-compatible server (chat as /v1/chat/completions, models from /v1/models),
+// not Ollama. True for openai and llama-server; every place that treats such a server differently from Ollama asks this.
+func openAICompatible(api string) bool {
+	return api == upstreamOpenAI || api == upstreamLlamaServer
+}
 
 // RouteCfg: a path that the tunnel routes to another local service instead of Ollama (e.g. the Reranker).
 type RouteCfg struct {
@@ -515,8 +526,8 @@ func (c *Config) validate() error {
 	if c.OllamaProxy.on() && c.OllamaProxy.requireToken() && c.Router.Token == "" {
 		return fmt.Errorf("ollama_proxy.enabled needs router.token (or ollama_proxy.require_token: false) - otherwise Ollama would be open to the LAN")
 	}
-	if c.Tunnel.UpstreamAPI != upstreamOllama && c.Tunnel.UpstreamAPI != upstreamOpenAI {
-		return fmt.Errorf("tunnel.upstream_api: %q is not ollama or openai", c.Tunnel.UpstreamAPI)
+	if c.Tunnel.UpstreamAPI != upstreamOllama && !openAICompatible(c.Tunnel.UpstreamAPI) {
+		return fmt.Errorf("tunnel.upstream_api: %q is not ollama, openai or llama-server", c.Tunnel.UpstreamAPI)
 	}
 	if c.GPU.Probe != gpuProbeAuto && c.GPU.Probe != gpuProbeNvidia && c.GPU.Probe != gpuProbeNone {
 		return fmt.Errorf("gpu.probe: %q is not auto, nvidia or none", c.GPU.Probe)
@@ -548,8 +559,8 @@ func (c *Config) validate() error {
 		}
 	}
 	if uc := c.Tunnel.UpstreamChild; uc != "" {
-		if c.Tunnel.UpstreamAPI != upstreamOpenAI {
-			return fmt.Errorf("tunnel.upstream_child needs tunnel.upstream_api: openai (Ollama unloads models itself)")
+		if !openAICompatible(c.Tunnel.UpstreamAPI) {
+			return fmt.Errorf("tunnel.upstream_child needs tunnel.upstream_api: openai or llama-server (Ollama unloads models itself)")
 		}
 		if !seen[uc] {
 			return fmt.Errorf("tunnel.upstream_child: %q is not a child (children[].name)", uc)

@@ -4,7 +4,8 @@
 > [ADR-0145](../docs/adr/0145-writes-into-a-shared-memory-scope-can-wait-for-a-reviewer.md) (review before a write reaches a shared bank),
 > [ADR-0150](../docs/adr/0150-report-the-aggregate-state-of-multi-project-recall.md) (aggregate state of a multi-project recall),
 > [ADR-0151](../docs/adr/0151-verification-of-an-accepted-memory-write-ends-at-its-deadline-also-when-its-status-is-unreadable.md) (verification deadline also for an unreadable status),
-> [ADR-0152](../docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md) (no deletion after an upstream cancellation, rejected)
+> [ADR-0152](../docs/adr/0152-a-deletion-does-not-proceed-after-an-upstream-cancellation.md) (no deletion after an upstream cancellation, rejected),
+> [ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md) (memory tools through an MCP endpoint on the API port)
 
 [Deutsche Anleitung](shared-memory-interoperability.de.md). This extends the existing
 [session store](session-store.md), [memory adapter](hindsight-memory.md) and
@@ -256,6 +257,44 @@ The optional SDK contract test runs `hindsight-client>=0.10.1,<2` (CI lock 1.3.0
 tested) against a synthetic loopback server. A real Hindsight extraction/model smoke test
 and a full Hermes agent run require an operator-provided test service and are not
 part of these CI tests.
+
+## MCP endpoint
+
+Off by default (`router.hindsight.mcp_enabled`, requires `hindsight.enabled`;
+[ADR-0188](../docs/adr/0188-agents-reach-the-memory-through-an-mcp-endpoint-on-the-api-port.md)). `POST /v1/skirnir/mcp` on the API port offers the memory as MCP tools to agent tools that speak the
+Model Context Protocol, without bespoke REST code. It is a second door to the same rooms, not a new path:
+`memory_mcp.py` calls the REST API's functions and nothing else.
+
+```text
+MCP client --POST /v1/skirnir/mcp--> client_auth_middleware (identity, rate, concurrency, body limit)
+  -> memory_mcp.handle: memory on? endpoint on? principal (memory.principal_of)? POST? Origin listed? any grant?
+  -> JSON-RPC: initialize | ping | server/discover | tools/list | tools/call
+       memory_recall -> memory.scope_for(read) -> MemoryService.recall_merged -> memory.packed (untrusted notice)
+       memory_retain -> private project  -+
+       memory_share  -> shared scope, writer -+-> memory.scope_for(write) -> memory.admit -> MemoryService.submit
+                                                  (content filter, outbox, review queue: awaiting_review)
+```
+
+* **Grants.** `grants_of` asks `memory.scope_for_principal` for every project in the client's grants: readable
+  projects go into `memory_recall`'s enum, writable private ones (with `retention_enabled`) into `memory_retain`'s,
+  writable shared ones into `memory_share`'s. A tool with no project is not listed, and calling it is an unknown tool
+  (-32602). The grant is checked again on the call (`scope_for`), so a revocation between listing and calling refuses.
+* **The shared-learning loop.** An agent calls `memory_share` with a generalised lesson. In a scope with
+  `review: true` (and writers that are not reviewers) the write waits as `awaiting_review`; the tool says so with the
+  operation id. A reviewer approves it through `POST /v1/skirnir/memory/review`, the outbox delivers it, and every
+  client that may read the scope recalls it with `memory_recall` or automatic recall. No review tool exists through MCP.
+* **Provenance.** MCP writes are `confirmed: false`, kind `assistant_derivation`, `source_refs: ["mcp:<tool>"]`. The
+  event id is `mcp-` plus the SHA-256 of the content, so a repeated call is the same operation (idempotent), and a
+  lesson a reviewer rejected is not stored again under the same text.
+* **Protocol.** Stateless Streamable HTTP with JSON answers: revision 2026-07-28 (per-request `_meta` version, the
+  `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, `server/discover`, `resultType`) and the initialize-based
+  revisions 2025-11-25 and 2025-06-18. No session id, no SSE; GET and DELETE answer 405; one message per POST.
+* **Untrusted output.** Recalled facts reach the calling model behind the same notice and escaping as inference
+  (`memory.packed`). A lesson in a shared scope is text another client's agent wrote, so shared scopes reachable through
+  MCP should set `review: true`; posture reports `memory_mcp_unreviewed_scope` otherwise.
+
+The client setup, the tools and the status table are in [docs/clients.md](../docs/clients.md#mcp-clients-memory-tools).
+Tests: `test/selftest_memory_mcp.py` (synthetic Hindsight on loopback, SQLite review store).
 
 ## Durable admission, recovery and deletion
 

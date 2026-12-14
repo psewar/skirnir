@@ -53,7 +53,7 @@ router:
   #                                            # system store for tunnel and updates (ADR-0070); empty = system store only
 
 # ollama_proxy:                                 # TLS-Vorschaltstelle vor Ollama (Alternative ohne Tunnel; braucht router.token);
-#                                               #   reicht nur die Pfade des Tunnels durch, sonst 403 (0.43.2, ADR-0190)
+#                                               #   reicht nur die Pfade des Tunnels durch, sonst 403 (0.44.1, ADR-0190)
 #   enabled: true
 #   listen: 0.0.0.0:11443
 #   upstream: http://127.0.0.1:11434
@@ -66,9 +66,15 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   #                                             #   upstream dann z. B. http://127.0.0.1:8080, Modelle kommen aus /v1/models,
   #                                             #   der Router schickt Chats als /v1/chat/completions. Den Server als Kind
   #                                             #   (children) eintragen und das Ollama-Kind abschalten: beide brauchen die GPU.
-  # upstream_child: strata                      # nur mit upstream_api: openai - das Kind, das den Server betreibt. Dann haelt
-  #                                             #   der Router ihn an, wenn der Knoten busy wird (Spiel), und startet ihn
-  #                                             #   wieder, wenn er frei ist oder eine Anfrage das Modell braucht.
+  #                                             # llama-server (0.44.0, ADR-0187) = llama.cpp im Router-Modus (ohne -m
+  #                                             #   gestartet, z. B. mit --models-dir): wie openai, dazu laedt und entlaedt
+  #                                             #   der Router einzelne Modelle (der Agent leitet nur POST /models/load und
+  #                                             #   /models/unload weiter). Ein busy Knoten behaelt seine busy_ok-Modelle.
+  # upstream_child: strata                      # nur mit upstream_api: openai oder llama-server - das Kind, das den Server
+  #                                             #   betreibt. Dann haelt der Router ihn an, wenn der Knoten busy wird (Spiel),
+  #                                             #   und startet ihn wieder, wenn er frei ist oder eine Anfrage das Modell
+  #                                             #   braucht. Einen llama-server im Router-Modus haelt er nicht an, er
+  #                                             #   entlaedt dessen grosse Modelle einzeln.
   # upstream_profile:                           # 0.40.0 (ADR-0172), nur mit upstream_child: welche Konfiguration der Server
   #                                             #   hat, im Heartbeat; der Router zeigt sie je Knoten und als Header
   #                                             #   X-Skirnir-Upstream-Profile an dessen Antworten. Ohne Block nichts; {} = nur Digest
@@ -151,7 +157,7 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #   password: ...
 #   password_secret: MQTT_PASSWORD              #   statt password: Schluesselname im Secret-Store (Block secret_store unten)
 #   device_id: mein_rechner                     #   HA-Geraet (Standard: Knotenname mit _), device_name, manufacturer, model
-#   discovery_prefix: homeassistant             #   ab hier knotenlokal: nur aus dieser Datei, nie vom Router (0.43.2, ADR-0190)
+#   discovery_prefix: homeassistant             #   ab hier knotenlokal: nur aus dieser Datei, nie vom Router (0.44.1, ADR-0190)
 #   interval_s: 30                              #   Meldeintervall des HA-Geraets, 1 bis 3600 s
 #   ollama_url: http://127.0.0.1:11434          #   fuer die Modell-Entitaeten (http(s)-URL mit Host)
 #   alias_model: assist:latest                  #   optional: Alias-Modell, das der Knoten fuehrt -> zwei HA-Entitaeten (Basismodell, strukturfaehig)
