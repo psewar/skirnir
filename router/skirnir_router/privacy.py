@@ -300,11 +300,13 @@ async def lifecycle(app):
 async def classify(texts, cfg):
     """Probability that the text is personal, from the embedding service, and the threshold to apply.
     (None, None) = no usable answer (the caller keeps the request local). Uses the long-lived session of TRANSPORT;
-    `cfg.timeout_s` bounds each call as a whole (connection, request and reading the answer)."""
+    `cfg.timeout_s` bounds each call as a whole (connection, request and reading the answer). A redirect is not
+    followed (ADR-0204): a 307/308 would resend the user's text to wherever the answer points, past the endpoint the
+    operator configured; it counts as no usable answer like any other status but 200."""
     session = TRANSPORT.session()
     try:
         async with session.post(cfg.endpoint.rstrip("/") + "/privacy", json={"text": "\n".join(texts)},
-                                timeout=ClientTimeout(total=cfg.timeout_s)) as r:
+                                timeout=ClientTimeout(total=cfg.timeout_s), allow_redirects=False) as r:
             if r.status != 200:
                 return None, None
             d = await r.json(content_type=None)

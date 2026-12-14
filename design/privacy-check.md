@@ -30,7 +30,8 @@ configured refusal as an ordinary answer.
    goes through one long-lived session (`privacy.TRANSPORT`, ADR-0204) that holds no configuration: `endpoint` and
    `timeout_s` apply per call, so a reload needs no new session. Before each call the transport replaces a session that
    is missing, closed or of another event loop, so neither reaches the request; the API app's cleanup context
-   (`privacy.lifecycle`) closes it at shutdown.
+   (`privacy.lifecycle`) closes it at shutdown. The call follows no redirect: a redirect, like any status but 200,
+   is no usable answer, so the text never goes past the configured endpoint and no other host's verdict counts.
 3. **Redaction** (`privacy.redact_request`) on a copy of the request, for every `tool` message:
    * a tool in `redact_tools` loses its whole result (the pack's marker);
    * otherwise the result runs through the configured redactors in order (`redactors.py`). Each returns a `Redaction`:
@@ -74,5 +75,5 @@ The privacy classifier stays German and English (ADR-0077).
 * Configurations that would redact nothing while looking configured are refused at load: an empty `redactors` list,
   `generic_json` without its redactor or the redactor without its section, unknown names, malformed paths.
 * The classifier against a local server: two checks share one session and connection; an error status, nonsense, a late
-  answer, an unreachable endpoint and a session closed underneath yield no answer, and the request stays local
-  (`test/selftest_request_overhead.py`).
+  answer, an unreachable endpoint, a session closed underneath and a redirect yield no answer, and the request stays
+  local; the redirect target receives nothing (`test/selftest_request_overhead.py`).

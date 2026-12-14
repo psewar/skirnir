@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (router 0.73.2, ADR-0204): less work per request, the same behaviour.
+"""Self-test (router 0.73.2, ADR-0204): less work per request, the same behaviour; the classifier follows no redirect.
 
 1. The privacy check's classifier (privacy.classify, the cloud-path gate of TM-05) keeps one long-lived HTTP session
    instead of opening a session and connector for every checked request. Fail closed stays: an error status, nonsense,
@@ -102,6 +102,25 @@ class ClassifierSession(unittest.IsolatedAsyncioTestCase):
             with self.subTest(name):
                 self.answer = answer
                 self.assertEqual(await privacy.classify(["Wie wird das Wetter?"], self.cfg), (None, None))
+
+    async def test_a_redirect_is_not_followed(self):
+        # A 307/308 keeps the method and body: following it would send the user's text to another host. The answer
+        # counts as unusable, so the request stays local, and the other host never sees the text.
+        seen = []
+
+        async def elsewhere(request):
+            seen.append(await request.text())
+            return web.json_response({"personal": 0.0, "threshold": 0.5})
+
+        other = web.Application()
+        other.router.add_post("/privacy", elsewhere)
+        async with TestServer(other, host="127.0.0.1") as target:
+            for status in (301, 302, 303, 307, 308):
+                with self.subTest(status=status):
+                    location = str(target.make_url("/privacy"))
+                    self.answer = lambda status=status, location=location: web.Response(status=status, headers={"Location": location})
+                    self.assertEqual(await privacy.classify(["Meine Adresse ist Musterweg 1."], self.cfg), (None, None))
+        self.assertEqual(seen, [], "the classifier followed a redirect and sent the text elsewhere")
 
     async def test_late_answer_yields_none(self):
         async def late():

@@ -27,6 +27,7 @@ belongs to the event loop it was made in, and it outlives configuration reloads 
   answer" and the request stays local; nothing raises into the request path.
 * A configuration reload needs no extra step and cannot leave a session pointing at an old endpoint or timeout.
 * No cookies, proxies or other state carried from one check to the next, as with a session per call.
+* The checked text goes to the configured endpoint and nowhere else, and only that endpoint's answer decides.
 
 ## Considered Options
 
@@ -50,11 +51,19 @@ one. So a closed or foreign session never reaches the request, and the remaining
 existing boundary, which return `(None, None)` as before. The session has no connection limit (each check holds at most
 one connection, as before) and a `DummyCookieJar`.
 
+The call follows no redirect (`allow_redirects=False`). aiohttp follows redirects of a POST by default, and a
+307 or 308 keeps method and body: until router 0.73.2 an answer of the classifier endpoint that pointed
+elsewhere resent the checked text to that place, and the router took the verdict it got there, so a redirect
+could both carry personal text off the router host and open the cloud path with a "not personal". Now any
+status but 200, a redirect included, is no usable answer and the request stays local. Found while reviewing
+this change; it applies to the session per call before as well.
+
 ### Consequences
 
 * Good: a checked request no longer builds a session and connector; where the endpoint keeps connections alive, it also
   skips the TCP connect.
 * Good: reloads need no code; the shutdown closes the session with the API app's other resources.
+* Good: a redirect from the classifier endpoint can no longer send the checked text elsewhere or decide the check.
 * Neutral: decision-embed's server answers HTTP/1.0 and closes each connection, so with the default endpoint each check
   still opens a TCP connection; making the service keep connections alive is a separate change to that image.
 * Bad: with an endpoint that keeps connections alive and closes idle ones, a check can, rarely, be sent on a connection
@@ -66,5 +75,7 @@ one connection, as before) and a `DummyCookieJar`.
 `test/selftest_request_overhead.py` runs `privacy.classify` against a local server: two calls make one session and come
 over one connection; an error status, nonsense, a late answer, an unreachable endpoint and a session closed underneath
 yield `(None, None)`, and `privacy.check` then keeps the request local; another endpoint after a reload uses the same
-session; the cleanup context closes it, and `app.build_apps` registers that context. The session tests fail against
-the code before router 0.73.2.
+session; the cleanup context closes it, and `app.build_apps` registers that context; a 301, 302, 303, 307 or 308
+answer yields `(None, None)` and the redirect target receives nothing. The session tests and the redirect test
+fail against the code before router 0.73.2 (with redirects followed, 307 and 308 delivered the text and the
+target's verdict was used).
