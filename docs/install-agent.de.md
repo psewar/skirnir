@@ -291,7 +291,13 @@ braucht keine eigenen Secrets. Kein Token, keine Firewall-Regel, keine IP von Ha
   Modellverwaltung, Blob-Uploads, `/models/load` und `/models/unload` von llama-server (ADR-0187, nur über den Tunnel)
   und andere Methoden bekommen 403 `path_not_allowed_on_node`. Die `routes:` des Tunnels gelten für den Proxy
   nicht, er steht nur vor Ollama. Leerlaufende Verbindungen schließt er nach 2 Minuten; eine gestreamte Antwort hat keine
-  Zeitgrenze.
+  Zeitgrenze. Jeder Proxy-Knoten sollte ein eigenes Token haben (Router 0.69.0, ADR-0196): Am Router nennt
+  `nodes.<name>.proxy_token_env` eine Umgebungsvariable in Großbuchstaben, die auf `_PROXY_TOKEN` endet, eine je Knoten
+  (gerendert wie die anderen Geheimnisse, `render-env.sh` `EXTRA_SECRET_KEYS`); ihr Wert ist das `router.token` des Agenten. Der Router
+  schickt diesem Knoten dann nur sein eigenes Token; ohne den Schlüssel schickt er das routerweite
+  `router.heartbeat_token`, das alle solchen Knoten teilen würden, und der Sicherheitsbericht nennt den Knoten
+  (`node_proxy_token_shared`). Ist die Variable nicht gesetzt, erreicht der Router den Knoten nicht über seinen Proxy.
+  `/admin/state` zeigt je Knoten, welches Token er bekommt (`proxy_token`).
 - **Schützt die GPU** mit einem Power-Limit, standardmäßig an ([reference.de.md](reference.de.md#gpu-schutz)).
 
 ## Knoten ohne NVIDIA-GPU

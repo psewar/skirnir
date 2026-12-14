@@ -279,7 +279,12 @@ needs no secrets of its own. No token, no firewall rule, no IP by hand.
   Ollama upstream and nothing else: model management, blob uploads, llama-server's `/models/load` and `/models/unload`
   (ADR-0187, tunnel only) and other methods get 403 `path_not_allowed_on_node`. The tunnel's `routes:` do
   not apply to the proxy, which only fronts Ollama. Idle connections are closed after 2 minutes; a streamed answer has no
-  time limit.
+  time limit. Give each proxy node its own token (router 0.69.0, ADR-0196): on the router,
+  `nodes.<name>.proxy_token_env` names an environment variable in capitals ending in `_PROXY_TOKEN`, one per node (rendered
+  like the other secrets, `render-env.sh` `EXTRA_SECRET_KEYS`), and its value is the agent's `router.token`. The router then sends that
+  node only its own token; without the key it sends the router-wide `router.heartbeat_token`, which every such node would
+  share, and the posture report names the node (`node_proxy_token_shared`). If the variable is not set, the router does
+  not reach the node over its proxy. `/admin/state` shows per node which token it gets (`proxy_token`).
 - **Guards the GPU** with a power limit, on by default ([reference.md](reference.md#gpu-guard)).
 
 ## Nodes without an NVIDIA GPU

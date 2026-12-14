@@ -135,7 +135,9 @@ router:
   offline_after_misses: 3
   heartbeat_stale_s: 10
   # heartbeat_token: ...          # nur fuer Knoten mit TLS-Vorschaltstelle (X-Router-Token) und die Heartbeat-Einspeisung
-                                  # POST /v1/heartbeat/<node> (Tests, Diagnose); registrierte Agenten brauchen keinen Token
+                                  # POST /v1/heartbeat/<node> (Tests, Diagnose); registrierte Agenten brauchen keinen Token.
+                                  # Every proxy node gets it unless it has its own token (nodes.<name>.proxy_token_env,
+                                  # router 0.69.0, ADR-0196); the injection opens only with heartbeat_token.
   agent_missing_problem_s: 300  # Agent hat schon gemeldet und schweigt seit 5 min -> HA-Problem (Alarm-Automation)
   ram_spill_problem_gib: 0.5    # a loaded model with at least this much in system RAM (runs partly on the CPU) -> HA problem; 0 = off
   problem_language: de          # language of the problem texts (HA attribute problems, /admin/problems): de (default, the texts
@@ -494,6 +496,10 @@ models:
 nodes: {}   # Knoten kommen ueber die Registrierung (Agent-Schluessel, Freigabe in der UI -> /etc/skirnir-router/nodes.json).
             # Hier nur noch Knoten OHNE Agent (ollama: http://... URL) oder Policy-Vorgaben fuer einen Namen.
             # Wecker je Knoten (ADR-0117): z. B. `pc-example: { wol: true, waker: steckdose }`; ohne waker = wol (Magic Packet).
+            # A node reached over its agent's TLS proxy (ollama_proxy) gets its own token (router 0.69.0, ADR-0196):
+            #   pc-proxy: { ollama: "https://192.0.2.60:11443", proxy_token_env: SKIRNIR_PC_PROXY_TOKEN }
+            # The variable (capitals, ending in _PROXY_TOKEN, one per node; render-env.sh EXTRA_SECRET_KEYS) holds router.token of
+            # that agent's configuration; unset = the router does not reach the node; without the key: heartbeat_token.
 # Rollen = stabile Modellnamen für HA. busy_ok = darf auf einem Knoten im Spielmodus laufen.
 # granite4.2:8b statt gpt-oss:20b als Kleinmodell: kann HA-"structure" (gpt-oss antwortet darauf HTTP 500) und ist kleiner.
 roles:

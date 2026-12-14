@@ -2,35 +2,83 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "ade29e2c13d6be75b267bc52dd61a6a16ed9906c",
- "change_digest": "58be1585bbc00f2d08f6f1bd7926d70d62e5a3af9e791cc856b8f770e131e99b",
+ "base_sha": "e3d7e87d06483bf999f45cb3057955181c65efa9",
+ "change_digest": "e238614262061c203fbf06cf2131946000e35cb78d2a0c46d80fa66cc7d7daa9",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
+  "CHANGELOG.md",
+  "agent/README.md",
+  "agent/config.example.yaml",
+  "docs/adr/0196-each-proxy-node-has-its-own-router-token.md",
+  "docs/adr/README.md",
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
   "docs/security/reviews/current.json",
-  "monitoring/compose.yaml"
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md",
+  "router/config.example.yaml",
+  "router/skirnir_router/auth.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/poll.py",
+  "router/skirnir_router/posture.py",
+  "test/selftest_node_proxy_token.py"
  ],
  "risk_ids": [
-  "TM-16"
+  "TM-07",
+  "TM-11"
  ],
  "boundaries": [
+  "B3",
   "B9"
  ],
- "summary": "Dependabot update of the optional monitoring stack, not the router or the agent: the Grafana image in monitoring/compose.yaml moves from 13.3.2 to 13.4.0 and stays pinned by digest (ADR-0055). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2 equals the one Docker Hub reports for grafana/grafana:13.4.0 (tag active, pushed 2026-12-08; amd64, arm, arm64), so the pin names the official image of that release. Nothing else in the service changes: non-root user, admin password from a file secret, read-only provisioning, dashboard, secret and certificate mounts, restart policy, memory limit and health check stay; no new port, volume or environment variable. Grafana's release notes for 13.4.0 list one breaking change (the annotations API drops the alertId query parameter), which the provisioned dashboards and the stack do not use; two removed feature flags (foldersAppPlatformAPI, provisioningFolderMetadata) are not set here; a schema migration adds a column and an index to the annotation table of Grafana's own database; the release fixes CVE-2026-88965 (no details published). 13.4.0 adds the Grafana Assistant Onboarding app to the apps Grafana preinstalls from its plugin catalog; the stack does not disable plugin preinstallation, so this is one more download from grafana.com at start, outside the router's trust boundaries. The branch merges origin/main so CI runs on the current base (the old base failed go-security on an x/net advisory fixed on main since).",
- "findings": [],
+ "summary": "Router 0.69.0 (ADR-0196): a node reached over its agent's TLS proxy can have its own router token. Before, nreq sent router.heartbeat_token to every https node as X-Router-Token and the same value opened POST /v1/heartbeat/<node> for every node, so one agent's router.token opened every other node's proxy and the heartbeat injection (in auto TLS mode also a certificate fingerprint) for any node (TM-07, compromised approved agent; TM-11, direct backend access outside the router's grants). Traced: config.py validates nodes.<name>.proxy_token_env at load (name in capitals ending in _PROXY_TOKEN, only on an https ollama URL, one variable per node) and refuses otherwise; Node.__init__ takes the name, Node.proxy_token reads the variable at request time; nreq (the sole HTTP path to a node, the tunnel path unchanged) sends that token only to that node over the pinned TLS connection and raises its existing NodeNotReady (callers handle it as a ClientError at the network boundary) when the variable is unset or empty, never falling back to the shared token; a node without the key keeps heartbeat_token as before (no breaking change). The registry merges a static node's spec into a registered node of the same name as before; agents cannot set the key (configuration only, not EDITABLE). Node.snapshot reports proxy_token as own/missing/shared/none/null on the admin-only /admin/state; admin.py's config view shows the variable's name, never its value. posture.py reads only presence, length and the example hashes of the variable and prints no value (node_proxy_token_shared/missing/weak, medium, TM-07). handle_heartbeat now compares with auth.token_matches (constant time over SHA-256 digests, an empty configured token matches nothing, text UTF-8 cannot encode does not raise) and opens only with heartbeat_token. The agent, the tunnel protocol and its schemas are unchanged. The posture CLI run outside the service environment reports node_proxy_token_missing for every own token, like the session store DSN check.",
+ "findings": [
+  {
+   "id": "TM-07",
+   "evidence": "The first draft accepted any capital name ending in _TOKEN and the same variable on several nodes: an operator could name another router secret (SKIRNIR_HINDSIGHT_TOKEN, a waker's token) and send it to a node, or give two nodes one variable and so one shared token again.",
+   "resolution": "The name must end in _PROXY_TOKEN and each node names its own variable; config.py refuses a borrowed name and a second node on the same variable, and test/selftest_node_proxy_token.py covers both refusals.",
+   "disposition": "fixed"
+  },
+  {
+   "id": "TM-07",
+   "evidence": "A proxy node without proxy_token_env still gets the router-wide heartbeat_token, as every proxy node did before this change; it is kept so existing configurations work without edits.",
+   "resolution": "Pre-existing, not introduced here. The posture report names every such node (node_proxy_token_shared, medium) with the next step, and the risk register's next action names it.",
+   "disposition": "baseline"
+  }
+ ],
  "tests": [
   {
-   "command": "Docker Hub registry lookup of grafana/grafana:13.4.0",
+   "command": "python test/selftest_node_proxy_token.py",
    "result": "passed",
-   "evidence": "hub.docker.com tag API: digest sha256:0dcf4655... equals the pinned digest; tag_status active."
+   "evidence": "12 tests: configuration refusals (lowercase, foreign or borrowed name, token value as name, non-string, http and tunnel-only node, two nodes on one variable), own token sent, unset or empty variable refuses the node with nothing sent, shared token without the key, state field, posture findings without values, heartbeat injection refuses a node's own token, missing, empty, prefix, longer and non-ASCII tokens, accepts heartbeat_token, 410 without it."
   },
   {
-   "command": "Grafana v13.4.0 release notes (GitHub release API)",
+   "command": "test/selftest_node_proxy_token.py against the router of origin/main",
    "result": "passed",
-   "evidence": "published 2026-12-08; breaking changes, removals and the preinstalled app read and checked against monitoring/compose.yaml and its provisioning."
+   "evidence": "all 12 tests fail against router 0.68.2 (9 failures, 3 errors), so they detect the old behaviour."
   },
   {
-   "command": "python test/check_pinned_references.py",
+   "command": "python test/selftest_posture.py; python test/selftest_heartbeat_plausibility.py; python test/selftest_security.py; python test/selftest_poll_answers.py; python test/selftest_poll_node_faults.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "all OK after the change."
+  },
+  {
+   "command": "full local run of every workflow command (scratchpad full_check.sh)",
+   "result": "passed",
+   "evidence": "125 commands; only restore_coverage.py and trusted_gate.py fail locally because they need GitHub environment variables; the chained checks and integrations (control flow, pinned references, training data, locks, session/context/deletion/interoperability/live-memory integrations, neutral self-test) exit 0."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "end-to-end suite: 346 PASS, 0 failures."
+  },
+  {
+   "command": "ruff check .; python router/router.py --check router/config.example.yaml --pure; python test/check_adr_index.py",
+   "result": "passed",
+   "evidence": "clean; configuration ok; 196 ADRs."
   },
   {
    "command": "python test/check_public_changes.py",
@@ -48,13 +96,14 @@
    "evidence": "run after staging this record."
   },
   {
-   "command": "start of the monitoring stack with the new image",
+   "command": "a proxy node with its own token against a real agent's ollama_proxy",
    "result": "not_run",
-   "evidence": "the monitoring stack runs only in the operator's deployment; CI does not start it."
+   "evidence": "no agent with ollama_proxy runs in the test environment; the agent side is unchanged and its constant-time check of router.token is covered by agent/proxy_test.go."
   }
  ],
  "limitations": [
-  "The new Grafana image was not started; its behaviour with the provisioned dashboards and the annotation migration are confirmed only by the next deployment of the monitoring stack.",
-  "CVE-2026-88965 has no published details, so its relevance to this stack was not assessed."
+  "Whoever holds heartbeat_token (now only the router's own configuration once every proxy node has its own token) can still inject a certificate fingerprint for a node in auto TLS mode and, with a position on the network path, intercept that node's proxy traffic and token; a fixed ollama_tls_fingerprint or removing heartbeat_token avoids it. Unchanged by this PR.",
+  "The token is read from the router's environment at request time; rotating it needs the new value in the environment (a restart through render-env.sh) and in the agent's router.token at about the same time.",
+  "The posture CLI run outside the service environment cannot see the variables and reports node_proxy_token_missing."
  ]
 }

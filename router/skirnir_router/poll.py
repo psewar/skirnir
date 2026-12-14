@@ -765,10 +765,11 @@ async def tick_loop():
 async def handle_heartbeat(request):
     """Heartbeat injection with token: sets GPU facts for a known node, as the agent does via the tunnel.
     No agent path anymore (agent HTTP heartbeat removed since 0.9.1), but a lever for tests and diagnostics;
-    disabled without router.heartbeat_token."""
+    disabled without router.heartbeat_token. Only heartbeat_token opens it, never a node's own proxy token (ADR-0196), and it
+    is compared in constant time."""
     if not state.CFG.heartbeat_token:
         return web.json_response({"error": "heartbeat injection is off (router.heartbeat_token not set)"}, status=410)
-    if request.headers.get("X-Router-Token") != state.CFG.heartbeat_token:
+    if not auth.token_matches(request.headers.get("X-Router-Token", ""), state.CFG.heartbeat_token):
         return web.json_response({"error": "bad token"}, status=401)
     name = request.match_info["node"]
     node = state.NODES.get(name)

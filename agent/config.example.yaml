@@ -48,7 +48,9 @@
 
 router:
   url: https://router.example.net:11435     # einzige Pflichtangabe
-  # token: ...                              # nur fuer die TLS-Vorschaltstelle ollama_proxy (X-Router-Token)
+  # token: ...                              # nur fuer die TLS-Vorschaltstelle ollama_proxy (X-Router-Token): this node's
+  #                                         # own token, the variable nodes.<name>.proxy_token_env names on the router
+  #                                         # (router 0.69.0, ADR-0196); older routers send their heartbeat_token
   # ca_file: /etc/skirnir-agent/router-ca.pem   # private CA of the router's certificate, trusted in addition to the
   #                                            # system store for tunnel and updates (ADR-0070); empty = system store only
   # allow_plain_http: router on loopback for a local test   # url only https:// unless this states why http:// (an
