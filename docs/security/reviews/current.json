@@ -3,10 +3,12 @@
   "status": "completed",
   "reviewer": "Claude Code (Opus 5.5) repository security review",
   "base_sha": "d4e853016dd2edba31a1a9820aaaa6c8d973df07",
-  "change_digest": "56973c9ef928ee025cba5b86208e008f39a369eb47ff5a7dca6ec9c5c5fc837c",
+  "change_digest": "22e8f494ef3be29556776015f60505dc139b1d639164bc282a680eacb6a33c2c",
   "reviewed_paths": [
     ".github/workflows/ci.yml",
     "CHANGELOG.md",
+    "agent/go.mod",
+    "agent/go.sum",
     "docs/security/reviews/current.json",
     "router/skirnir_router/anthropic_api.py",
     "router/skirnir_router/common.py",
@@ -22,7 +24,7 @@
   "boundaries": [
     "B1"
   ],
-  "summary": "Router 0.64.1 validates client-supplied sampling parameters on the inference port (B1) before any reader uses them: native `options` must be an object and `options.num_ctx`/`num_predict` whole numbers (num_ctx not negative), normalised to int in request.parse; the OpenAI adapter (oa_options) and the Anthropic adapter (options_of) check their numeric fields and stop lists with values.number and return a Problem/400 instead of calling int()/float() on the value. Traced: request.parse runs in proxy._prepare after authentication and before managed sessions, recall, context fit, answer check, cloud adapters (cloud.py int(num_predict)) and the node; the OpenAI and Anthropic handlers translate before calling the proxy, so every client format passes one of the new checks. The refusal messages are fixed texts naming the field, never the client's value (no reflection, TM-15); before, an unexpected ValueError/AttributeError produced a 500 and an 'unexpected' log entry (ADR-0062). No new route, no authentication, authorization, tunnel, memory, cloud egress or configuration change; numbers that were accepted before are still accepted (numeric text and integral floats become ints).",
+  "summary": "Router 0.64.1 validates client-supplied sampling parameters on the inference port (B1) before any reader uses them: native `options` must be an object and `options.num_ctx`/`num_predict` whole numbers (num_ctx not negative), normalised to int in request.parse; the OpenAI adapter (oa_options) and the Anthropic adapter (options_of) check their numeric fields and stop lists with values.number and return a Problem/400 instead of calling int()/float() on the value. Traced: request.parse runs in proxy._prepare after authentication and before managed sessions, recall, context fit, answer check, cloud adapters (cloud.py int(num_predict)) and the node; the OpenAI and Anthropic handlers translate before calling the proxy, so every client format passes one of the new checks. The refusal messages are fixed texts naming the field, never the client's value (no reflection, TM-15); before, an unexpected ValueError/AttributeError produced a 500 and an 'unexpected' log entry (ADR-0062). No new route, no authentication, authorization, tunnel, memory, cloud egress or configuration change; numbers that were accepted before are still accepted (numeric text and integral floats become ints). After merging origin/main (psewar/skirnir#270: agent go.mod and go.sum only, no router file) the changelog row is v0.70.2; the record is re-bound to the new base.",
   "findings": [],
   "tests": [
     {
