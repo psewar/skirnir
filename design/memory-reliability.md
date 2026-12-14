@@ -152,6 +152,11 @@ for those skips. An explicit opt-in with missing configuration fails.
 The separate **Opt-in real Hindsight memory smoke** workflow is manual only. Supply
 an official Hindsight image tag/digest, extraction provider/model and the repository
 secret `SKIRNIR_LIVE_TEST_LLM_KEY`. Prefer an immutable digest for reproducibility.
+The image is `images.hindsight.ai/hindsight` (Hindsight's documented name) or
+`ghcr.io/vectorize-io/hindsight` (where it is published); the workflow resolves a tag
+to its digest, verifies the cosign signature of Hindsight's release workflow for that
+digest, and starts exactly that digest, because the container receives the key
+([ADR-0197](../docs/adr/0197-the-live-memory-smoke-runs-only-a-signed-hindsight-image.md)).
 It starts disposable PostgreSQL plus a loopback-only Hindsight container and tests
 real SDK admission, extraction completion, cross-client recall, unauthorized denial
 and selective source deletion/document absence. The image may download embedding

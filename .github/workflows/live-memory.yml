@@ -4,9 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: Official Hindsight image tag or digest (pin a digest for reproducibility)
+        description: >-
+          Official Hindsight image, images.hindsight.ai/hindsight or ghcr.io/vectorize-io/hindsight, by tag or digest; it
+          runs only if Hindsight's release workflow signed it (ADR-0197)
         required: true
-        default: ghcr.io/vectorize-io/hindsight:latest
+        default: images.hindsight.ai/hindsight:latest
       provider:
         description: Hindsight extraction LLM provider for synthetic test data
         required: true
@@ -45,15 +47,42 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install --require-hashes -r requirements-ci-lock.txt   # hash-locked (ADR-0074)
-      - name: Start isolated Hindsight with synthetic extraction only
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6   # verify fixes GHSA-2x42-5f92-cm4x, -vv3j-mww7-7h5p, -m887-h3mp-ww97, -8984-84r5-8mvx
+      # ADR-0197: the image gets the test-only model key, so it must be Hindsight's own release build. Hindsight
+      # publishes to ghcr.io/vectorize-io and serves the same images as images.hindsight.ai; either name is accepted.
+      # The tag is resolved to a digest first, the signature is checked for that digest, and that digest is what runs,
+      # so a tag moved in between cannot swap the image.
+      - name: Verify that Hindsight's release workflow signed the image
+        id: image
         env:
           LIVE_IMAGE: ${{ inputs.image }}
+        run: |
+          name_re='^(images\.hindsight\.ai/hindsight|ghcr\.io/vectorize-io/hindsight)(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$'
+          [[ "$LIVE_IMAGE" =~ $name_re ]] || { echo 'Only images.hindsight.ai/hindsight or ghcr.io/vectorize-io/hindsight is allowed'; exit 1; }
+          repo="${BASH_REMATCH[1]}"
+          if [[ "${BASH_REMATCH[2]}" == @* ]]; then
+            digest="${BASH_REMATCH[2]#@}"
+          else
+            digest=$(docker buildx imagetools inspect "$LIVE_IMAGE" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          fi
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Could not resolve $LIVE_IMAGE to a digest"; exit 1; }
+          cosign verify \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/hindsightai/hindsight/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+            "$repo@$digest" > /dev/null
+          echo "Verified $LIVE_IMAGE as $repo@$digest"
+          echo "ref=$repo@$digest" >> "$GITHUB_OUTPUT"
+      - name: Start isolated Hindsight with synthetic extraction only
+        env:
+          LIVE_IMAGE: ${{ steps.image.outputs.ref }}
           HINDSIGHT_API_LLM_API_KEY: ${{ secrets.SKIRNIR_LIVE_TEST_LLM_KEY }}
           HINDSIGHT_API_LLM_PROVIDER: ${{ inputs.provider }}
           HINDSIGHT_API_LLM_MODEL: ${{ inputs.model }}
         run: |
           test -n "$HINDSIGHT_API_LLM_API_KEY" || { echo 'Missing test-only model key'; exit 1; }
-          case "$LIVE_IMAGE" in ghcr.io/vectorize-io/hindsight:*|ghcr.io/vectorize-io/hindsight@sha256:*) ;; *) echo 'Only the official image is allowed'; exit 1;; esac
+          [[ "$LIVE_IMAGE" == *@sha256:* ]] || { echo 'No verified image digest'; exit 1; }
           docker run --detach --name skirnir-live-memory --publish 127.0.0.1:8888:8888 \
             --env HINDSIGHT_API_LLM_API_KEY --env HINDSIGHT_API_LLM_PROVIDER --env HINDSIGHT_API_LLM_MODEL "$LIVE_IMAGE" > /dev/null
           python - <<'PY'

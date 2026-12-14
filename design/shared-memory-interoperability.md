@@ -254,7 +254,7 @@ Contracts were checked against the official
 [document](https://hindsight.vectorize.io/developer/api/documents) APIs, the Hermes
 provider blob `d194a893940490bcf0b4004db56f4dcf5e2ea4e1` (plugin 1.2.3), and
 OpenAPI blob `54f4e0fd6147825363e9a384ac08bfc493931265` in
-[vectorize-io/hindsight](https://github.com/vectorize-io/hindsight).
+[hindsightai/hindsight](https://github.com/hindsightai/hindsight) (then `vectorize-io/hindsight`).
 The optional SDK contract test runs `hindsight-client>=0.10.1,<2` (CI lock 1.3.0; 0.10.3 also
 tested) against a synthetic loopback server. A real Hindsight extraction/model smoke test
 and a full Hermes agent run require an operator-provided test service and are not

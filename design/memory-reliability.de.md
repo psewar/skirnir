@@ -142,7 +142,13 @@ Bei Opt-in mit fehlender Konfiguration scheitert der Test.
 Der separate manuelle Workflow **Opt-in real Hindsight memory smoke** startet
 Wegwerf-PostgreSQL und einen ausschließlich über Loopback erreichbaren Hindsight-
 Container. Er benötigt offizielles Image (für Reproduzierbarkeit Digest festlegen),
-Provider/Modell und das Secret `SKIRNIR_LIVE_TEST_LLM_KEY`. Geprüft werden echte
+Provider/Modell und das Secret `SKIRNIR_LIVE_TEST_LLM_KEY`. Das Image ist
+`images.hindsight.ai/hindsight` (der Name aus Hindsights Doku) oder
+`ghcr.io/vectorize-io/hindsight` (wo es veröffentlicht wird); der Workflow löst einen Tag
+in seinen Digest auf, prüft für diesen Digest die cosign-Signatur von Hindsights
+Release-Workflow und startet genau diesen Digest, weil der Container den Schlüssel
+erhält ([ADR-0197](../docs/adr/0197-the-live-memory-smoke-runs-only-a-signed-hindsight-image.md)).
+Geprüft werden echte
 SDK-Annahme, Extraktionsabschluss, gemeinsamer Recall, verweigerter Fremdzugriff und
 gezielte Quellenlöschung einschließlich Dokument-Abwesenheit. Embedding-Modelle
 können heruntergeladen werden; synthetische Extraktion kann Providerkosten erzeugen.
