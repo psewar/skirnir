@@ -2,60 +2,51 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "71c30ad451b6602e43f702d91f775d58985c3b80",
- "change_digest": "5c267fb90fd756569b38d0a9ff6577223f92d32f349b63f670508cbb392b0380",
+ "base_sha": "a1536a2874063e9d56cff26b9afb60ffd15afbc1",
+ "change_digest": "e3e456690eb39b3d36e6a883d4aa38693316af14a1f9b698e803cd42d50628c7",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
+  "AGENTS.md",
   "CHANGELOG.md",
-  "design/hindsight-memory.md",
-  "design/shared-memory-interoperability.de.md",
-  "design/shared-memory-interoperability.md",
-  "docs/adr/0202-recall-passes-on-hindsights-fact-dates-and-proof-count.md",
+  "docs/adr/0203-the-example-configuration-lists-every-key-checked-in-ci.md",
   "docs/adr/README.md",
-  "docs/clients.de.md",
-  "docs/clients.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
   "docs/security/reviews/current.json",
+  "router/config.example.yaml",
   "router/skirnir_router/common.py",
-  "router/skirnir_router/hindsight.py",
-  "router/skirnir_router/memory.py",
-  "router/skirnir_router/memory_backend.py",
-  "router/skirnir_router/memory_gateway.py",
-  "router/skirnir_router/memory_mcp.py",
-  "test/integration_live_memory.py",
-  "test/selftest_memory.py",
-  "test/selftest_memory_backend.py",
-  "test/selftest_memory_mcp.py"
+  "test/check_config_example.py",
+  "test/selftest_check_config_example.py"
  ],
- "risk_ids": [
-  "TM-10"
- ],
+ "risk_ids": [],
  "boundaries": [
-  "B5"
+  "B2",
+  "B9"
  ],
- "summary": "Router 0.73.0 (ADR-0202). Memory recall (TM-10, B5): the router read created_at/updated_at from Hindsight recall results, fields Hindsight never sends in a recall (checked read-only in hindsightai/hindsight: client model recall_result.py at 0.4.0 to 1.3.2 and main, server http.py at 0.10.1, 1.0.0, 1.3.0 and main); it now reads mentioned_at, occurred_start, occurred_end and proof_count. New data from the backend that reaches clients and models: the three dates pass only as ISO 8601 text matching an anchored, bounded pattern (at most 35 characters, digits and separators only), so no free text enters a prompt through them, and they also pass the content filter (a rejected one drops the fact, as rejected provenance does); proof_count passes only as an int (bool refused) from 0 to 1,000,000. Traced consumers: MemoryService.recall feeds REST recall items, the model-context data message, managed sessions, the MCP tool memory_recall and the Hindsight-compatible gateway (memory_gateway.gateway_recall), all after grants and scope checks that this change does not touch; every field counts toward recall_max_bytes. The untrusted-memory notice now says facts, their dates and counts may be wrong; the MCP tool description says the same. document_id, chunk_id, context, tags, entities and attachments are deliberately not passed on. The curator listing (listed_fact: date, updated_at) is unchanged and matches Hindsight's MemoryUnitListItem. No change to authentication, grants, scopes, review, retention, the cloud path or the protocol.",
+ "summary": "Router 0.73.1 (ADR-0203), documentation and repository tooling only. router/config.example.yaml gains commented lines for the 98 schema keys it lacked (each with its default from config.py / settings.EDITABLE / the parsers and a one-line explanation) and commented sample entries for empty sections; the parsed YAML of the example is identical to main, so router behaviour and the --check result do not change. New check test/check_config_example.py walks SCHEMA and fails when a leaf path is missing from the example (real key via yaml.safe_load, commented key via a line scanner); it reads only repository files, runs no code from them and has no network access; its exemption list holds two old key names with reasons. CI (ci.yml, the router job) runs its self-test and the check; AGENTS.md names the check. docs/configuration.md and .de.md gain a section for keys documented nowhere before (idempotency_ttl_s, hindsight.allow_http_loopback with its development-only warning, cloud.data_classes, static node facts and certificate pinning, measurement records, client created/token_rotated, calibration_path). Reviewed the added example comments for security-relevant defaults: allow_http_loopback is shown as false and marked development only; no comment suggests weakening a default; no secrets or real addresses (loopback and example values only). Checker and CI change flagged for maintainer review: a new CI step and a new check tool; no existing check or rule is weakened.",
  "findings": [
   {
-   "id": "TM-10",
-   "evidence": "Recalled facts reached clients and models without any date with a real Hindsight (created_at/updated_at were only in the synthetic test fixtures), so a model could not tell stale from fresh memory, and the fixtures hid it.",
-   "resolution": "The adapter reads Hindsight's real fields; fixtures use the full RecallResult field set; test/integration_live_memory.py asserts mentioned_at against a real Hindsight.",
-   "disposition": "fixed"
-  },
-  {
-   "id": "TM-10",
-   "evidence": "New backend-controlled fields in the model's context could carry text or instructions if passed unchecked.",
-   "resolution": "Dates only as anchored ISO 8601 (bounded length, no letters but T/Z), plus the content filter; proof_count only as a bounded int; tests cover a non-ISO date, a date hitting a deny term, a bool and out-of-range counts.",
+   "id": "none",
+   "evidence": "Keys such as router.idempotency_ttl_s and hindsight.allow_http_loopback existed in the schema but in no example line and no document, so operators could not discover them and nothing checked it.",
+   "resolution": "Every schema key is in the example now and test/check_config_example.py fails in CI when a new key is missing; the docs describe the formerly undocumented keys in English and German.",
    "disposition": "fixed"
   }
  ],
  "tests": [
   {
-   "command": "python test/selftest_memory.py; python test/selftest_memory_backend.py; python test/selftest_memory_mcp.py",
+   "command": "python test/selftest_check_config_example.py; python test/check_config_example.py",
    "result": "passed",
-   "evidence": "REST recall and model context carry exactly mentioned_at, occurred_start, occurred_end and proof_count from a realistic Hindsight answer; byte-for-byte gateway and REST expectations; adapter type checks; policy cases. They fail against the former code (no dates; KeyError mentioned_at in the MCP test; unknown keyword in the typed-Fact tests)."
+   "evidence": "21 synthetic cases plus the repository itself; 397 schema keys (226 real, 169 commented, 2 exempt). Against the former example the check reports 98 missing keys. Disabling four rules of the tool one at a time makes the self-test fail."
+  },
+  {
+   "command": "python router/router.py --check router/config.example.yaml --pure",
+   "result": "passed",
+   "evidence": "the example still loads; its parsed YAML equals main's."
   },
   {
    "command": "full local run of every workflow command incl. python test/run_tests.py (scratchpad full_check.sh)",
    "result": "passed",
-   "evidence": "128 workflow commands before merging main: only check_adr_index.py (gap ADR-0200/0201, since merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283 and #284: the memory, memory backend, memory MCP, stream, storage and context self-tests, check_adr_index.py, check_control_flow.py, ruff and the config check pass."
+   "evidence": "128 workflow commands before merging main: only check_adr_index.py (gap ADR-0200 to ADR-0202, since merged), restore_coverage.py and trusted_gate.py (need GitHub environment variables) fail locally; the 11 chained checks and the four SQLite store integrations exit 0; end-to-end suite 346 PASS, 0 failures. After merging main with psewar/skirnir#283, #284 and #285: check_config_example.py (397 keys), its self-test, the memory, stream and storage self-tests, check_adr_index.py, check_control_flow.py, ruff and the config check pass."
   },
   {
    "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
@@ -66,17 +57,11 @@
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
-  },
-  {
-   "command": "python test/integration_live_memory.py against a real Hindsight",
-   "result": "not_run",
-   "evidence": "needs a running Hindsight and a model key (live-memory.yml, dispatched by the maintainer); the new mentioned_at assertion first runs there."
   }
  ],
  "limitations": [
-  "Not checked against a running Hindsight in this session; the field names come from Hindsight's published models and server code.",
-  "Each fact takes up to about 150 bytes more of recall_max_bytes, so the default cap holds fewer facts.",
-  "check_adr_index.py failed on this branch alone until ADR-0200 and ADR-0201 were merged; resolved by merging main after psewar/skirnir#283 and psewar/skirnir#284.",
-  "Accepted by design, not a register risk acceptance: A model may read proof_count as evidence, although it counts facts in the same memory, possibly from the same writer. Notice, MCP description and documentation say it is the memory's own count, not proof; weighing it is the model's and the operator's matter (ADR-0202 consequence)."
+  "agent/config.example.yaml is not checked (about 125 yaml-tagged Go fields with nested types); recorded as out of scope in ADR-0203.",
+  "The commented-key scanner is tolerant by design: a prose line that looks like 'word: text' can add a path nobody looks for; it cannot hide a missing key.",
+  "check_adr_index.py failed on this branch alone until ADR-0200 to ADR-0202 were merged; resolved by merging main after psewar/skirnir#283, #284 and #285."
  ]
 }
