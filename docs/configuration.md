@@ -18,6 +18,12 @@ while other fields from `config.yaml` such as `max_parallel` or capability overr
 After every change: `python3 router.py --check /etc/skirnir-router/config.yaml` (unknown keys are reported with a suggestion;
 `--pure` ignores `roles.yaml`) and `python3 router.py --posture /etc/skirnir-router/config.yaml`.
 
+`router/config.example.yaml` names every key the schema knows. A key the example does not set is a commented line with
+its default and what it does (`# key: value   # ...`), in the section where it belongs; keys that are explained nowhere
+else are listed under [keys without a section of their own](#keys-without-a-section-of-their-own). CI checks this with
+`test/check_config_example.py` ([ADR-0203](adr/0203-the-example-configuration-lists-every-key-checked-in-ci.md)); the
+only keys it leaves out on purpose are the old names `budget_month_chf` and `price_chf_per_m` (ADR-0105).
+
 Every number is checked for its kind before it is used (router 0.63.0, ADR-0177): text that is no number, `true`/`false`,
 `null`, `.inf`, `.nan`, an integer beyond the float range and, for a count such as `offline_after_misses` or a model's
 `max_parallel`, a fraction are refused with the key's name. Numeric text (`"30"`) still loads. The ranges the web UI
@@ -677,3 +683,19 @@ router:
 - `/admin/state` and the cloud table of the web UI show each provider's `trust` and its effective limit (`ceiling`).
 - Use the organisation's HTTPS endpoint. A plain-HTTP address inside its network is refused like any other HTTP
   provider.
+
+## Keys without a section of their own
+
+Every other key is explained in its section above, in the linked design documents or in the comment next to it in
+[router/config.example.yaml](../router/config.example.yaml). These are explained only here:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `router.idempotency_ttl_s` | `600` | How long the router keeps the answer (status 200) of a non-streaming request that carries the header `Idempotency-Key` or `routing.idempotency_key` ([clients.md](clients.md#the-routing-block)). A repeat with the same key gets that answer again with `X-Skirnir-Idempotent-Replay: 1`, a concurrent repeat waits for the first. Kept in memory only (at most 500 answers of up to 1 MiB each, gone after a restart); `0` replays no finished answer. Editable in the web UI. |
+| `router.hindsight.allow_http_loopback` | `false` | `true` also accepts a plain `http://` Hindsight endpoint on a loopback address (`127.x.x.x`, `localhost`, `[::1]`), for development. Otherwise the endpoint must be HTTPS, without credentials, query or fragment ([design/hindsight-memory.md](../design/hindsight-memory.md)). |
+| `router.cloud.data_classes` | `[public, internal, personal, secret]` | The data classes, lowest first. `default_data_class`, `max_cloud_data_class`, a provider's `max_data_class`, a client's `data_class` and the class of every memory project and scope must be one of them. The highest never leaves the house, not even to an [institutional provider](#institutional-providers). |
+| `nodes.<name>.vram_total_gib`, `gpu`, `foreign_vram_baseline_gib` | `0`, empty, `0` | Facts of a static node without an agent: the card's memory in GiB, its name for the web UI, and the desktop's VRAM that does not count as foreign for busy detection. An agent reports the first two itself; for the baseline the lower of this value and the one the router learned applies. |
+| `nodes.<name>.ollama_tls_fingerprint`, `ollama_tls_cert` | – | Pin the certificate of a node reached at an `https://` address: its SHA-256 (64 hex digits, colons allowed), or the certificate file, which wins over the fingerprint. Without either, the router takes the fingerprint the node's agent reports in its heartbeat. |
+| `models.<m>.source`, `note`, `measured_at`, `measured_on`, `real`, `vram_real_gib`, `vram_ps_gib`, `vram_gib_8k`, `vram_gib_32k`, `partial_offload` | – | The record a measurement writes into `roles.yaml` together with the weights and KV ([reference.md](reference.md#interfaces), Measurement). `source` and `note` are free text for the catalogue and may also be set by hand. With `real: true` the weights and KV are the card's real use (nvidia-smi) and no `modes.fit_overhead_gib` is added; `partial_offload` lists the contexts at which part of the model spilled into system RAM. |
+| `router.client_auth.clients.<c>.created`, `token_rotated` | – | Times the web UI writes into `roles.yaml` when it adds a client or rotates its token. Shown in the client list, not set by hand. |
+| `decision_engine.calibration_path` | – | A JSON file with a temperature per engine, as `decision-eval/run_eval.py` writes it. The decision engine rescales each engine's probabilities with it before its uncertainty policy decides. Absent or unreadable = uncalibrated. |

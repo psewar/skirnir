@@ -12,6 +12,10 @@ router:
     api_key_env: SKIRNIR_HINDSIGHT_TOKEN
     namespace_key_env: SKIRNIR_MEMORY_NAMESPACE_KEY
     fail_open: true
+    # timeout_s: 3.0              # one call to Hindsight (0.1-30 s)
+    # retries: 1                  # repeats of a call that timed out or lost its connection (0-2)
+    # allow_http_loopback: false  # true also accepts a plain http:// endpoint on a loopback address (development only);
+    #                             # otherwise the endpoint must be HTTPS
     retention_enabled: false
     # New features remain off. See design/shared-memory-interoperability.md (EN/DE).
     gateway_enabled: false
@@ -38,21 +42,39 @@ router:
     sync_max_waiting: 8         # concurrent synchronous retains
     recall_min_score: 0.0
     recall_max_bytes: 4096      # the one recall setting: byte cap of the rendered block incl. provenance (outcome=trimmed)
-    # Derived from it unless set (design/hindsight-memory.md, "One setting"): recall_max_tokens (Hindsight budget),
-    # max_response_bytes, recall_max_facts (no count cut). Each recall reports limited_by.
-  memory_scopes: {}             # server-controlled shared scopes; private HMAC IDs stay unchanged
-  # e.g. {team: {data_class: personal, allow_cloud: false, writers: [agent-a]}}: only listed clients may hold a write
-  # grant on the scope (ADR-0060). A grant's recall_into_tools: true lets automatic recall reach requests that carry
-  # tools; otherwise they get skipped:tools (ADR-0059).
-  # review: true with reviewers: [curator-a] (ADR-0145, needs hindsight.outbox_enabled) holds every write of a
-  # writer that is not a reviewer until a reviewer approves it (POST /v1/skirnir/memory/review, tools/memory_review.py);
-  # review_expire_days (14) rejects unreviewed writes, review_max_held (100) bounds them per writer.
-  # kind: skills (ADR-0198, default facts) makes a scope of reviewed SKILL.md documents instead of a memory bank: writers
-  # propose, a reviewer other than the proposer approves, readers list and fetch (POST /v1/skirnir/memory/skills/...,
-  # MCP skill_list/skill_get/skill_propose). Needs review: true with reviewers, hindsight.enabled and session_store;
-  # skill_max_bytes (16384) bounds one SKILL.md, skills_max (100) the approved skills of the scope. ADR-0199 lists what
-  # a proposal must look like (refused, never repaired). e.g.
-  # {team-skills: {kind: skills, data_class: personal, writers: [agent-a], review: true, reviewers: [curator-a]}}
+    # Derived from recall_max_bytes unless set (design/hindsight-memory.md, "One setting"); each recall reports limited_by:
+    # recall_max_tokens: null     # Hindsight's selection budget (256-65536); null = as many tokens as recall_max_bytes has bytes
+    # max_response_bytes: null    # largest Hindsight response read (1024-4194304); null = 64 per budget token, at least 65536
+    # recall_max_facts: null      # fact count cut (1-100); null = none, the byte cap alone stops a recall
+    # max_query_bytes: 512        # a recall query: longer ones are cut (inference) or refused (gateway list) (64-1024)
+    # max_inflight: 4             # concurrent calls to Hindsight (1-16)
+    # queue_size: 32              # retains waiting in memory while the outbox is off; a full queue refuses (1-256)
+    # max_content_bytes: 4096     # largest text of one retain (256-16384); a larger one is refused
+    # deny_terms: []              # words (case-insensitive) that keep a text out of memory and out of a recall; at most 32
+  memory_scopes: {}             # server-controlled shared scopes; private HMAC IDs stay unchanged. Entries like these:
+  #   team:                     # a shared bank of facts; a client reaches it through a memory project with scope: team
+  #     data_class: personal    # required: one of router.cloud.data_classes; the binding projects must declare the same
+  #     allow_cloud: false      # a grant's allow_cloud: true counts only where the scope also says true
+  #     writers: [agent-a]      # only listed clients may hold a write grant on the scope (ADR-0060); default []
+  #     review: true            # ADR-0145, needs hindsight.outbox_enabled: every write of a writer that is not a reviewer
+  #                             # waits until a reviewer approves it (POST /v1/skirnir/memory/review, tools/memory_review.py)
+  #     reviewers: [curator-a]  # required with review: true
+  #     review_expire_days: 14  # unreviewed writes are rejected after this many days (1-365)
+  #     review_max_held: 100    # writes held per writer (1-10000)
+  #   team-skills:              # ADR-0198: reviewed SKILL.md documents instead of a memory bank. Writers propose, a reviewer
+  #                             # other than the proposer approves, readers list and fetch (POST /v1/skirnir/memory/skills/...,
+  #                             # MCP skill_list/skill_get/skill_propose). Needs review: true with reviewers, hindsight.enabled
+  #                             # and session_store; refuses allow_cloud: true. ADR-0199 lists what a proposal must look like
+  #                             # (refused, never repaired).
+  #     kind: skills            # default facts
+  #     data_class: personal
+  #     writers: [agent-a]
+  #     review: true
+  #     reviewers: [curator-a]
+  #     skill_max_bytes: 16384  # one SKILL.md (1024-65536)
+  #     skills_max: 100         # approved skills of the scope (1-1000)
+  # A memory grant's recall_into_tools: true lets automatic recall reach requests that carry tools; otherwise they get
+  # skipped:tools (ADR-0059, client_auth.clients.<name>.memory.projects).
   # Optional POST /rerank (TEI) on a node's reranker via the agent tunnel route "rerank"; see design/rerank.md.
   # No node usable -> 424 rerank_unavailable without Retry-After (callers fall back to their own reranker at once).
   # Callers also need the client right rerank: true (client_auth.clients.<name>.rerank). The same right opens GET /info
@@ -76,8 +98,13 @@ router:
   #     busy: keep              # keep: a node in a game still serves (a free one first); yield (default): it does not
   #     listen: 0.0.0.0:10200   # Wyoming listener; an IP address, no name
   #     allow: [192.0.2.10/32]  # required: client networks; Wyoming has no authentication. [] refuses everyone
-  #     # timeout_s: 30         # one request to a node (TTS: one sentence); first_audio_s: 3 (later = failed node)
-  #     # max_sessions: 4       # idle_s: 30; max_line_bytes: 8192; max_data_bytes: 65536; max_payload_bytes: 262144
+  #     # timeout_s: 30         # one request to a node: STT the whole answer, TTS one sentence
+  #     # first_audio_s: 3      # TTS: a sentence's first audio later than this counts as a failed node
+  #     # max_sessions: 4       # concurrent client connections of this service
+  #     # idle_s: 30            # longest pause between two client events
+  #     # max_line_bytes: 8192  # a Wyoming header line
+  #     # max_data_bytes: 65536 # a Wyoming event's JSON data
+  #     # max_payload_bytes: 262144   # a Wyoming event's binary payload (one audio chunk)
   #     tts:
   #       voice: Voice-A        # required: the voice a request without one gets
   #       language: de
@@ -162,6 +189,8 @@ router:
   #   client_address_header: X-Forwarded-For   # the proxy must set or append it (docs/install-router.md)
   expose_concrete_models: true   # konkrete Modellnamen werden 1:1 geroutet (404 wenn kein Knoten sie hat); Rollen = nach Zweck
   request_timeout_s: 600
+  # toolcall_rescue: true        # recover tool calls a model wrote as text in the wrong dialect, which Ollama drops silently
+  #                              # (measured: qwen3-coder:30b loses 80 % above ~12k tokens); false = answers pass unchanged
   # benchmark:                   # warm benchmark in the model catalogue (Router 0.37.0); tok/s depends on the language of
   #   prompt: "Explain in about 200 words what a network router does."   # prompt and answer, so compare runs only with
   #                              # the same prompt. Default: the German prompt of all earlier measurements (unchanged).
@@ -170,19 +199,33 @@ router:
     max_tools: 128
     max_messages: 1000
   session_affinity_ttl_s: 1800   # Stufe 1: routing.session_id haelt eine Sitzung so lange auf ihrem warmen Knoten
+  # idempotency_ttl_s: 600       # a non-streaming request with the header Idempotency-Key (or routing.idempotency_key): its
+  #                              # 200 answer is kept this long in memory, a repeat with the same key gets it again
+  #                              # (X-Skirnir-Idempotent-Replay: 1); 0 = no replay of a finished answer
   cloud:                         # Stufe 5: Cloud-Anbieter sind MODELLE im Katalog (cloud: <anbieter>)
     enabled: true                #   und werden als Stufe in genau die Rollen gelegt, die es duerfen. Kein Opt-in pro Client;
     default_data_class: personal #   ein Client nimmt sich aus per routing.execution: local oder clients.<c>.cloud: false.
     max_cloud_data_class: internal   # Datenklasse ist eine DEKLARATION (routing.data_class, sonst clients.<c>.data_class, sonst
                                  #   default). Cloud nur bis einschließlich dieser Klasse: mit den Vorgaben also nur, wenn der
                                  #   Client 'internal' oder 'public' deklariert (siehe README).
+    # data_classes: [public, internal, personal, secret]   # the classes, lowest first; the highest never leaves the house,
+    #                            #   not even to an institutional provider (ADR-0099)
     credential_scan: block       # Prompts mit erkennbaren Schluesseln/Passwoertern gehen nie in die Cloud
     currency: CHF                # unit of catalogue prices and budgets (ADR-0105), display only: the router never converts
     privacy_check:               # Router 0.13.0 (privacy.py): Inhaltspruefung fuer Clients mit privacy_check: true
       enabled: false             #   (deren Klasse sonst 'personal' ist). Regeln + Klassifikator (decision-embed POST /privacy),
       endpoint: http://127.0.0.1:8082   # fail closed; erlaubt -> Werkzeugergebnisse geschwaerzt, sonst lokal + refusal als Antwort
       terms: []                  #   eigene Begriffe (Namen der Familie, Orte), ganze Woerter
-      # redact_domains / redact_device_classes / redact_names / redact_tools / threshold / refusal: Vorgaben in privacy.py
+      # timeout_s: 2.0           #   classifier call (0.1-10 s); no answer in time keeps the request local (fail closed)
+      # threshold: null          #   probability above which the classifier calls a text personal (0-1); null = its own
+      #                          #   threshold, chosen at training
+      # keywords: true           #   the locale pack's keyword groups (health, finances, credentials, ...) as rules
+      # redact_domains: [person, device_tracker, zone, calendar, todo, lock, alarm_control_panel, camera, image]
+      #                          #   Home Assistant live-context entries of these domains are removed from tool results
+      # redact_device_classes: [motion, occupancy, presence, door, window, opening, garage_door, lock, tamper]
+      # redact_names: []         #   entity names (substring, case-insensitive) removed from tool results
+      # redact_tools: [todo_get_items]   # tools whose whole result is removed
+      # refusal: "..."           #   the answer when the request stays local; absent = the locale pack's sentence
       # Since router 0.42.0 (ADR-0119, ADR-0125); the values below are the defaults and behave exactly as before:
       locale: ch-de              #   patterns, keyword groups, refusal and marker: ch-de (Swiss/German) or en (neutral English)
       redactors: [ha_assist]     #   tool formats redacted, in order: ha_assist (Home Assistant live context), generic_json
@@ -204,6 +247,7 @@ router:
         warn_at_percent: 80
         region: us               # OpenAI ohne EU-Datenresidenz in diesem Tarif
         timeout_s: 120
+        # max_inflight: 8        # concurrent requests to this provider; further ones wait in the router (admission)
       anthropic:                 # enabled: false, bis ein Schluessel vorliegt (API-Konto mit Guthaben,
         kind: anthropic          #   Schluessel als ANTHROPIC_API_KEY in secrets.env)
         enabled: false
@@ -252,14 +296,28 @@ router:
       #     strategy: legacy       # off/manual/auto/hybrid; auto/hybrid need default_project
       #     default_project: example-project
       #     auto_retain: false      # opt-in only with auto; provider output stays unconfirmed
-      #     projects:
-      #       example-project: {read: true, write: false, data_class: personal, allow_cloud: false}
-      #       # allow_private_addresses: true lets private IPv4 addresses pass the filter; only with allow_cloud: false
-      #       # recall_with: [team] reads further readable projects of this client (e.g. a shared scope) in the same recall
+      #     projects:              # every flag below defaults to false
+      #       example-project:
+      #         data_class: personal   # required: one of router.cloud.data_classes
+      #         read: true             # recall from this project
+      #         write: false           # retain into it
+      #         allow_cloud: false     # recalled facts may reach cloud tiers
+      #         allow_private_addresses: false   # true lets private IPv4 addresses pass the content filter; needs allow_cloud: false
+      #         recall_into_tools: false   # true: automatic recall also reaches requests that carry tools (ADR-0059); needs read
+      #         recall_with: [team]    # further readable projects of this client, read in the same recall (at most 4)
+      #       team:
+      #         scope: team            # bound to the shared scope router.memory_scopes.team (same data_class)
+      #         data_class: personal
+      #         read: true
+      #         write: true            # needs the client among the scope's writers
+      #         delete: false          # true: delete what was retained (POST /v1/skirnir/memory/operations/<id>/delete);
+      #                                # read and delete on a shared scope make the client its curator
       # Session-Zugriff wird separat je authentifiziertem Client freigegeben:
       # hermes:
       #   token_sha256: "<sha256 eines starken Tokens>"
       #   session_projects: [personal]   # Standard [] = kein Zugriff; ["*"] = alle eigenen Projekte
+      #   session_handoff_from: [example-client]   # clients whose signed session handoffs it may import
+      #                                  # (POST /v1/skirnir/sessions/import); default [] = only its own
       # IP-only Clients erhalten niemals Session-Zugriff (auch nicht im observe-Modus).
       # Reranking (router.rerank): TEI-Clients senden keinen Header -> feste Quell-IP des Aufrufers als Identitaet.
       # memory-service:
@@ -273,8 +331,17 @@ router:
         roles: ["*"]             #   sha256 des Tokens
         models: true
         requests_per_minute: 120
-        # max_concurrent: 4        # requests in progress at once (default 4, ADR-0063); max_body_mib: 16 (declared or chunked, ADR-0129)
+        # max_concurrent: 4        # requests in progress at once (default 4, ADR-0063)
+        # max_body_mib: 16         # largest request body, declared or chunked; larger -> 413 (default 16, ADR-0129)
+        # max_priority: normal     # cap: its requests never rank above this class (interactive, normal, batch); absent = no cap
+        # cloud: true              # false = opt-out: cloud tiers are skipped for this client
+        # data_class: internal     # its declaration for requests without routing.data_class; absent = router.cloud.default_data_class
+        # privacy_check: false     # true: its undeclared requests may use a cloud tier once the content check lets them
+        #                          # (router.cloud.privacy_check.enabled must be true)
         # cloud_budget_month: 5    # ADR-0135: this client's cloud spend per month over all providers (catalogue currency); 0/absent = no limit
+        # note: "voice assistant"  # free text in the web UI's client list (at most 200 characters)
+        # created: "YYYY-MM-DDTHH:MM:SS"         # the web UI writes it into roles.yaml when it adds a client,
+        # token_rotated: "YYYY-MM-DDTHH:MM:SS"   # and this when it rotates the token; neither is set by hand
       node-red:                  # zwei Wege: llm-config (/v1) hat ein apiKey-Credential -> Bearer;
         token_sha256: "057ba03d6c44104863dc7361fe4578965d1887360f90a0895882e58a6248fc86"         #   node-red-contrib-ollama sendet seinen API-Key NUR mit useCloud (= ollama.com),
         ip: ["192.0.2.20"]      #   kann fuer unseren Host also keinen Header -> Quell-IP nodered-host (TLS, LAN).
@@ -325,6 +392,8 @@ mqtt:
   username: skirnir
   password_env: MQTT_PASSWORD
   password_file: /etc/skirnir-router/secrets.env   # roh gelesen; EnvironmentFile-Parsing von systemd veraendert Sonderzeichen
+  # password: ...          # the password in plain text in this file: used only when neither password_file nor the
+  #                        # environment variable password_env (default MQTT_PASSWORD) has one; prefer those
   base_topic: skirnir-router
   discovery_prefix: homeassistant
   interval_s: 10
@@ -344,6 +413,8 @@ modes:
     game_min_gpu_gib: 2.0            # Agent >= 0.19.0: ... und das Spiel selbst so viel Grafikspeicher braucht (eigen + geteilt)
     game_min_gpu_pct: 10             # ... oder eine GPU-Engine so stark auslastet (oder Speicherdruck); ohne Meldung jedes Spiel
   busy_exit:
+    # gpu_util_pct: 20               # hysteresis: once busy, a node stays busy while its GPU load is above this and foreign
+    #                                # VRAM is in use (at most busy_enter.gpu_util_pct)
     game_quiet_s: 60                 # nach Spielende so lange busy bleiben (Spielneustart/Ladebildschirm ueberbruecken)
     below_for_s: 15              # so lange muss Ruhe herrschen, bis der Knoten wieder free ist.
                                   # Das ist die eigentliche Wartezeit nach dem Spielen - NICHT die Abtastrate
@@ -360,6 +431,8 @@ modes:
     free: -1
     busy: 5m
   unload_on_busy: true
+  # unload_on_busy_interval_s: 30 # safety net: a busy node is checked at most this often for models left loaded (e.g. by a
+  #                               # request that started before busy) and they are unloaded
   vram_settle_s: 8                # Nachlauf nach einem Unload: /api/ps meldet sofort 0, nvidia-smi zieht erst
                                   # nach - ohne das erscheint der freiwerdende Speicher als 'fremdes VRAM'
   fit_overhead_gib: 0.8
@@ -454,6 +527,24 @@ models:
   granite4.2:8b:        # 6.22 @8k, 10.02 @32k -> wächst deutlich
     weights_gib: 4.95
     kv_gib_per_1k: 0.158
+  # A measurement (web UI catalogue, POST /admin/measure, docs/reference.md) writes an entry like this into roles.yaml;
+  # the fields from source to partial_offload are its record, shown so that such an entry reads clearly, not typed by hand.
+  # example-model:14b:
+  #   weights_gib: 9.1
+  #   kv_gib_per_1k: 0.16
+  #   source: measured (nvidia-smi)   # free text in the catalogue; "estimated" for a guess from the file size
+  #   note: ""                        # free text in the catalogue
+  #   measured_at: "YYYY-MM-DD HH:MM"
+  #   measured_on: gpu-node-a         # the node that measured
+  #   real: true                      # weights and KV are the card's real use (nvidia-smi): no fit_overhead_gib on top
+  #   vram_real_gib: {"8192": 10.4, "32768": 14.3}   # real use per measured context, GiB
+  #   vram_ps_gib: {"8192": 9.9, "32768": 13.8}      # what Ollama's /api/ps reported per context, GiB
+  #   # a node without nvidia-smi values gives these instead of real, vram_real_gib and vram_ps_gib:
+  #   # vram_gib_8k: 9.9
+  #   # vram_gib_32k: 13.8
+  #   partial_offload: [32768]        # contexts at which part of the model spilled into system RAM
+  #   max_parallel: 1                 # set by hand, kept across measurements: concurrent requests per node for this model
+  #                                   # (a model Ollama cannot run twice at once); absent or 0 = no limit
   # OpenAI-kompatibler Knoten (Agent tunnel.upstream_api: openai, z. B. Strata): Name wie in /v1/models gemeldet,
   # weights_gib = Grafikspeicher des Servers (zaehlt als Agent-Kind, nicht doppelt), Faehigkeiten von Hand (kein /api/show).
   # big-moe-q2:
@@ -506,6 +597,21 @@ nodes: {}   # Knoten kommen ueber die Registrierung (Agent-Schluessel, Freigabe 
             #   pc-proxy: { ollama: "https://192.0.2.60:11443", proxy_token_env: SKIRNIR_PC_PROXY_TOKEN }
             # The variable (capitals, ending in _PROXY_TOKEN, one per node; render-env.sh EXTRA_SECRET_KEYS) holds router.token of
             # that agent's configuration; unset = the router does not reach the node; without the key: heartbeat_token.
+# Every key of a static entry (a registered node of that name takes it as its base; its agent's facts and the UI policy
+# override it):
+#   pc-static:
+#     ollama: http://192.0.2.50:11434   # a node without agent: its Ollama URL; absent = reached through its agent's tunnel
+#     vram_total_gib: 24              # the card's memory when no agent reports it (default 0)
+#     gpu: "Example GPU 24 GB"        # name of the card, shown in the UI
+#     weight: 1                       # score weight among the candidates of a tier (default 1)
+#     max_inflight: 2                 # admission limit on this node; absent = modes.admission.max_inflight_default
+#     foreign_vram_baseline_gib: 0    # desktop VRAM that does not count as foreign (busy detection); a lower learned value wins
+#     wol: true                       # may be woken on demand (default false); waker says how
+#     waker: wol                      # wol (magic packet, default) or a name from router.wakers
+#     mac: "00:00:5e:00:53:01"        # for wol when no agent reports it
+#     ollama_tls_fingerprint: "<SHA-256 of the certificate, 64 hex digits>"   # pins an https:// node's certificate;
+#                                     # absent = the fingerprint its agent reports in the heartbeat
+#     ollama_tls_cert: /etc/skirnir-router/certs/node.pem   # or pin the certificate file itself (wins over the fingerprint)
 # Rollen = stabile Modellnamen für HA. busy_ok = darf auf einem Knoten im Spielmodus laufen.
 # granite4.2:8b statt gpt-oss:20b als Kleinmodell: kann HA-"structure" (gpt-oss antwortet darauf HTTP 500) und ist kleiner.
 roles:
@@ -518,13 +624,26 @@ roles:
       - { model: granite4.2:8b,   num_ctx: 16384, busy_ok: true }
   gross:
     exposed_as: "gross:latest"
+    # latency_first: false  # true/false overrides modes.warm_first for this role; absent = the global setting
+    # Candidates measured with real traffic (docs/configuration.md); num_ctx absent = the context of the first tier,
+    # busy_ok as in tiers. A canary tries this share of requests (percent, 0-100, default 0) on the candidate first, even cold.
+    # canary: { model: qwen3-coder:30b, num_ctx: 32768, percent: 5, busy_ok: false }
+    # A shadow runs this share again after the answer, on the candidate on a free node; the client sees nothing of it.
+    # shadow: { model: granite4.2:8b, num_ctx: 32768, percent: 10, busy_ok: true }
     tiers:
       - { model: qwen3.6:35b-a3b, num_ctx: 65536 }
       - { model: qwen3.6:35b-a3b, num_ctx: 32768 }
   assist:
     exposed_as: "assist:latest"
     priority: interactive   # Sprachassistent: wird beim Warten auf einen Platz vor normal/batch zugelassen (Stufe 3)
-    # options: { temperature: 0 }   # Sampling-Vorgaben fuer die lokalen Stufen, wenn der Client keine schickt (ADR-0093)
+    # options:                      # Sampling-Vorgaben fuer die lokalen Stufen, wenn der Client keine schickt (ADR-0093);
+    #   temperature: 0              #   each absent = what the client sends, else the model's own default. Ranges:
+    #   top_p: 0.9                  #   0-1
+    #   top_k: 40                   #   1-1000
+    #   min_p: 0.05                 #   0-1
+    #   presence_penalty: 0         #   -2 to 2
+    #   frequency_penalty: 0        #   -2 to 2
+    #   repeat_penalty: 1.1         #   0-2 (temperature 0-2)
     # system_append:                # Text je Modell, nur wenn genau dieses Modell antwortet, an die Systemnachricht (ADR-0094)
     #   granite4.2:8b: "Antworte in hoechstens zwei Saetzen."
     tiers:
@@ -572,3 +691,12 @@ decision_engine:                 # Decision Engine (design/decision-engine.md): 
   # observe_blocked: true          # observation mode: classify a waiting request in the background, nothing changes
   # observe_light: [standard, assist]   # classes for which a free lower tier might do; absent = [standard, assist] (those
   #                                #   of them among options), [] = none
+  # observe_all: false             # classify every /api/chat and /api/generate request in the background and append one
+  #                                #   line per request (class, duration, tokens; no content) to observe_path
+  # observe_path: /var/lib/skirnir-router/requests.jsonl   # default: requests.jsonl in router.state_dir; rotates at 20 MB
+  # jevlike: { endpoint: http://127.0.0.1:8081, model: skirnir-router-tiny, timeout_s: 2 }   # engine jevlike
+  #                                #   (decision-jevlike/); endpoint required when jevlike is in chain, timeout_s default 2
+  # rules: { code: [python, sql], assist: [timer, light] }   # keywords per option for the engine rules; absent = the
+  #                                #   built-in lists (decision/rules.py), a given mapping replaces them
+  # calibration_path: /etc/skirnir-router/calibration.json   # temperature per engine from decision-eval/run_eval.py, which
+  #                                #   rescales its probabilities; absent = uncalibrated
