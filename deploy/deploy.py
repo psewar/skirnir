@@ -248,13 +248,15 @@ def _venv_bundle():
     return base64.b64encode(buf.getvalue()).decode() + "\n"
 
 
-def _venv_command():
-    """Shell command (in CT) that creates or updates /opt/skirnir-router/venv and ends with 'venv ok <asyncpg-version>'.
-    Reads _venv_bundle() on stdin. Packages the distribution lacks come only from requirements-lock.txt with hashes."""
-    venv = "/opt/skirnir-router/venv"
+def _venv_command(venv="/opt/skirnir-router/venv"):
+    """Shell command (in CT) that creates or updates the router's venv and ends with 'venv ok <asyncpg-version>'.
+    Reads _venv_bundle() on stdin. Packages the distribution lacks come only from requirements-lock.txt with hashes.
+    A venv whose Python has no package folder in it was made by another Python version (a distribution upgrade) and is
+    created again, as in router/install.sh (ADR-0214)."""
+    ready = "import os, sys, sysconfig; sys.exit(not os.path.isdir(sysconfig.get_path(\"purelib\")))"
     # Refresh package lists only when installation is actually needed (stale lists point to remote .deb versions)
     return ("set -e; dpkg -s python3-venv >/dev/null 2>&1 || { apt-get update -q >/dev/null && apt-get install -y -q python3-venv >/dev/null; }; "
-            f"[ -x {venv}/bin/python ] || python3 -m venv --system-site-packages {venv}; "
+            f"{venv}/bin/python -I -c '{ready}' 2>/dev/null || python3 -m venv --clear --system-site-packages {venv}; "
             "D=$(mktemp -d); trap 'rm -rf $D' EXIT; base64 -d | tar -x -C $D; "
             f"{venv}/bin/python $D/pydeps.py plan --requirements $D/requirements-session.txt --lock $D/requirements-lock.txt > $D/plan.txt; "
             f"if [ -s $D/plan.txt ]; then {venv}/bin/python -m pip install -q --disable-pip-version-check --require-hashes --no-deps -r $D/plan.txt; fi; "

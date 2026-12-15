@@ -47,6 +47,12 @@ Home Assistant: the MQTT library (`python3-paho-mqtt`, `paho-mqtt` from the lock
 while `config.yaml` names an MQTT broker (`mqtt.host`); without the option it is installed as before (ADR-0104).
 `--root DIR`, `--no-venv` and `--os-release FILE` are for packaging and tests (`--help` lists them).
 
+**After a distribution upgrade** (for example Debian 12 to 13) run `install.sh` again, then restart the router. The upgrade
+brings a new Python version, and the venv's packages belong to the old one: until then the router lacks what pip had
+installed there, such as `asyncpg` for a PostgreSQL session store. The script recognises such a venv and creates it again;
+`--check` reports it as `Outdated venv` ([ADR-0214](adr/0214-the-router-install-creates-a-venv-of-another-python-version-again.md)).
+With a manual installation, delete `/opt/skirnir-router/venv` and create it again as described there.
+
 ## First configuration
 
 Easiest ([ADR-0067](adr/0067-guided-first-configuration.md)):

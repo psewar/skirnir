@@ -2,26 +2,51 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "d06a78b999f53d877e16091d32cf7e69a10c603c",
- "change_digest": "847013f793ef79e1351ccfa5667d0d7c17a2a2380c059abbb65534485a741e7b",
+ "base_sha": "36a91106cb6ba7fa6fb0a21c27e9a570e3338dce",
+ "change_digest": "dcaa5066fee47b49c3ab6b774ea1c9719369a52400a77e229e01997fd3b2c2de",
  "reviewed_paths": [
   "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "deploy/deploy.py",
+  "design/post-quantum-cryptography.md",
+  "docs/adr/0214-the-router-install-creates-a-venv-of-another-python-version-again.md",
+  "docs/adr/README.md",
+  "docs/install-router.de.md",
+  "docs/install-router.md",
+  "docs/security/reviews/current.json",
+  "router/install.sh",
+  "router/skirnir_router/common.py",
+  "test/selftest_install.py"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.76.0 / agent 0.46.0 (tag v0.82.0): the changelog row v0.82.0 takes the table's link form, and the row v0.81.0 (router 0.75.0, agent 0.45.0) becomes 'included in v0.82.0, not released on its own', the form the table already uses for v0.79.1. These were the only two unreleased rows. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The changed lines name only the public release URL of this repository.",
+ "risk_ids": [
+  "TM-16",
+  "TM-14"
+ ],
+ "boundaries": [
+  "B8",
+  "B9"
+ ],
+ "summary": "Router 0.76.1 (ADR-0214, proposed): router/install.sh and deploy/deploy.py create /opt/skirnir-router/venv again when another Python version made it, as after an in-place Debian 12 to 13 upgrade. Traced: (1) the state test. Both tools run the venv's own Python as root and ask whether sysconfig's purelib folder exists. They already ran that interpreter as root before (pydeps.py, pip), and the folder is root's: the unit has ReadOnlyPaths=/opt/skirnir-router and the router runs as its own account, so a compromised router cannot plant a venv or a link there. The test runs with -I, so it imports nothing from the current folder, PYTHONPATH or the user site; this was added during this review, because `python -c` puts the current folder first on sys.path. (2) `python3 -m venv --clear` deletes only the contents of the fixed path <prefix>/venv, and only when the test fails or the venv is missing. A venv of the running Python is kept, so a normal upgrade run does not change. (3) The supply chain does not change (TM-16): after the venv is made, pydeps.py plans and pip installs as on a first install, only from requirements-lock.txt with --require-hashes --no-deps. The venv's pip comes from the distribution's ensurepip wheel as before. (4) deploy.py's command stays one fixed string; the new parameter venv is passed only by the self-test and takes no outside input. A failure still aborts before any router file is replaced. (5) install.sh --check now also runs the venv's Python and prints the version line of pyvenv.cfg, a root-owned file; it changes nothing. (6) No endpoint, authentication, protocol, configuration, unit, workflow or dependency changes; the router's running code changes only in VERSION.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/check_public_changes.py",
+   "command": "in-place upgrade debian:bookworm to trixie in a throwaway container: install.sh, full-upgrade, deploy.py's venv command, install.sh --check, install.sh twice",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "with origin/main both tools refuse (rc 1 and 2, misleading packaging hint) and --check reports nothing. With the change both succeed (Python 3.11.2 to 3.13.5, asyncpg 0.32.0 from the lock, old lib folder gone), --check reports the outdated venv, and a further run keeps the venv."
   },
   {
-   "command": "python tools/check_neutral.py",
+   "command": "python test/selftest_install.py",
    "result": "passed",
-   "evidence": "files and branch commits, with the private site term lists; run after committing."
+   "evidence": "8 tests pass as an unprivileged user on Linux with Python 3.15 and the locked packages; with origin/main's install.sh and deploy.py the 3 new tests fail. On Windows the Linux tests are skipped."
+  },
+  {
+   "command": "full local run of every workflow command and the end-to-end suite (test/run_tests.py)",
+   "result": "passed",
+   "evidence": "132 workflow commands: restore_coverage.py and trusted_gate.py fail locally because they need GitHub environment variables; selftest_update_signature.py failed only because the local runner passed the step's trailing comment as arguments, and passes when run as CI does. Chained checks and the SQLite store integrations exit 0. End-to-end suite: 346 PASS, 0 failures."
+  },
+  {
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
+   "result": "passed",
+   "evidence": "run after staging this record and after committing; files, commits and the PR text."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -30,6 +55,9 @@
   }
  ],
  "limitations": [
-  "Scope is the first cell of two rows of CHANGELOG.md; nothing else was reviewed for this change. The content of v0.81.0 and v0.82.0 was reviewed in PR 292 and PR 293."
+  "Only the Debian 12 to 13 upgrade was run for real; an Ubuntu release upgrade changes python3 the same way but was not tested.",
+  "The container has no systemd (systemctl was a stub) and no live configuration or PostgreSQL server; the driver's import was checked, not a connection.",
+  "Packages an operator installed into the venv by hand are not carried over (ADR-0214).",
+  "test/unit_hardening_check.sh was not run: the unit does not change."
  ]
 }

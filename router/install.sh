@@ -10,6 +10,8 @@
 # --without-mqtt: no MQTT library (python3-paho-mqtt / paho-mqtt) for a router without Home Assistant (ADR-0104); refused
 # while the configuration names an MQTT broker (mqtt.host). Without the option the library is installed, as before.
 #
+# A venv made by another Python version (a distribution upgrade changes python3) is created again (ADR-0214).
+#
 # Checks before changing anything: root, Debian/Ubuntu, Python >= 3.11, a complete source folder. Missing packages are
 # installed with apt (or reported with --check). The program files are replaced, the configuration is never touched:
 # without one, the next step is `router.py --init`; with one, it is checked like the service will read it (--check
@@ -54,6 +56,17 @@ DEST="$ROOT$PREFIX"
 CONF="$ROOT$CONFIG_DIR"
 UNITS="$ROOT/etc/systemd/system"
 VENV="$DEST/venv"
+
+# missing | ready | outdated. A venv keeps pip and its packages in lib/pythonX.Y of the Python that made it, while its
+# bin/python follows the system's python3. After a distribution upgrade (Debian 12 -> 13) it runs the new Python and sees
+# none of them (ADR-0214). Ready = its Python runs and has its package folder; deploy/deploy.py asks the same. -I: as root,
+# import nothing from the current folder.
+venv_state() {
+  if [ ! -e "$VENV" ]; then echo missing
+  elif "$VENV/bin/python" -I -c 'import os, sys, sysconfig; sys.exit(not os.path.isdir(sysconfig.get_path("purelib")))' 2>/dev/null; then echo ready
+  else echo outdated; fi
+}
+venv_made_by() { sed -n 's/^version *= */Python /p' "$VENV/pyvenv.cfg" 2>/dev/null | grep . || echo "an unknown Python"; }
 
 # --- checks before any change ---------------------------------------------------------------------------------
 if [ -z "$ROOT" ] && [ "$(id -u)" -ne 0 ]; then
@@ -114,6 +127,8 @@ fi
 if [ "$CHECK_ONLY" -eq 1 ]; then
   [ -f "$DEST/router.py" ] && echo "Installed: $DEST ($(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DEST/skirnir_router/common.py"))" \
     || echo "Not installed yet: $DEST"
+  [ "$NO_VENV" -eq 0 ] && [ "$(venv_state)" = outdated ] \
+    && echo "Outdated venv: $VENV was made by $(venv_made_by), python3 is $(python3 -V 2>&1) (created again by a normal run)"
   [ -f "$CONF/config.yaml" ] && echo "Configuration: $CONF/config.yaml" || echo "No configuration yet: $CONF/config.yaml"
   echo "STATE: checked"
   exit 0
@@ -153,7 +168,9 @@ echo "Program files: $DEST (version $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$DEST
 # --- venv -------------------------------------------------------------------------------------------------------
 PY=python3
 if [ "$NO_VENV" -eq 0 ]; then
-  [ -x "$VENV/bin/python" ] || python3 -m venv --system-site-packages "$VENV" || refuse "python3 -m venv failed"
+  VENV_STATE="$(venv_state)"
+  [ "$VENV_STATE" = outdated ] && echo "Creating $VENV again: made by $(venv_made_by), python3 is $(python3 -V 2>&1)"
+  [ "$VENV_STATE" = ready ] || python3 -m venv --clear --system-site-packages "$VENV" || refuse "python3 -m venv failed"
   # Only what the distribution lacks, and only from the hash-locked file (ADR-0074): pydeps.py plans, pip checks hashes.
   PLAN="$(mktemp)" || refuse "cannot create a temporary file"
   "$VENV/bin/python" "$DEST/skirnir_router/pydeps.py" plan --requirements "$DEST/requirements-session.txt" \
