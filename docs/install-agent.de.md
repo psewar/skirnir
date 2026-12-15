@@ -57,6 +57,24 @@ Update-Schlüssel zu ergänzen und ein altes `NT SERVICE`-Konto auf LocalSystem 
 Identität und Logs bleiben. Das Windows-setup fragt nicht nach einer CA: Für eine private CA `ca_file` unter `router:` in der
 Konfiguration ergänzen ([unten](#dem-router-zertifikat-vertrauen)).
 
+### Wenn Windows die Datei blockiert
+
+Die Release-Binary ist nicht Authenticode-signiert ([ADR-0179](adr/0179-the-windows-agent-binary-stays-unsigned-for-now.md)).
+Smart App Control blockiert eine unsignierte Datei, solange Microsofts Cloud-Dienst kein Urteil über sie hat, am ehesten kurz
+nach einem Release. Eine Ausnahme für eine einzelne App gibt es nicht.
+
+- **Update eines laufenden Knotens:** Zunächst ist nichts zu tun. Der alte Agent läuft weiter, der Knoten meldet das Update als
+  `failed` mit der Art `app_control`, und mit automatischen Updates versucht es der Router alle 30 Minuten erneut. Ohne sie das
+  Update in der Web-UI noch einmal starten.
+- **Erste Installation:** Später noch einmal versuchen. Die Herkunft der Datei lässt sich inzwischen prüfen:
+  `gh attestation verify skirnir-agent-<version>-windows-amd64.exe --repo psewar/skirnir`.
+- **Bleibt sie blockiert:** Für ein früheres Release gibt es vielleicht schon ein Urteil. Auf verwalteten Geräten kann eine
+  App-Control-Richtlinie den Hash der Datei zulassen. Mit einem Code-Signing-Zertifikat einer CA aus dem Microsoft Trusted Root
+  Program lässt sich die eigene Kopie signieren (`agent/sign.ps1`), und zwar vor dem Update-Manifest, weil das Manifest den
+  Hash der Datei nennt.
+
+Smart App Control auszuschalten hilft auch, nimmt aber jedem Programm auf dem Rechner diesen Schutz.
+
 ### Windows-Sonderfälle
 
 `agent/Install-Service.ps1` bleibt nur für Sonderfälle: alte geplante Aufgaben entfernen, die den Agenten betrieben, und die
