@@ -367,6 +367,21 @@ writes `manifest.json` and the release-named binaries (default `<dist>/publish`)
 on the router. Rollout, rotation (`next`, `use-next`) and a lost key (`replace-lost "<reason>"`):
 [operations.md](operations.md#agent-updates-and-rollout).
 
+**Hybrid signature (post-quantum, agent 0.46.0).** Once the operator has an ML-DSA-65 key (`agent_keys.py create
+--mldsa`), a node can require that every release also carries a valid ML-DSA-65 signature
+([ADR-0213](adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)):
+
+```yaml
+update:
+  public_key: <base64 Ed25519>
+  mldsa_public_keys: [<base64 ML-DSA-65, the line `agent_keys.py state` prints>]
+```
+
+The node then refuses a release with the Ed25519 signature alone and keeps its binary. `check-config` refuses a key that
+is no ML-DSA-65 public key (with its position) and `mldsa_public_keys` without `public_key`. Without the setting nothing
+changes. `Set-UpdateKey.cmd` does not handle ML-DSA keys yet: on Windows, edit the configuration file, run
+`skirnir-agent check-config`, then restart the service.
+
 ## Agent commands
 
 | Command | What it does |

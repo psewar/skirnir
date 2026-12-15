@@ -7,7 +7,9 @@
 > [ADR-0209](../docs/adr/0209-the-key-exchange-of-the-runtime-and-of-each-tunnel-is-reported-as-a-fact.md) (reporting it),
 > [ADR-0210](../docs/adr/0210-certificates-node-identities-and-pins-stay-classical-for-now.md) (authentication stays
 > classical for now),
-> [ADR-0211](../docs/adr/0211-symmetric-primitives-hashes-and-hmacs-stay-as-they-are.md) (symmetric parts stay).
+> [ADR-0211](../docs/adr/0211-symmetric-primitives-hashes-and-hmacs-stay-as-they-are.md) (symmetric parts stay),
+> [ADR-0213](../docs/adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md) (hybrid agent-update
+> signature).
 > Operator guide: [install-router](../docs/install-router.md#post-quantum-key-exchange),
 > [install-agent](../docs/install-agent.md#post-quantum-key-exchange). Code: `router/skirnir_router/tls_policy.py`,
 > `agent/routertls.go`.
@@ -55,7 +57,7 @@ Each entry was confirmed in the code. "Hybrid by default" means: the library's d
 | # | What | Code | Algorithm | Status |
 |---|---|---|---|---|
 | S1 | Router's TLS certificate, verified by agents, browsers and clients | `control_tls`, agents' `router.ca_file` | RSA or ECDSA (public or private CA) | classical (ADR-0210) |
-| S2 | Agent update manifest, signed by the operator, verified by the agent (and checked by the router) | `deploy/agent_keys.py`, `agentupdate.py`, `updater.go` | Ed25519, several trusted keys (ADR-0020, ADR-0054, ADR-0058) | long-lived trust anchor that controls code on every node: next step, decided in its own pull request |
+| S2 | Agent update manifest, signed by the operator, verified by the agent (and checked by the router) | `deploy/agent_keys.py`, `agentupdate.py`, `updater.go` | Ed25519, several trusted keys (ADR-0020, ADR-0054, ADR-0058); optionally hybrid with ML-DSA-65 | hybrid once a node lists an ML-DSA key (`update.mldsa_public_keys`, agent 0.46.0, ADR-0213); Ed25519 alone otherwise |
 | S3 | Agent identity, login signature over the router's nonce, node fingerprint | `identity.go`, `registry.py` | Ed25519, SHA-256 fingerprint | classical (ADR-0210) |
 | S4 | Agent TLS proxy certificate, pinned by the router | `proxy.go`, `nodes.py` | self-signed ECDSA P-256, SHA-256 pin | classical (ADR-0210) |
 | S5 | Windows agent binary, release provenance | ADR-0179, `release-provenance.yml` | Authenticode (RSA), Sigstore (ECDSA) | third-party services; classical (ADR-0210) |
@@ -130,11 +132,26 @@ the libraries negotiate. A peer with ML-KEM gets X25519MLKEM768, every other pee
 * Per node: the agent's `tunnel_key_exchange` fact (agent 0.45.0) in `/admin/state` and, for a group without ML-KEM,
   the node finding `tunnel_key_exchange_classical` (medium) in the node view and the log.
 
+## Hybrid agent-update signature (S2)
+
+The update trust anchor sits in every node's configuration and is slow to replace, and a forged update runs code on
+every node, so it is the first signature to move ([ADR-0213](../docs/adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)).
+
+* **Signer** (`deploy/agent_keys.py`, `deploy.py --agent`): an optional ML-DSA-65 key next to the Ed25519 key, the
+  same lifecycle with `--mldsa`. Once it exists, every release carries `signature_mldsa65` over the same canonical
+  manifest bytes (pure ML-DSA, empty context). Needs `cryptography` 48 or newer; the tool refuses to sign otherwise.
+* **Agent** (`updater.go`, agent 0.46.0): with `update.mldsa_public_keys` it verifies the Ed25519 signature first, then
+  the ML-DSA-65 one with Go's `crypto/mldsa`, before it reads the manifest; either half alone is refused. It reports
+  what it requires as the fact `update_signatures`.
+* **Router** (`agentupdate.py`, router 0.76.0): checks only the form of `signature_mldsa65` (Debian 13's
+  `cryptography` has no ML-DSA), passes it on, and refuses to send a release without it to a node that requires it.
+* **Interoperability**: `agent/testdata/mldsa65-vector.json`, signed by Python's `cryptography`, verifies in Go
+  (`updater_mldsa_test.go`) and in Python (`selftest_update_signature.py`).
+
 ## Next steps and open points
 
-* **Agent update signature (S2)**: a hybrid signature (Ed25519 and ML-DSA, both required once a node trusts an ML-DSA
-  key) is the next step: its trust anchor sits in every node's configuration and is slow to replace, and a forged
-  update runs code on every node. Decided and implemented in its own pull request.
+* **Agent update signature (S2)**: hybrid on nodes that list an ML-DSA key (ADR-0213). `agent/Set-UpdateKey.ps1`
+  does not set ML-DSA keys yet; on Windows the key goes into the configuration file by hand.
 * **Routers on OpenSSL 3.0** (Debian 12, Ubuntu 24.04 LTS) stay classical until their host moves to a release with
   OpenSSL 3.5 or the router moves to the router image; the posture report names it on every start.
 * **`hybrid_required` on the systemd install** needs Python 3.15; Debian 13 ships 3.13. The router image has it.

@@ -91,6 +91,10 @@ für einen einfachen `ws://`-Tunnel und `rsa` für einen RSA-Schlüsselaustausch
 Knoten (eine neue Anmeldung ersetzt ihn) und meldet eine Gruppe ohne ML-KEM als Knotenbefund
 `tunnel_key_exchange_classical`; einen Wert, der kein plausibler Name ist, übergeht er, und ein fehlendes Feld behauptet
 nichts.
+`update_signatures` (Agent 0.46.0, ADR-0213) nennt die Signaturen, die der Agent auf einem Agent-Update-Manifest
+verlangt: `["ed25519"]` oder `["ed25519", "mldsa65"]`, wenn seine Konfiguration die hybride Signatur verlangt. Der Router
+schickt einem solchen Knoten keinen `update`-Auftrag, dessen Manifest `signature_mldsa65` fehlt; fehlt das Feld (Updates
+aus, ältere Agenten), gilt nur Ed25519.
 
 ## Rahmen
 
@@ -224,7 +228,7 @@ Nach der Anmeldung kann der Router diese Text-Nachrichten jederzeit schicken; un
 |---|---|---|
 | `status` | [status](protocol/status.schema.json) | Freigabe oder Sperre einer verbundenen Identität |
 | `config` | [status](protocol/status.schema.json) | das Konfigurationspaket des Knotens hat sich geändert |
-| `update` | [control-update](protocol/control-update.schema.json) | Agent-Update; der Agent vertraut nur der Signatur des Betreibers über das Manifest ([ADR-0020](adr/0020-signed-agent-updates-through-the-router.md)) |
+| `update` | [control-update](protocol/control-update.schema.json) | Agent-Update; der Agent vertraut nur der Signatur des Betreibers über das Manifest ([ADR-0020](adr/0020-signed-agent-updates-through-the-router.md)); mit `signature_mldsa65` auch der Post-Quanten-Hälfte einer hybriden Signatur, die ein Agent mit ML-DSA-Schlüsseln verlangt ([ADR-0213](adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)) |
 | `ollama-update` | [control-ollama-update](protocol/control-ollama-update.schema.json) | Ollama-Update für Knoten mit `ollama_managed`; der Router wählt die Version, der Agent die Quelle ([ADR-0021](adr/0021-ollama-as-agent-child-updated-through-the-router.md)) |
 | `ollama-swap` | [control-ollama-swap](protocol/control-ollama-swap.schema.json) | Freigabe eines geladenen Ollama-Updates auf einem leeren Knoten (`ollama_swap_gate`) |
 | `upstream-hold`, `upstream-release` | [control-upstream](protocol/control-upstream.schema.json) | OpenAI-kompatiblen Upstream anhalten oder starten (`upstream_release`) |

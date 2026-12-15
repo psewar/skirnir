@@ -200,6 +200,8 @@ type ctlMsg struct {
 	Token     string `json:"token,omitempty"`
 	Manifest  string `json:"manifest,omitempty"`
 	Signature string `json:"signature,omitempty"`
+	// SignatureMLDSA65 (0.46.0, ADR-0213): the post-quantum half of the hybrid update signature, standard base64
+	SignatureMLDSA65 string `json:"signature_mldsa65,omitempty"`
 }
 
 func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
@@ -321,7 +323,8 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 func (t *Tunnel) applyStatus(m ctlMsg) {
 	if m.T == "update" {
 		if t.onUpdate != nil {
-			t.onUpdate(UpdateOrder{Version: m.Version, File: m.File, URL: m.URL, Sha256: m.Sha256, Size: m.Size, Token: m.Token, Manifest: m.Manifest, Signature: m.Signature})
+			t.onUpdate(UpdateOrder{Version: m.Version, File: m.File, URL: m.URL, Sha256: m.Sha256, Size: m.Size, Token: m.Token, Manifest: m.Manifest,
+				Signature: m.Signature, SignatureMLDSA65: m.SignatureMLDSA65})
 		}
 		return
 	}

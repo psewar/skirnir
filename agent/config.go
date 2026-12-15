@@ -543,6 +543,14 @@ func (c *Config) validate() error {
 	if _, err := routerTLSConfig(c.Router.CAFile, c.Router.KeyExchange); err != nil {
 		return err
 	}
+	// ADR-0213: the ML-DSA keys are the second half of a hybrid signature; check them at load, not at the first order
+	if _, err := c.Update.trustedMLDSAKeys(); err != nil {
+		return err
+	}
+	if len(c.Update.MLDSAPublicKeys) > 0 && c.Update.PublicKey == "" && len(c.Update.PublicKeys) == 0 {
+		return fmt.Errorf("update.mldsa_public_keys is set but update.public_key is not: the update signature is hybrid " +
+			"(Ed25519 and ML-DSA-65), and the agent would refuse every order")
+	}
 	if c.Router.KeyExchange == keyExchangeRequired && c.Router.plainHTTP() { // ADR-0208: nothing to require over ws://
 		return fmt.Errorf("router.key_exchange: hybrid_required needs an https:// router.url; over http:// (router.allow_plain_http) " +
 			"the tunnel has no key exchange at all")

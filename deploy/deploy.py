@@ -212,7 +212,9 @@ def deploy_agent(c, dist_dir=None):
     for f in files:
         f["name"] = f["name"].replace("{v}", version)
     key, pub = agent_signing_key()
-    signed = agent_keys.signed_manifest(key, version, [{k: v for k, v in f.items() if k != "_src"} for f in files])
+    # ADR-0213: with an ML-DSA-65 key in the ops folder the manifest carries the hybrid signature (checked in main())
+    signed = agent_keys.signed_manifest(key, version, [{k: v for k, v in f.items() if k != "_src"} for f in files],
+                                        agent_keys.load_mldsa_signing_key(ops_env.ops_dir()))
     mpath = os.path.join(dist_dir, "manifest.json")
     with open(mpath, "w", encoding="utf-8") as fh:
         json.dump(signed, fh, indent=1, ensure_ascii=False)

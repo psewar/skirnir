@@ -52,6 +52,10 @@ type Facts struct {
 	// group (X25519MLKEM768, X25519, CurveP384, ...), "none" without TLS (routertls.go keyExchangeOf). Set per session
 	// after the handshake; the router reports a group without ML-KEM as tunnel_key_exchange_classical.
 	TunnelKeyExchange string `json:"tunnel_key_exchange,omitempty"`
+	// UpdateSignatures (0.46.0, ADR-0213): the signatures this agent requires on an update manifest, ["ed25519"] or, with
+	// update.mldsa_public_keys, ["ed25519", "mldsa65"]. Left out with updates switched off. The router refuses to send an
+	// order whose manifest lacks one, instead of learning it from the agent's refusal.
+	UpdateSignatures []string `json:"update_signatures,omitempty"`
 }
 
 func collectFacts(ctx context.Context, routerURL, upstream, api string, gpu *GPU) Facts {

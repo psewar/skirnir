@@ -12,7 +12,8 @@
     "size": {"type": "integer", "minimum": 0, "description": "Size of the binary in bytes (0 when the manifest has none).", "x-since-agent": "0.8.0"},
     "token": {"type": "string", "description": "Bearer token for url, bound to this identity and file, valid 15 minutes. A secret: agents must not log it.", "x-since-agent": "0.8.0"},
     "manifest": {"type": "string", "description": "The signed release manifest, exactly the signed bytes (compact JSON).", "x-since-agent": "0.8.0"},
-    "signature": {"type": "string", "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "description": "Ed25519 signature of the operator over manifest, standard base64.", "x-since-agent": "0.8.0"}
+    "signature": {"type": "string", "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "description": "Ed25519 signature of the operator over manifest, standard base64.", "x-since-agent": "0.8.0"},
+    "signature_mldsa65": {"type": "string", "pattern": "^[A-Za-z0-9+/]{4412}$", "description": "ML-DSA-65 signature (FIPS 204, pure ML-DSA with an empty context) of the operator over the same manifest bytes, standard base64 of 3309 bytes: the post-quantum half of the hybrid update signature (ADR-0213). Present when the release was signed with an ML-DSA key. An agent with update.mldsa_public_keys requires it in addition to signature and verifies it under one of those keys; other agents ignore it.", "x-since-agent": "0.46.0"}
   },
   "required": ["t", "version", "file", "url", "sha256", "size", "token", "manifest", "signature"],
   "additionalProperties": true,

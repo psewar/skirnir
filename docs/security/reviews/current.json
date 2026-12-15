@@ -2,53 +2,97 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "ca6935cb3b582c561e4f712d644d42d44e59e5b2",
- "change_digest": "18158a01f4443da8979e84550067c831a369948d0666f4428b523ef22a0c211f",
+ "base_sha": "f28180465f72b8b43118567b144fe47634b2f600",
+ "change_digest": "35e303ee22a4c048791c0fe6c5081e34737435397b496a2b16dbb0b0309308dc",
  "reviewed_paths": [
-  "AGENTS.md",
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
+  "agent/app.go",
   "agent/config.example.yaml",
-  "agent/config_example_defaults_test.go",
-  "agent/config_example_test.go",
-  "docs/adr/0212-the-agents-example-configuration-shows-each-switchs-default.md",
+  "agent/config.go",
+  "agent/facts.go",
+  "agent/testdata/mldsa65-vector.json",
+  "agent/tunnel.go",
+  "agent/updater.go",
+  "agent/updater_mldsa_test.go",
+  "deploy/agent_keys.py",
+  "deploy/deploy.py",
+  "design/post-quantum-cryptography.md",
+  "docs/adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md",
   "docs/adr/README.md",
   "docs/install-agent.de.md",
   "docs/install-agent.md",
-  "docs/security/reviews/current.json"
+  "docs/operations.de.md",
+  "docs/operations.md",
+  "docs/protocol.de.md",
+  "docs/protocol.md",
+  "docs/protocol/control-update.schema.json",
+  "docs/protocol/facts.schema.json",
+  "docs/security/reviews/current.json",
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md",
+  "router/skirnir_router/agentupdate.py",
+  "router/skirnir_router/common.py",
+  "router/ui.js",
+  "test/selftest_update_signature.py"
  ],
  "risk_ids": [
-  "TM-13"
+  "TM-13",
+  "TM-02",
+  "TM-16"
  ],
  "boundaries": [
+  "B3",
   "B8"
  ],
- "summary": "No router or agent behaviour change and no version change (ADR-0212, extends ADR-0206). agent/config.example.yaml: eight commented switch lines now show the agent's default with the meaning of the other value (game, gpuz, update, ollama_update, mqtt and children[] enabled: true; update.allow_downgrade and ollama_proxy.enabled: false). Defaults were traced in code: GameCfg.on (Windows-only detection, game_other.go never scans), GPUZCfg.on, UpdateCfg.on and Updater.verifyOrder, OllamaUpdateCfg.on, MQTTCfg.on and app.go, ChildSpec.on, ProxyCfg.on/requireToken, GuardCfg.on; plain bool keys are false. The parsed example is unchanged (yaml.safe_load of origin/main and the branch are equal). Security effect is an improvement: uncommenting the update block as a whole used to set allow_downgrade: true (older signed versions accepted, TM-13, ADR-0054) and enabled: false, and uncommenting the ollama_proxy block used to start a listener on 0.0.0.0:11443; both now yield the defaults (no downgrade, proxy off until enabled: true). New agent/config_example_defaults_test.go (test only, not in the binary) compares every commented true/false line of a boolean key with the default: false for plain bool, and for each *bool key a table entry that calls the agent's own method on a zero value; a *bool key without an entry, or a stale entry, fails. config_example_test.go: the walk records each leaf's declared type and the comment scanner returns the shown value (lineValue strips a trailing comment); existing tests unchanged and passing. AGENTS.md (rule text and check comment), docs/install-agent EN/DE and the changelog name the test. AGENTS.md is a rules file: the change only adds a check, it weakens nothing. B8 because agent/ changes (test files and example comments); no shipped agent binary changes. Rebound after merging origin/main with PR 292 (hybrid TLS key exchange): that PR took ADR-0207 to ADR-0211, so this decision is renumbered to ADR-0212 (file, index, changelog, AGENTS.md, test comment, install guides EN/DE); the merge conflicts were only the ADR index (regenerated) and this record; the example's new router.key_exchange line from PR 292 is a string key and not compared.",
+ "summary": "Router 0.76.0 / agent 0.46.0: agent updates can require a hybrid Ed25519 and ML-DSA-65 signature (ADR-0213, TM-13). Re-reviewed after merging main, which brought the hybrid TLS key exchange (#292: ADR-0207 to ADR-0211, router 0.75.0, agent 0.45.0, TM-18) and the agent example's switch defaults (#291: ADR-0212); this change was renumbered to ADR-0213, router 0.76.0, agent 0.46.0 and v0.82.0. Merge interplay checked: validate keeps both new checks (the ML-DSA keys and #292's refusal of hybrid_required over http://), facts carry tunnel_key_exchange and update_signatures side by side in struct and schema, and the update download now runs over #292's routerTLSConfig, which changes how the binary is fetched, not what verifyOrder accepts. The example configuration's ML-DSA line is a list, outside #291's switch-default test. Traced: (1) The agent's only install path, Updater.verifyOrder, called from the order handler before any download or swap. The Ed25519 check is unchanged and runs first. With update.mldsa_public_keys it then requires signature_mldsa65 and verifies it with crypto/mldsa (pure ML-DSA, empty context) over exactly the same manifest bytes, before the manifest is parsed, the platform entry chosen or the downgrade rule applied. A missing, malformed, foreign or swapped ML-DSA signature is refused with a fixed message, and so is a valid ML-DSA signature next to a foreign Ed25519 one. Without the setting the order is judged by Ed25519 alone and an ML-DSA field is ignored, byte for byte as before. (2) Configuration (B8 trust anchor): only the node's own file lists ML-DSA keys; the router cannot add one. validate decodes every entry with mldsa.NewPublicKey and refuses a malformed one with its position, and ML-DSA keys without an Ed25519 key, so a typo cannot silently drop the post-quantum half and the hybrid cannot degrade to ML-DSA alone. (3) A compromised router (B3) can strip signature_mldsa65 or send an old one. A requiring agent then refuses; it cannot forge either half. It can still withhold updates, as before. (4) New untrusted input facts.update_signatures from an authenticated agent: the router uses it only in requires_mldsa (a list membership test, non-list values count as absent); it is stored with the other facts as before, bounded by the hello size limit, and shown only behind control auth. A lying agent can only block its own updates. (5) signature_mldsa65 in manifest.json comes from the operator's signer on the router's disk; the router keeps it only when it is base64 of exactly 3309 bytes (anchored pattern), else logs a fixed warning and drops it, and passes it on unchanged. The router does not verify it (Debian 13's cryptography 43 has no ML-DSA); the agent is the trust point. (6) deploy/agent_keys.py: the ML-DSA seed is written like the Ed25519 one (O_EXCL, 0600, base64 of 32 bytes), never without the Ed25519 key, and the recovery record holds only public parts. Signing refuses, before any file is written or deploy.py connects, when the ML-DSA key exists but the installed cryptography cannot use it; otherwise it would publish Ed25519-only releases that requiring nodes refuse. (7) The protocol schemas add two optional fields; additionalProperties and older agents are unaffected. (8) ci.yml only gains a step that runs the new self-test, with no permission, secret or trigger change. Interoperability is pinned by a vector: a signature made by Python's cryptography verifies in Go, and one seed derives the same public key in both. No security issue found beyond the design. A schema keyword the repository validator does not implement (uniqueItems, maxItems) was removed during testing. Mutation checks: disabling the agent's ML-DSA check makes updater_mldsa_test.go fail; disabling the router's refusal makes selftest_update_signature.py fail.",
  "findings": [],
  "tests": [
   {
-   "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./...",
+   "command": "go test ./... (agent, Windows; Linux as a cross-compiled test binary run in WSL Ubuntu)",
    "result": "passed",
-   "evidence": "after merging origin/main: gofmt prints nothing, vet passes for host and windows, go test ./... passes on Windows with Go 1.27.5; ConfigExample|ConfigKeyWalk and the new key-exchange tests also pass as a Linux test binary under WSL."
+   "evidence": "both after the merge; includes updater_mldsa_test.go: hybrid accepted, missing/foreign/swapped/malformed ML-DSA signature refused, valid ML-DSA with a foreign Ed25519 signature refused, rotation with two ML-DSA keys, Ed25519-only behaviour without the setting, configuration refusals with position, requiredSignatures, and the Python-signed vector. Mutation checked."
   },
   {
-   "command": "failure check of TestConfigExampleShowsSwitchDefaults against the old example",
+   "command": "python test/selftest_update_signature.py",
    "result": "passed",
-   "evidence": "with origin/main's agent/config.example.yaml the test fails and names exactly the eight lines; with the corrected example it passes. TestConfigExampleSwitchDefaultsCheck covers a wrong sample (also inside a commented list item), a *bool key without a table entry, a stale entry, non-boolean keys and values that are not compared, and lineValue."
+   "evidence": "12 tests on Python 3.12.10 (re-run after the merge) with cryptography that supports ML-DSA: key lifecycle with --mldsa, refusal without the Ed25519 key, both signatures in a signed release and verifying, Ed25519-only without the key, refusal with a cryptography that cannot use ML-DSA (stand-in), the vector, and the router's form check, pass-through, refusal for a requiring node and update view. Mutation checked."
   },
   {
-   "command": "python yaml.safe_load of agent/config.example.yaml at origin/main and on the branch",
+   "command": "go vet ./... with GOOS=windows and GOOS=linux; gofmt -l .",
    "result": "passed",
-   "evidence": "equal: only comments changed."
+   "evidence": "no output from gofmt, vet clean."
   },
   {
-   "command": "full local run of every workflow command (scratchpad full_check.sh, NO_E2E: router unchanged)",
+   "command": "every test/selftest_*.py named in .github/workflows",
    "result": "passed",
-   "evidence": "130 workflow commands without the end-to-end suite (router unchanged): only restore_coverage.py and trusted_gate.py fail locally (they need GitHub environment variables); the chained checks, the router's check_config_example and the four SQLite store integrations exit 0; in agent/ gofmt, go vet (host and windows) and go test ./... pass. Before the merge of origin/main; after it, the agent checks, ruff, check_config_example, check_adr_index, check_public_changes and check_neutral were run again."
+   "evidence": "131 files after the merge, 0 failures, Windows, Python 3.12.10 (includes selftest_browser for the new UI strings and selftest_update_signature)."
   },
   {
-   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
+   "command": "python test/run_tests.py",
    "result": "passed",
-   "evidence": "run after staging this record and after committing; files, commits and the PR text."
+   "evidence": "346 PASS, 0 failures after merging main, Windows, Python 3.12.10, loopback ports free."
+  },
+  {
+   "command": "python test/selftest_protocol.py; go test -run Protocol (agent)",
+   "result": "passed",
+   "evidence": "the new optional fields conform to facts.schema.json and control-update.schema.json on both sides."
+  },
+  {
+   "command": "ruff check .; python test/check_control_flow.py; python test/check_adr_index.py; python test/check_config_example.py; python router/router.py --check router/config.example.yaml --pure; go test -run 'ConfigExample|ConfigKeyWalk'",
+   "result": "passed",
+   "evidence": "all clean; 213 ADRs; the agent example lists update.mldsa_public_keys."
+  },
+  {
+   "command": "python test/check_public_changes.py",
+   "result": "passed",
+   "evidence": "0 findings; run after staging this record."
+  },
+  {
+   "command": "python tools/check_neutral.py",
+   "result": "passed",
+   "evidence": "files and branch commits with the private site term lists; run after committing."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -57,8 +101,10 @@
   }
  ],
  "limitations": [
-  "Only boolean values are compared; numbers, strings and paths in the example are still reviewed by hand (ADR-0212, option 5).",
-  "game.enabled is compared with the Windows default on every platform; the test explains why (detection exists only on Windows).",
-  "The router's example (ADR-0203) is not compared for values."
+  "The hybrid signature protects only nodes whose configuration lists an ML-DSA key; until the operator sets update.mldsa_public_keys on a node, that node trusts Ed25519 alone, as before.",
+  "agent/Set-UpdateKey.ps1 does not handle ML-DSA keys; on Windows the key is added by editing the configuration file, which validate checks at the next start.",
+  "The router does not verify the ML-DSA signature itself (no ML-DSA in Debian 13's cryptography); it checks the form only. The agent remains the only trust point, as for Ed25519 without modes.agent_update.public_key.",
+  "Node identities, certificates and TLS pins stay classical (ADR-0210 ); this change moves only the update anchor.",
+  "Not run locally: the Go tests on Linux (CI covers them). ML-DSA in Go is the standard library's crypto/mldsa of Go 1.27; its correctness is taken from the library and cross-checked by one Python vector only."
  ]
 }

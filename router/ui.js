@@ -227,6 +227,8 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "Signatur": "Signature",
   "signiert": "signed",
   "unsigniert": "unsigned",
+  "Hybrid-Signatur (ML-DSA-65)": "Hybrid signature (ML-DSA-65)",
+  "nur Ed25519": "Ed25519 only",
   "an": "on",
   "aus": "off",
   "Kanarienvogel": "Canary",
@@ -1281,6 +1283,8 @@ function viewUpdates() {
     sec('agent', t('Agent-Update'), null, card(null, errLine('agentUpdate'),
       m ? kv([[t('hinterlegt'), h('b', null, m.version)], [t('Dateien'), (m.files || []).map(f => f.os + '/' + f.arch).join(', ')],
               [t('Signatur'), au.signed ? h('span', { class: 'ok' }, t('signiert')) : h('span', { class: 'bad' }, t('unsigniert'))],
+              // ADR-0213: the post-quantum half of the hybrid signature; nodes with update.mldsa_public_keys require it
+              [t('Hybrid-Signatur (ML-DSA-65)'), au.signed_mldsa65 ? h('span', { class: 'ok' }, t('signiert')) : h('span', { class: 'muted' }, t('nur Ed25519'))],
               ['Rollout', t(au.enabled ? 'an' : 'aus')], [t('Kanarienvogel'), au.canary ? t('Kanarienvogel {c}, danach {h} h warten', { c: au.canary, h: au.canary_clean_h }) : t('kein Kanarienvogel')]])
         : empty(t('kein Agent-Update hinterlegt (deploy.py --agent legt Binaries und Manifest auf den Router)')))),
     sec('ollama', t('Ollama-Update'), null, card(null, errLine('ollamaUpdate'),

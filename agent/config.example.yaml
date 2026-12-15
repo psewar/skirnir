@@ -143,6 +143,7 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 # update:                                       # Selbst-Update ueber den Router (Standard an); Schluessel zeigt `deploy.py --agent`
 #   public_key: <base64 Ed25519>                #   ohne public_key lehnt der Agent jeden Auftrag ab
 #   public_keys: [<base64 Ed25519>]            #   weitere vertraute Schluessel fuer den Schluesselwechsel (ADR-0058)
+#   mldsa_public_keys: [<base64 ML-DSA-65>]    #   gesetzt: hybride Signatur Pflicht, Ed25519 UND ML-DSA-65 (0.46.0, ADR-0213); Standard leer
 #   allow_downgrade: false                      #   true NUR fuer einen bewussten Rueckschritt: aeltere signierte Version
 #                                               #   zulassen (ADR-0054)
 #   enabled: true                               #   false = jeden Update-Auftrag ablehnen (update.enabled: false)

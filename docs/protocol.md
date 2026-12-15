@@ -85,6 +85,9 @@ tunnel negotiated, as Go spells it (`X25519MLKEM768`, `X25519`, `CurveP256`, ...
 `rsa` for an RSA key exchange. The router keeps a plausible name with the node (a new login replaces it) and reports a
 group without ML-KEM as the node finding `tunnel_key_exchange_classical`; it ignores a value that is no plausible name,
 and an absent field claims nothing.
+`update_signatures` (agent 0.46.0, ADR-0213) lists the signatures the agent requires on an agent-update manifest:
+`["ed25519"]`, or `["ed25519", "mldsa65"]` when its configuration asks for the hybrid signature. The router sends such
+a node no `update` order whose manifest lacks `signature_mldsa65`; absent (updates off, older agents) means Ed25519 only.
 
 ## Frames
 
@@ -213,7 +216,7 @@ After the login the router may send these text messages at any time; the agent i
 |---|---|---|
 | `status` | [status](protocol/status.schema.json) | approval or revocation of a connected identity |
 | `config` | [status](protocol/status.schema.json) | the node's configuration bundle changed |
-| `update` | [control-update](protocol/control-update.schema.json) | agent update; the agent trusts only the operator's signature over the manifest ([ADR-0020](adr/0020-signed-agent-updates-through-the-router.md)) |
+| `update` | [control-update](protocol/control-update.schema.json) | agent update; the agent trusts only the operator's signature over the manifest ([ADR-0020](adr/0020-signed-agent-updates-through-the-router.md)); with `signature_mldsa65` also the post-quantum half of a hybrid signature, which an agent with ML-DSA keys requires ([ADR-0213](adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)) |
 | `ollama-update` | [control-ollama-update](protocol/control-ollama-update.schema.json) | Ollama update for `ollama_managed` nodes; the router chooses the version, the agent the source ([ADR-0021](adr/0021-ollama-as-agent-child-updated-through-the-router.md)) |
 | `ollama-swap` | [control-ollama-swap](protocol/control-ollama-swap.schema.json) | release of a downloaded Ollama update on an idle node (`ollama_swap_gate`) |
 | `upstream-hold`, `upstream-release` | [control-upstream](protocol/control-upstream.schema.json) | stop or start the OpenAI-compatible upstream (`upstream_release`) |

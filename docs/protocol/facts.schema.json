@@ -113,6 +113,12 @@
       "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
       "description": "Key exchange the tunnel's TLS connection negotiated, as the agent saw it in its own handshake: Go's name of the group (X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 are hybrid post-quantum; X25519, CurveP256, CurveP384 classical), none for a tunnel without TLS, rsa for a legacy RSA key exchange. The router reports a value without ML-KEM as the node finding tunnel_key_exchange_classical (ADR-0209) and drops a value that does not match the pattern. Absent (agents before 0.45.0): unknown.",
       "x-since-agent": "0.45.0"
+    },
+    "update_signatures": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z0-9_]{1,32}$"},
+      "description": "The signatures the agent requires on an agent-update manifest (ADR-0213): [\"ed25519\"], or [\"ed25519\", \"mldsa65\"] when its update.mldsa_public_keys asks for the hybrid signature. Absent with updates switched off or from agents before 0.46.0, which require ed25519 only. The router does not send an update order whose manifest lacks a signature it knows to be required (mldsa65: the manifest's signature_mldsa65); a kind the router does not know it cannot check, and the agent refuses an order without it.",
+      "x-since-agent": "0.46.0"
     }
   },
   "additionalProperties": true,
@@ -129,12 +135,13 @@
       "local_ip": "192.0.2.21",
       "ollama_version": "0.13.0",
       "ollama_url": "http://127.0.0.1:11434",
-      "agent_version": "0.45.0",
+      "agent_version": "0.46.0",
       "ollama_managed": true,
       "ollama_push": true,
       "ollama_swap_gate": true,
       "gpu_present": true,
-      "tunnel_key_exchange": "X25519MLKEM768"
+      "tunnel_key_exchange": "X25519MLKEM768",
+      "update_signatures": ["ed25519", "mldsa65"]
     },
     {
       "hostname": "cpu-node",
