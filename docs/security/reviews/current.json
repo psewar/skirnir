@@ -2,26 +2,47 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "a66c074a202e2093be454bc9f1d4a3a6352ef545",
- "change_digest": "a3f64cc91e9e92c3c0ef307cb49f6cf7e10008276bba1e7b1d7c8c161a6bf150",
+ "base_sha": "d07d9562fa5b9ed4cfcd0e8909f5fb57a3ff3847",
+ "change_digest": "9bea36a9a2287630ede9776b74a4f8139ba0d661ac4255433251045a6a4f4fe4",
  "reviewed_paths": [
   "CHANGELOG.md",
+  "agent/README.md",
+  "design/post-quantum-cryptography.md",
+  "docs/adr/0179-the-windows-agent-binary-is-authenticode-signed-as-a-release-step.md",
+  "docs/adr/0179-the-windows-agent-binary-stays-unsigned-for-now.md",
+  "docs/adr/0210-certificates-node-identities-and-pins-stay-classical-for-now.md",
+  "docs/adr/README.md",
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
   "docs/security/reviews/current.json"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.76.2 / agent 0.46.0 (tag v0.82.2): the changelog row v0.82.2 takes the table's link form, and the row v0.82.1 (router 0.76.1) becomes 'included in v0.82.2, not released on its own', the form the table already uses for v0.81.0. These were the only two unreleased rows. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The changed lines name only the public release URL of this repository.",
+ "risk_ids": [
+  "TM-13",
+  "TM-16"
+ ],
+ "boundaries": [
+  "B8",
+  "B9"
+ ],
+ "summary": "Documentation only. ADR-0179 (proposed) is decided as 'the Windows agent binary stays unsigned for now' and renamed accordingly; its signing rules stay in the record as not in force. docs/operations.md (EN/DE) and agent/README.md claimed that the release binary is Authenticode-signed after the build; that contradicts the releases (checked: the published agent 0.46.0 has no signature) and could lead an operator to trust a publisher signature that does not exist. They now say it is unsigned and that signing is optional for an operator's own copy. New section 'When Windows blocks the file' in docs/install-agent.md (EN/DE). ADR-0210 (proposed) and design/post-quantum-cryptography.md follow. Reviewed against the code: (1) the self-update trusts the Ed25519 manifest and the hash, never Authenticode (agent/updater.go), so leaving the file unsigned opens no update path (B8, TM-13). (2) release-provenance.yml compares the published file byte for byte with the rebuild; unchanged, and no CI job gains a signing capability (B9, TM-16). (3) The retry every 30 minutes applies to nodes with the auto_update policy only (router/skirnir_router/agentupdate.py, rollout_once and retry_after); the text says so. (4) The operator advice does not recommend turning Smart App Control off, names what that costs, and points to gh attestation verify for the file's origin. Remaining risk, named in the ADR: a node can stay on an older agent while a new one is blocked; the update state reports it as app_control. No code, configuration, workflow, dependency or review tooling changes.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/check_public_changes.py",
+   "command": "python test/check_adr_index.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "214 ADRs, index regenerated after the rename."
   },
   {
-   "command": "python tools/check_neutral.py",
+   "command": "relative links and heading anchors of the changed documents",
    "result": "passed",
-   "evidence": "files and branch commits, with the private site term lists; run after committing."
+   "evidence": "157 links, none broken, checked with a local script; no reference to the old file name is left."
+  },
+  {
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term lists)",
+   "result": "passed",
+   "evidence": "run after staging this record and after committing; files, commits and the PR text."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -30,6 +51,8 @@
   }
  ],
  "limitations": [
-  "Scope is the first cell of two rows of CHANGELOG.md; nothing else was reviewed for this change. The content of v0.82.1 and v0.82.2 was reviewed in PR 295 and PR 296."
+  "Which release binaries Smart App Control blocked or let through is taken from the maintainer's deployment records; it was not reproduced for this change.",
+  "The behaviour of Smart App Control and the signing services' terms come from the vendors' pages cited in the ADR.",
+  "No test suite was run locally beyond the checks above, because no program file changes; CI runs all of them."
  ]
 }
