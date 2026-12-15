@@ -60,7 +60,7 @@ Each entry was confirmed in the code. "Hybrid by default" means: the library's d
 | S2 | Agent update manifest, signed by the operator, verified by the agent (and checked by the router) | `deploy/agent_keys.py`, `agentupdate.py`, `updater.go` | Ed25519, several trusted keys (ADR-0020, ADR-0054, ADR-0058); optionally hybrid with ML-DSA-65 | hybrid once a node lists an ML-DSA key (`update.mldsa_public_keys`, agent 0.46.0, ADR-0213); Ed25519 alone otherwise |
 | S3 | Agent identity, login signature over the router's nonce, node fingerprint | `identity.go`, `registry.py` | Ed25519, SHA-256 fingerprint | classical (ADR-0210) |
 | S4 | Agent TLS proxy certificate, pinned by the router | `proxy.go`, `nodes.py` | self-signed ECDSA P-256, SHA-256 pin | classical (ADR-0210) |
-| S5 | Windows agent binary, release provenance | ADR-0179, `release-provenance.yml` | Authenticode (RSA), Sigstore (ECDSA) | third-party services; classical (ADR-0210) |
+| S5 | Release provenance of the agent binaries; the Windows release binary has no Authenticode signature (ADR-0179) | `release-provenance.yml` | Sigstore (ECDSA) | third-party service; classical (ADR-0210) |
 | S6 | Hindsight image in the live memory smoke | ADR-0197 (cosign) | ECDSA | third party |
 | S7 | Ollama archives | `ollamaupdate.go` | SHA-256 from the release's `sha256sum.txt` over TLS (K10) | authenticity rests on TLS to the source (its certificate: S1-like) |
 

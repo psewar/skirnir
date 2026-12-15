@@ -1,5 +1,15 @@
 # Changelog
 
+## The Windows agent binary stays unsigned for now (unreleased; router and agent unchanged)
+
+- ADR-0179 is decided: the Windows release binary gets no Authenticode signature for now. The release path, its provenance
+  check and the update trust do not change. The ADR says why, and what would reopen the question.
+- `docs/operations.md` and `agent/README.md` said the release binary is signed after the build, while the release notes
+  since v0.32.0 say it is not. The documents now say it is unsigned, and that signing is an option for operators with
+  their own certificate.
+- New section "When Windows blocks the file" in the agent installation guide (EN/DE): what a block by Smart App Control
+  means for an update and for a first installation, and what an operator can do.
+
 ## The agent's example configuration shows each switch's default (unreleased; router and agent unchanged)
 
 - `agent/config.example.yaml` now shows every switch with the value the agent uses when the key is absent, and says in

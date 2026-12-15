@@ -18,8 +18,8 @@ Besides the key exchange (ADR-0207), Skirnir uses public-key signatures to authe
   key, and the router recognises the node by the SHA-256 fingerprint of that key (enrollment, ADR-0041, ADR-0136);
 * the agent's TLS proxy in front of Ollama, a self-signed ECDSA P-256 certificate whose SHA-256 fingerprint the router
   pins (direct nodes);
-* the Authenticode signature of the Windows agent (ADR-0179) and the release provenance attestations, both made with
-  third-party services.
+* the release provenance attestations, made with a third-party service. The Windows release binary carries no
+  Authenticode signature (ADR-0179); an operator's own copy can.
 
 A quantum computer that can run Shor's algorithm could forge these signatures or derive the private keys from the public
 ones. Unlike a key exchange, this needs the quantum computer at the time of the attack: recording traffic today does

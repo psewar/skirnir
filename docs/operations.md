@@ -235,9 +235,12 @@ Then a button per node in the web UI, or the rollout loop with a per-node policy
 
 An agent refuses a signed version older than the one it runs (update kind `downgrade`); a deliberate rollback needs
 `update.allow_downgrade: true` in the node's own configuration
-([ADR-0054](adr/0054-agent-refuses-signed-downgrades.md)). Windows with Smart App Control blocks unsigned binaries, so the
-release binary is Authenticode-signed after the build (`agent/sign.ps1`; `deploy.py --agent` refuses an unsigned binary once a
-signing thumbprint is configured).
+([ADR-0054](adr/0054-agent-refuses-signed-downgrades.md)). The Windows release binary is not Authenticode-signed
+([ADR-0179](adr/0179-the-windows-agent-binary-stays-unsigned-for-now.md)), so Smart App Control can block it. The old agent
+then keeps running, the update is reported as `failed` with kind `app_control`, and for a node with automatic updates the
+router tries again every 30 minutes ([what to do](install-agent.md#when-windows-blocks-the-file)). With a code-signing
+certificate of your own you can sign your copy before the manifest (`agent/sign.ps1`; `deploy.py --agent` refuses an unsigned
+binary once a signing thumbprint is configured).
 
 **Hybrid signature (post-quantum).** A release can carry a second signature over the same manifest, made with an
 ML-DSA-65 key (FIPS 204), so a forged update would have to break Ed25519 and ML-DSA

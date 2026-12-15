@@ -1,17 +1,17 @@
 ---
-status: proposed
-date: 2026-12-08
-decision-makers: maintainer (proposed by Claude)
+status: accepted
+date: 2026-12-15
+decision-makers: maintainer
 ---
 
-# The Windows agent binary is Authenticode-signed as a release step
+# The Windows agent binary stays unsigned for now
 
-> Changes the release path: [ADR-0075](0075-release-provenance-by-reproducible-rebuild.md) (provenance by reproducible
-> rebuild) and [ADR-0141](0141-an-agent-shipped-again-is-rebuilt-from-the-release-that-first-published-it.md) for the
-> Windows asset. Leaves the update trust of [ADR-0020](0020-signed-agent-updates-through-the-router.md),
-> [ADR-0054](0054-agent-refuses-signed-downgrades.md) and [ADR-0068](0068-standalone-agent-key-and-release-tool.md)
-> unchanged. Threats: TM-13 and TM-16, boundaries B8 and B9. This is a release-path and signing decision; the
-> maintainer reviews it explicitly (AGENTS.md, "Security").
+> Proposed on 2026-12-08 as "The Windows agent binary is Authenticode-signed as a release step", with a certificate on a
+> hardware token as the proposed option. Decided on 2026-12-15 the other way. Leaves the release path of
+> [ADR-0075](0075-release-provenance-by-reproducible-rebuild.md) and
+> [ADR-0141](0141-an-agent-shipped-again-is-rebuilt-from-the-release-that-first-published-it.md) and the update trust of
+> [ADR-0020](0020-signed-agent-updates-through-the-router.md), [ADR-0054](0054-agent-refuses-signed-downgrades.md) and
+> [ADR-0068](0068-standalone-agent-key-and-release-tool.md) unchanged. Threats: TM-13 and TM-16, boundaries B8 and B9.
 
 ## Context and Problem Statement
 
@@ -32,11 +32,14 @@ then retries every 30 minutes), and the old agent kept running. To get the new a
 deployed a binary built locally from the same commit. Its hash differs from the release asset, so no attestation
 covers what runs there.
 
-The repository is inconsistent on this point:
+A block is not the rule. The unsigned release binaries of agent 0.42.0, 0.44.2 and 0.46.0 started on a Windows node with
+Smart App Control. It depends on the verdict at that moment, so any later release can be blocked again.
+
+The repository was inconsistent on this point when this record was proposed:
 
 * It has had `agent/sign.ps1` (signtool, SHA-256, RFC 3161 timestamp, a certificate from the user's
   store, a smart card or a cloud key provider). `deploy.py --agent` also refuses an unsigned Windows binary once
-  `AGENT_SIGN_THUMBPRINT` is set. ADR-0020 and `docs/operations.md` say the release binary is signed after the build.
+  `AGENT_SIGN_THUMBPRINT` is set. ADR-0020 and `docs/operations.md` said the release binary is signed after the build.
 * Since provenance by rebuild (ADR-0075, v0.31.0), the release notes of every release from v0.32.0 to v0.67.1 instead
   say "The Windows binary is not Authenticode-signed".
 
@@ -46,12 +49,11 @@ Table entry in the optional header's data directories and changes the `CheckSum`
 rebuild compares SHA-256 over all bytes, so a signed asset would fail it. Re-signing in CI would not help either: the
 timestamp makes every signature different, so a signed file can never be rebuilt.
 
-The question is whether and how the Windows release asset is signed. If it is signed, the rest of this record says how
-signing fits the provenance chain without weakening it.
+The question is whether and how the Windows release asset is signed.
 
 ## Decision Drivers
 
-* A fresh release binary must start on a Windows node with Smart App Control on. The operator should not have to turn
+* A fresh release binary should start on a Windows node with Smart App Control on. The operator should not have to turn
   the protection off, and should not have to replace the release asset with a local build that no attestation covers.
 * Keep the provenance rule of ADR-0075: CI attests only bytes it reproduced, and a difference fails visibly. "Roughly
   equal" is not acceptable.
@@ -59,6 +61,9 @@ signing fits the provenance chain without weakening it.
   starts the file; it never authorises an update.
 * Key custody: who can sign under the project's or the maintainer's name, what CI can do, and what a stolen key allows.
 * Cost and effort for a single-maintainer open-source project (MIT licence), and who is eligible.
+* The project publishes nothing that identifies a person (AGENTS.md, "Public data";
+  [ADR-0182](0182-no-personal-or-site-information-in-the-repository-enforced-by-a-check.md)). The publisher name of a
+  certificate is public in every signed binary.
 * Fit with today's release: the maintainer builds on a workstation from `git archive` of the tag, signs the manifest
   and uploads the files; CI rebuilds and attests.
 
@@ -78,24 +83,80 @@ signing fits the provenance chain without weakening it.
 |---|---|---|---|---|
 | 1 Unsigned | none | nobody | unchanged | – / none; blocked when the cloud has no verdict |
 | 2a Artifact Signing | Basic about USD 9.99 per month (5,000 signatures), Premium 100,000; billing starts when the account is created; no free, trial or sponsored subscriptions | Microsoft, in FIPS 140-3 level 3 HSMs; certificates valid 3 days, never handed out | `azure/artifact-signing-action` (v2), **Windows runners only**, OpenID Connect recommended; the release workflow can obtain signatures | organisations in listed countries, individuals in the USA and Canada only / the validated organisation or person |
-| 2b SignPath Foundation | free for OSS | SignPath, in its HSM; the project never holds it | `signpath/github-action-submit-signing-request`; every job before the request on GitHub-hosted runners (origin verification); manual approval of every release | OSI licence, no proprietary component, maintained and released, MFA for all members, roles and a code-signing policy page with attribution / **"SignPath Foundation"** |
+| 2b SignPath Foundation | free for OSS | SignPath, in its HSM; the project never holds it | `signpath/github-action-submit-signing-request`; every job before the request on GitHub-hosted runners (origin verification); manual approval of every release | OSI licence, no proprietary component, maintained and released, a verifiable reputation for executable programs, MFA for all members, roles and a code-signing policy page with attribution / **"SignPath Foundation"** |
 | 3 Hardware token | Certum open-source set EUR 69 (smart card and reader); other OV certificates are priced per year by the CA (not compared) | the maintainer, on a smart card (CC EAL6+ for Certum's card) | no new CI permission; signing stays on the workstation, where `agent/sign.ps1` already works | Certum: individual open-source developers / the person's name, prefixed "Open Source Developer" |
 | 4 Self-signed | none | the maintainer | as 3 | anyone / not trusted by Smart App Control |
 | 5 Deployment copy | as 3 | the maintainer | unchanged | – / signed copy runs, release asset still blocked |
 
 ## Decision Outcome
 
-**Not decided. The maintainer chooses.** Proposed option: **3, an OV certificate on a hardware token held by the
-maintainer.** It fits the release flow as it is: the maintainer already builds and signs the manifest locally, and
-`agent/sign.ps1` and the signature check in `deploy.py --agent` already exist. No signing capability moves to CI, which
-keeps the spirit of ADR-0075's "do not move the signing key into CI". It costs little, and for Smart App Control a valid
-OV signature is enough.
+Chosen option: **1, the Windows release binary stays unsigned for now.** A block delays one update and leaves the node
+working, and no signing option fits the project today:
 
-Option **2b** is the alternative if the maintainer does not want their own name as publisher in every binary and
-accepts a CI release build. Option **2a** is open only if the maintainer qualifies as an organisation or an individual
-in an eligible country. Options 1, 4 and 5 are rejected; the reasons are under "Pros and Cons of the Options".
+* **2b, SignPath Foundation,** is the best fit in principle: no cost, and no person named as publisher. Its terms require
+  a verifiable reputation for executable programs. A young project with a single maintainer and no known outside users
+  does not have that yet, so no application is made now.
+* **3, a certificate on a hardware token,** was the option this record proposed at first. An individual certificate
+  shows its holder's legal name in every published binary. The project publishes nothing that identifies a person, and
+  a published signature cannot be taken back.
+* **2a, Azure Artifact Signing,** is a monthly subscription whose eligibility depends on country and legal form, and it
+  gives a release workflow the ability to obtain signatures.
+* **4 and 5** are rejected; the reasons are under "Pros and Cons of the Options".
 
-Whichever signing option is chosen, these rules apply:
+This means:
+
+* **Releases** ship the Windows binary as it is built. The release notes say that it is not Authenticode-signed and that
+  Smart App Control may block it.
+* **Provenance** stays as it is: CI rebuilds the file and attests it only if every byte is equal (ADR-0075, ADR-0141).
+* **A blocked self-update** does not stop the node. The old agent keeps running, the update is reported as `failed` with
+  kind `app_control`, and for a node with automatic updates the router tries again every 30 minutes.
+* **A blocked first installation** has no automatic retry. The installation guide lists what an operator can do; the
+  project does not recommend turning Smart App Control off.
+* **Operators with their own code-signing certificate** can still sign their own copy before the manifest
+  (`agent/sign.ps1`; `deploy.py --agent` refuses an unsigned Windows binary once `AGENT_SIGN_THUMBPRINT` is set). The
+  sentence in ADR-0020 that the binary is signed "where Smart App Control blocks unsigned code" describes this copy, not
+  the release asset. Its hash differs from the attested file.
+
+The decision is reconsidered when one of these changes:
+
+* the project has outside users, contributors or independent references: then option 2b;
+* blocks become frequent, or a block lasts so long that a node misses a security update;
+* the terms, the price or the eligibility of an option change.
+
+A later decision to sign is a new ADR that supersedes this one.
+
+### Consequences
+
+* Good, because there is no second signing key: nothing to keep, renew or revoke, and nobody can sign programs under the
+  project's name.
+* Good, because the release path and its check stay simple: one SHA-256 over the whole file, and no CI job that can
+  obtain signatures.
+* Good, because no published file names a person.
+* Bad, because a release can be blocked on a Windows node with Smart App Control until the cloud service has a verdict,
+  and nobody can say in advance whether or for how long.
+* Bad, because an operator may be tempted to turn the protection off or to use a local build that no attestation covers.
+* Bad, because Windows shows an unknown publisher at the first installation. `gh attestation verify` shows the file's
+  origin instead, but the operator has to run it.
+
+### Security
+
+Nothing changes in the trust boundaries. The self-update still trusts only the operator's Ed25519 manifest (ADR-0020),
+optionally with ML-DSA-65 (ADR-0213); Authenticode never authorised an update. TM-13 and TM-16 keep their controls and
+gain no second key. What remains is an availability risk: a node can stay on an older agent while a new one is blocked.
+The update state makes that visible.
+
+### Confirmation
+
+* *Release provenance* compares the published Windows binary byte for byte with the rebuild. A signed asset would fail
+  it, so a release cannot become signed without a change to that check.
+* The release notes carry the sentence about the missing signature.
+* `docs/operations.md` and `docs/install-agent.md` (with their German versions) describe the release binary as unsigned
+  and say what to do when Windows blocks it.
+
+### If signing is reconsidered
+
+These rules were worked out for the signing options. They are **not in force**. They are kept as the starting point for
+the ADR that would introduce signing, which decides on them.
 
 * **What is signed.** Only `skirnir-agent-<version>-windows-amd64.exe`: Authenticode with a SHA-256 digest and an
   RFC 3161 timestamp (SHA-256), with a certificate that chains to a CA in the Microsoft Trusted Root Program with the
@@ -138,24 +199,7 @@ Whichever signing option is chosen, these rules apply:
   trust stays with the Ed25519 manifest.
 * **Earlier releases** are not signed retroactively; their attestations cover their unsigned bytes.
 
-### Consequences
-
-* Good, because the release asset starts on nodes with Smart App Control, for the self-update and for the first
-  installation. Operators no longer turn the protection off or run local builds that no attestation covers.
-* Good, because provenance stays strict. Every byte outside the signature is reproduced, and the signature region is
-  constrained. A published Windows binary then carries two independent statements of origin: Windows checks the
-  publisher's signature, and anyone can check GitHub's attestation.
-* Bad, because there is a second signing key besides the Ed25519 key, with renewal (certificates issued since
-  2026-03-01 last at most 460 days), cost, and a revocation plan to keep.
-* Bad, because the release gets a step that needs the key holder (option 3: the card, physically), or a third party that
-  may pause or end the service (options 2a and 2b).
-* Bad, because the publisher name is either the maintainer's legal name (option 3, individual certificate) or a third
-  party's (2b), and appears in every signed binary.
-* Bad, because the comparison is no longer one SHA-256 for the Windows file. The region rule needs its own code and tests.
-* Neutral: a signature satisfies Smart App Control. SmartScreen reputation for downloads still builds over time, and since
-  2024 EV certificates no longer skip it, so EV would only add cost.
-
-### Security
+What signing would mean for security:
 
 * **What a signature allows.** Smart App Control, and App Control policies that trust the Microsoft roots, start the
   file. A signature proves who signed, not that the file is safe.
@@ -179,18 +223,8 @@ Whichever signing option is chosen, these rules apply:
   installed binary at its next start (service restart, reboot); the runbook has to assume it might. With option 2a the
   certificates live 3 days, which narrows the window; with 2b, revoking the foundation's certificate would affect every
   project it signs for.
-* **Threat model.** TM-13 (compromised release or signing) gains a second key, whose compromise harms third parties but
-  does not widen the update path. Its next action becomes key custody and a revocation runbook for the Authenticode
-  key. TM-16 (release compromise) changes in how the Windows asset is compared. The region rule keeps everything outside
-  the signature byte for byte, and the constraints on the table close the excluded region. B8 (build and update to the
-  host) is touched by every signing option; B9 (CI) by 2a and 2b, which give a release workflow the ability to obtain
-  signatures. The implementing pull request updates both entries and the risk register.
 
-### Confirmation
-
-While this record is `proposed`, nothing changes. Releases stay unsigned, and their notes say so.
-
-Once it is accepted, the implementing pull request brings:
+The implementing pull request would bring:
 
 * the region comparison in `tools/security/` (called by `rebuild_agent.sh`), with a self-test on synthetic PE files that
   covers the rejected cases:
@@ -203,21 +237,20 @@ Once it is accepted, the implementing pull request brings:
 * the expected signer recorded in the repository;
 * the updated documentation (`docs/operations.md` and `.de.md`) and threat model entries.
 
-Every later release is then checked by CI against this record; a failure leaves the release without attestation.
-
 ## Pros and Cons of the Options
 
 ### 1. Keep the binary unsigned
 
 * Good, because nothing changes and nothing costs.
+* Good, because a blocked update leaves the old agent running and is reported.
 * Bad, because every release can stall on nodes with Smart App Control. The workarounds are:
   * waiting for a cloud verdict (the router retries every 30 minutes; with few downloads a verdict may never come);
   * turning Smart App Control off (recent Windows updates allow turning it back on where the device supports it);
   * an App Control policy for managed devices that allows each release's hash;
   * a local build that no attestation covers, as with release v0.67.1.
 
-  Each of these weakens a protection or the provenance chain. A first installation by starting the file is blocked in
-  the same way.
+  All but waiting weaken a protection or the provenance chain, or need managed devices. A first installation by starting
+  the file is blocked in the same way.
 
 ### 2a. Azure Artifact Signing
 
@@ -232,7 +265,10 @@ Every later release is then checked by CI against this record; a failure leaves 
 
 * Good, because it is free for open-source projects, the key stays in SignPath's HSM, and every release needs a manual
   approval.
-* Bad, because the publisher is "SignPath Foundation", not the project.
+* Good, because the publisher is "SignPath Foundation": no person is named.
+* Bad, because the foundation requires "a certain verifiable reputation" for executable programs, which a young project
+  with a single maintainer does not have yet.
+* Bad, because the publisher shown is not the project.
 * Bad, because origin verification requires the binary to be built on GitHub-hosted runners in the workflow that asks
   for the signature. The release build moves into CI, and the maintainer's local build becomes the cross-check (both are
   reproducible).
@@ -247,7 +283,7 @@ Every later release is then checked by CI against this record; a failure leaves 
   low (Certum's open-source set: EUR 69; Certum's roots are in the Microsoft program with the Code Signing usage).
 * Bad, because every release needs the card in the maintainer's hands, which makes the maintainer a single point of
   failure. Renewal is due at least every 460 days.
-* Bad, because an individual open-source certificate names a natural person as publisher.
+* Bad, because an individual open-source certificate names a natural person as publisher, publicly and for good.
 
 ### 4. Self-signed certificate
 
@@ -260,12 +296,12 @@ Every later release is then checked by CI against this record; a failure leaves 
 ### 5. Sign only the operator's deployment copy
 
 * Good, because release provenance stays untouched.
-* Bad, because what runs on the nodes is not the attested asset (the 2026-12-08 situation, made permanent), and other
-  operators still get a binary that Smart App Control blocks. Rejected.
+* Bad, because what runs on the nodes is not the attested asset, and other operators still get a binary that Smart App
+  Control may block. Rejected as the project's answer; the tools stay for operators who have a certificate.
 
 ## More Information
 
-Sources, read on 2026-12-08:
+Sources, read on 2026-12-08 (the SignPath Foundation terms again on 2026-12-15):
 
 * Smart App Control: [FAQ](https://support.microsoft.com/en-us/topic/smart-app-control-frequently-asked-questions-285ea03d-fa88-4d56-882e-6698afdb7003)
   (cloud verdict first, then the signature; no per-app exceptions; can be turned back on after recent updates where
@@ -306,5 +342,4 @@ Not verified:
   certificates were not compared.
 * Whether Windows refuses an installed binary after its certificate is revoked, and whether Smart App Control accepts a
   certificate trusted only locally: neither is documented on the pages read, and neither was tested.
-* The region comparison has not been implemented or run against a real signed release yet. That is part of the
-  implementing pull request.
+* The region comparison has not been implemented or run against a real signed release.

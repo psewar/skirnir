@@ -248,9 +248,12 @@ Versionen zuerst bekommt (`modes.agent_update`: `canary`, `canary_clean_h`). Feh
 
 Eine signierte Version, die älter ist als die laufende, lehnt der Agent ab (Update-Art `downgrade`); ein bewusster Rückschritt
 braucht `update.allow_downgrade: true` in der Konfiguration des Knotens
-([ADR-0054](adr/0054-agent-refuses-signed-downgrades.md)). Windows mit Smart App Control blockt unsignierte Binaries, darum wird
-die Release-Binary nach dem Build Authenticode-signiert (`agent/sign.ps1`; `deploy.py --agent` verweigert eine unsignierte
-Binary, sobald ein Signier-Thumbprint konfiguriert ist).
+([ADR-0054](adr/0054-agent-refuses-signed-downgrades.md)). Die Windows-Release-Binary ist nicht Authenticode-signiert
+([ADR-0179](adr/0179-the-windows-agent-binary-stays-unsigned-for-now.md)), darum kann Smart App Control sie blockieren. Der
+alte Agent läuft dann weiter, das Update wird als `failed` mit der Art `app_control` gemeldet, und bei einem Knoten mit
+automatischen Updates versucht es der Router alle 30 Minuten erneut
+([was tun](install-agent.de.md#wenn-windows-die-datei-blockiert)). Mit einem eigenen Code-Signing-Zertifikat lässt sich die eigene Kopie vor dem Manifest signieren (`agent/sign.ps1`; `deploy.py --agent`
+verweigert eine unsignierte Binary, sobald ein Signier-Thumbprint konfiguriert ist).
 
 **Hybride Signatur (Post-Quanten).** Ein Release kann eine zweite Signatur über dasselbe Manifest tragen, erzeugt mit
 einem ML-DSA-65-Schlüssel (FIPS 204); ein gefälschtes Update müsste dann Ed25519 und ML-DSA brechen

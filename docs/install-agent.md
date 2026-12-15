@@ -56,6 +56,23 @@ Running setup again updates in place. With an existing configuration it offers t
 old `NT SERVICE` account to LocalSystem (needed for the GPU guard); identity and logs stay. The Windows setup asks no CA
 question: for a private CA add `ca_file` under `router:` in the configuration ([below](#trusting-the-routers-certificate)).
 
+### When Windows blocks the file
+
+The release binary is not Authenticode-signed ([ADR-0179](adr/0179-the-windows-agent-binary-stays-unsigned-for-now.md)).
+Smart App Control blocks an unsigned file as long as Microsoft's cloud service has no verdict on it, which is likeliest
+shortly after a release. It knows no exception for a single app.
+
+- **Update of a running node:** nothing to do at first. The old agent keeps running, the node reports the update as `failed`
+  with kind `app_control`, and with automatic updates the router tries again every 30 minutes. Without them, start the update
+  again in the web UI.
+- **First installation:** try again later. Check the file's origin in the meantime:
+  `gh attestation verify skirnir-agent-<version>-windows-amd64.exe --repo psewar/skirnir`.
+- **If it stays blocked:** an earlier release may already have a verdict. On managed devices an App Control policy can allow the
+  file's hash. With a code-signing certificate from a CA in the Microsoft Trusted Root Program you can sign your own copy
+  (`agent/sign.ps1`); sign it before the update manifest, because the manifest names the file's hash.
+
+Turning Smart App Control off also works, but it removes the protection for every program on the machine.
+
 ### Windows special cases
 
 `agent/Install-Service.ps1` remains for special cases only: removing old scheduled tasks that ran the agent, and the Ollama
