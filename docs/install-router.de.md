@@ -48,6 +48,13 @@ installiert, und das Skript lehnt ab, solange `config.yaml` einen MQTT-Broker ne
 wie bisher installiert (ADR-0104). `--root DIR`, `--no-venv` und `--os-release FILE` sind für Paketbau und Tests (`--help`
 listet sie).
 
+**Nach einem Upgrade der Distribution** (zum Beispiel von Debian 12 auf 13) `install.sh` erneut ausführen, danach den
+Router neu starten. Das Upgrade bringt eine neue Python-Version, und die Pakete im venv gehören zur alten: Bis dahin fehlt
+dem Router, was pip dort installiert hatte, etwa `asyncpg` für einen PostgreSQL-Session-Store. Das Skript erkennt ein
+solches venv und legt es neu an; `--check` meldet es als `Outdated venv`
+([ADR-0214](adr/0214-the-router-install-creates-a-venv-of-another-python-version-again.md)).
+Bei einer Installation von Hand `/opt/skirnir-router/venv` löschen und wie dort beschrieben neu anlegen.
+
 ## Erste Konfiguration
 
 Am einfachsten ([ADR-0067](adr/0067-guided-first-configuration.md)):

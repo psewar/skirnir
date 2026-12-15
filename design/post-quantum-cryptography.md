@@ -153,7 +153,8 @@ every node, so it is the first signature to move ([ADR-0213](../docs/adr/0213-ag
 * **Agent update signature (S2)**: hybrid on nodes that list an ML-DSA key (ADR-0213). `agent/Set-UpdateKey.ps1`
   does not set ML-DSA keys yet; on Windows the key goes into the configuration file by hand.
 * **Routers on OpenSSL 3.0** (Debian 12, Ubuntu 24.04 LTS) stay classical until their host moves to a release with
-  OpenSSL 3.5 or the router moves to the router image; the posture report names it on every start.
+  OpenSSL 3.5 or the router moves to the router image; the posture report names it on every start. After such an upgrade
+  `install.sh` creates the router's venv again for the new Python version (ADR-0214).
 * **`hybrid_required` on the systemd install** needs Python 3.15; Debian 13 ships 3.13. The router image has it.
 * **Reverse proxies and IIS** decide the key exchange of their clients; the tunnel fact shows the result for agents.
   nginx or HAProxy on OpenSSL 3.5 offer the hybrid group by default; IIS only once the group is enabled in Schannel.
