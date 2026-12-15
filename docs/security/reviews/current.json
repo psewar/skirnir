@@ -2,41 +2,39 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "36a91106cb6ba7fa6fb0a21c27e9a570e3338dce",
- "change_digest": "dcaa5066fee47b49c3ab6b774ea1c9719369a52400a77e229e01997fd3b2c2de",
+ "base_sha": "f9c0c3d9bf67f59ef9f4fd50ce52e33ebd725e61",
+ "change_digest": "7f782ba99a336685e5db447f71eeedb8154e7248e0e9c93457e875b8d7d458c1",
  "reviewed_paths": [
   "CHANGELOG.md",
-  "deploy/deploy.py",
-  "design/post-quantum-cryptography.md",
-  "docs/adr/0214-the-router-install-creates-a-venv-of-another-python-version-again.md",
-  "docs/adr/README.md",
   "docs/install-router.de.md",
   "docs/install-router.md",
   "docs/security/reviews/current.json",
+  "monitoring/render-monitoring.sh",
   "router/install.sh",
+  "router/render-env.sh",
+  "router/router-layout.sh",
   "router/skirnir_router/common.py",
-  "test/selftest_install.py"
+  "test/selftest_install.py",
+  "test/unit_hardening/inside.sh"
  ],
  "risk_ids": [
-  "TM-16",
   "TM-14"
  ],
  "boundaries": [
-  "B8",
   "B9"
  ],
- "summary": "Router 0.76.1 (ADR-0214, proposed): router/install.sh and deploy/deploy.py create /opt/skirnir-router/venv again when another Python version made it, as after an in-place Debian 12 to 13 upgrade. Traced: (1) the state test. Both tools run the venv's own Python as root and ask whether sysconfig's purelib folder exists. They already ran that interpreter as root before (pydeps.py, pip), and the folder is root's: the unit has ReadOnlyPaths=/opt/skirnir-router and the router runs as its own account, so a compromised router cannot plant a venv or a link there. The test runs with -I, so it imports nothing from the current folder, PYTHONPATH or the user site; this was added during this review, because `python -c` puts the current folder first on sys.path. (2) `python3 -m venv --clear` deletes only the contents of the fixed path <prefix>/venv, and only when the test fails or the venv is missing. A venv of the running Python is kept, so a normal upgrade run does not change. (3) The supply chain does not change (TM-16): after the venv is made, pydeps.py plans and pip installs as on a first install, only from requirements-lock.txt with --require-hashes --no-deps. The venv's pip comes from the distribution's ensurepip wheel as before. (4) deploy.py's command stays one fixed string; the new parameter venv is passed only by the self-test and takes no outside input. A failure still aborts before any router file is replaced. (5) install.sh --check now also runs the venv's Python and prints the version line of pyvenv.cfg, a root-owned file; it changes nothing. (6) No endpoint, authentication, protocol, configuration, unit, workflow or dependency changes; the router's running code changes only in VERSION.",
+ "summary": "Router 0.76.2, bug fix without a new decision: router/install.sh sets mode 0755 on the shell scripts it installs, and git marks render-env.sh, router-layout.sh and monitoring/render-monitoring.sh as executable. Before, the units that start them directly (skirnir-router-secrets.service, skirnir-router-secrets-refresh.service, skirnir-router-cert.service) failed with 203/EXEC on an install.sh installation, so secrets.env was not rendered, and a renewed key was neither handed to the router's group nor followed by a restart. Traced: (1) the scripts run as root, as designed in ADR-0073 and ADR-0086. Their folder /opt/skirnir-router belongs to root and is read-only for the router's unit; 0755 gives nobody but the owner write access and is the mode deploy.py already sets. An explicit mode also removes a group or world write bit a source folder might carry. (2) The chmod runs on install.sh's own staging folder, created by mktemp below the destination, before the files are moved, on the fixed glob *.sh: render-env.sh, router-layout.sh, install.sh. A failure refuses before the program files are replaced. (3) What now runs is what the units always named; the checks of render-env.sh on its access file (owner, mode, location, ADR-0073) and router-layout.sh --tls (root:skirnir-router 0640) are unchanged, only their git mode changes. (4) deploy.py and monitoring/deploy_ct.py set 0755 themselves and are unchanged; the router image does not contain these scripts' units. (5) test/unit_hardening/inside.sh clears the execute bits of its source copy, because a mounted Windows drive hid the fault, and starts the certificate unit. No endpoint, authentication, protocol, configuration, unit, workflow or dependency change; router code changes only in VERSION.",
  "findings": [],
  "tests": [
   {
-   "command": "in-place upgrade debian:bookworm to trixie in a throwaway container: install.sh, full-upgrade, deploy.py's venv command, install.sh --check, install.sh twice",
+   "command": "bash test/unit_hardening_check.sh (Debian 13 with systemd, rootful Podman)",
    "result": "passed",
-   "evidence": "with origin/main both tools refuse (rc 1 and 2, misleading packaging hint) and --check reports nothing. With the change both succeed (Python 3.11.2 to 3.13.5, asyncpg 0.32.0 from the lock, old lib folder gone), --check reports the outdated venv, and a further run keeps the venv."
+   "evidence": "with the extended check and the old install.sh the certificate and secrets units fail (203/EXEC), the renewed key stays root:root 0600 and the router does not start again; with the fix all 17 checks pass, the key is root:skirnir-router 0640 and the router is restarted."
   },
   {
-   "command": "python test/selftest_install.py",
+   "command": "python test/selftest_install.py on a tree from git archive (real file modes)",
    "result": "passed",
-   "evidence": "8 tests pass as an unprivileged user on Linux with Python 3.15 and the locked packages; with origin/main's install.sh and deploy.py the 3 new tests fail. On Windows the Linux tests are skipped."
+   "evidence": "10 tests pass as an unprivileged user on Linux with Python 3.15; without the chmod and the git modes the 2 new tests fail."
   },
   {
    "command": "full local run of every workflow command and the end-to-end suite (test/run_tests.py)",
@@ -55,9 +53,8 @@
   }
  ],
  "limitations": [
-  "Only the Debian 12 to 13 upgrade was run for real; an Ubuntu release upgrade changes python3 the same way but was not tested.",
-  "The container has no systemd (systemctl was a stub) and no live configuration or PostgreSQL server; the driver's import was checked, not a connection.",
-  "Packages an operator installed into the venv by hand are not carried over (ADR-0214).",
-  "test/unit_hardening_check.sh was not run: the unit does not change."
+  "The path unit that triggers the certificate service and the daily timer were not waited for; the services they start were started by hand.",
+  "The secrets units were tested with a store that does not answer, not with a real store.",
+  "monitoring/render-monitoring.sh only changes its mode; its unit was not started."
  ]
 }
