@@ -7,7 +7,6 @@ import os
 import secrets
 import signal
 import socket
-import ssl
 import sys
 
 from aiohttp import ClientSession, web
@@ -15,7 +14,7 @@ from aiohttp import ClientSession, web
 from . import admin, agentupdate, anthropic_api, auth, cloud, config, ha, metrics, nodes, ollamaupdate, openai_api, perf, poll, proxy, registry, state
 from . import decision, fallback_observation, grants, memory, privacy, quiet, rerank, responses_api, session_api, context_ops, speech
 from .unexpected import unexpected_error_middleware
-from . import hosting, posture, process_view
+from . import hosting, posture, process_view, tls_policy
 from . import browser_headers
 from . import unload
 from .common import log, INFER_PATHS, FORBIDDEN_PATHS, split_listen
@@ -176,8 +175,11 @@ async def main(cfg_path):
             log.error("router does not start: %s", lock.message)
             sys.exit(2)
         state.HOSTING_LOCK = lock   # held, never read: the lock lasts as long as the file stays open
+    # ADR-0207/0209: what this runtime offers for the key exchange of every TLS link, as a fact on every start
+    tls_support = tls_policy.support()
+    log.info("%s", tls_policy.describe(tls_support))
     # ADR-0064: what the configuration allows, as facts on every start; ADR-0083: also with this process's file-system view
-    lines, summary = posture.report(cfg, view=process_view.ProcessView.current())
+    lines, summary = posture.report(cfg, view=process_view.ProcessView.current(), tls=tls_support)
     for line in lines:
         log.warning("posture %s", line)
     log.info("%s", summary)
@@ -209,9 +211,16 @@ async def main(cfg_path):
                   "capabilities, ADR-0044)", ", ".join(f"{setting} {path}" for setting, path in blocked))
         sys.exit(2)
     if state.CFG.control_tls:
-        ctl_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctl_ssl.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctl_ssl.load_cert_chain(state.CFG.control_tls[0], state.CFG.control_tls[1])
+        # ADR-0208: hybrid_required only where this Python can set the groups and OpenSSL has ML-KEM
+        refused = tls_policy.refusal(state.CFG.control_tls_key_exchange, tls_support)
+        if refused:
+            log.error("router does not start: %s", refused)
+            sys.exit(2)
+        ctl_ssl = tls_policy.server_context(state.CFG.control_tls[0], state.CFG.control_tls[1],
+                                            state.CFG.control_tls_key_exchange)
+        if state.CFG.control_tls_key_exchange == "hybrid_required":
+            log.info("TLS listeners require a hybrid post-quantum key exchange (%s); clients without one are refused",
+                     ", ".join(tls_policy.HYBRID_GROUPS))
     elif state.CFG.control_users and not state.CFG.hosting.proxied:   # behind a proxy TLS ends there (ADR-0153)
         log.warning("basic auth without TLS: passwords cross the network in plain text (set control_tls)")
     if not state.CFG.control_users:
@@ -358,7 +367,7 @@ def cli():
         if failed(cfg):
             print(f"ERROR: {cfg.message}")
             sys.exit(2)
-        lines, summary = posture.report(cfg)
+        lines, summary = posture.report(cfg, tls=tls_policy.support())   # this Python's TLS library (ADR-0207)
         for line in [*lines, summary]:
             print(line)
         sys.exit(0)

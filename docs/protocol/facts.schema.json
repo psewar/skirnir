@@ -107,6 +107,12 @@
       "type": "boolean",
       "description": "true (with upstream_release): while the upstream is held, a standby Ollama serves in its place and the OLLAMA frame says serving ollama.",
       "x-since-agent": "0.23.0"
+    },
+    "tunnel_key_exchange": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+      "description": "Key exchange the tunnel's TLS connection negotiated, as the agent saw it in its own handshake: Go's name of the group (X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 are hybrid post-quantum; X25519, CurveP256, CurveP384 classical), none for a tunnel without TLS, rsa for a legacy RSA key exchange. The router reports a value without ML-KEM as the node finding tunnel_key_exchange_classical (ADR-0209) and drops a value that does not match the pattern. Absent (agents before 0.45.0): unknown.",
+      "x-since-agent": "0.45.0"
     }
   },
   "additionalProperties": true,
@@ -123,11 +129,12 @@
       "local_ip": "192.0.2.21",
       "ollama_version": "0.13.0",
       "ollama_url": "http://127.0.0.1:11434",
-      "agent_version": "0.35.2",
+      "agent_version": "0.45.0",
       "ollama_managed": true,
       "ollama_push": true,
       "ollama_swap_gate": true,
-      "gpu_present": true
+      "gpu_present": true,
+      "tunnel_key_exchange": "X25519MLKEM768"
     },
     {
       "hostname": "cpu-node",

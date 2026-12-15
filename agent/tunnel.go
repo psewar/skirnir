@@ -236,6 +236,7 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 		return time.Since(start), fmt.Errorf("login: invalid challenge")
 	}
 	facts := t.facts(ctx)
+	facts.TunnelKeyExchange = keyExchangeOf(conn.NetConn()) // ADR-0209: what this handshake negotiated, as a fact
 	node := t.hb.node
 	msg := append(append(append([]byte{}, nonce...), []byte(node)...), t.id.pub...)
 	hello := map[string]any{"t": "hello", "node": node, "pubkey": t.id.PublicB64(), "sig": t.id.Sign(msg), "facts": facts, "agent": version}
@@ -257,7 +258,8 @@ func (t *Tunnel) session(ctx context.Context) (time.Duration, error) {
 	t.conn, t.connected, t.since, t.lastErr = conn, true, time.Now(), ""
 	t.mu.Unlock()
 	defer t.endSession() // every way out from here: read error, revocation, shutdown
-	t.log.Infof("tunnel: connected to %s, status %q (node %q, fingerprint %s)", t.url, peerText(st.State), peerText(t.getNode()), t.id.Fingerprint()[:16])
+	t.log.Infof("tunnel: connected to %s, status %q (node %q, fingerprint %s, key exchange %s)", t.url, peerText(st.State),
+		peerText(t.getNode()), t.id.Fingerprint()[:16], facts.TunnelKeyExchange)
 
 	// Heartbeat through the Tunnel
 	hbCtx, hbCancel := context.WithCancel(ctx)

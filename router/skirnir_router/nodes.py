@@ -173,6 +173,9 @@ class Node(Breaker):
         self.upstream_releasable = spec.get("upstream_releasable") is True
         # ... and runs a standby Ollama while it is held (agent fact upstream_fallback, agent >= 0.23.0)
         self.upstream_fallback = spec.get("upstream_fallback") is True
+        # Agent >= 0.45.0 (ADR-0209): the key exchange group its tunnel negotiated (X25519MLKEM768, X25519, ...); None =
+        # the agent cannot tell. A group without ML-KEM is the posture finding tunnel_key_exchange_classical.
+        self.tunnel_key_exchange = spec.get("tunnel_key_exchange")
         self.upstream_serving = ""    # agent report: "ollama" = the standby Ollama serves in place of the held server
         self.upstream_blocked = None  # agent report (>= 0.26.0): why it keeps the held server from starting, e.g. RAM
         self.upstream_state = ""      # agent report: "held" (stopped for the GPU), "starting", "" = answering
@@ -505,6 +508,7 @@ class Node(Breaker):
         self.openai_upstream = spec.get("upstream_api") == "openai"   # agent may switch between Ollama and an OpenAI server
         self.upstream_releasable = spec.get("upstream_releasable") is True
         self.upstream_fallback = spec.get("upstream_fallback") is True
+        self.tunnel_key_exchange = spec.get("tunnel_key_exchange")   # agent >= 0.45.0 (ADR-0209), None = unknown
         if spec.get("foreign_vram_baseline_gib") is not None:
             self.foreign_baseline_gib = float(spec["foreign_vram_baseline_gib"])
         self.max_inflight = int(spec["max_inflight"]) if spec.get("max_inflight") else None
@@ -719,6 +723,8 @@ class Node(Breaker):
             "ollama_env": dict(self.ollama_env) if self.ollama_env is not None else None,
             "posture": [{"code": f.code, "severity": f.severity, "risk": f.risk, "text": f.text, "next_step": f.next_step}
                         for f in self.env_findings],
+            # 0.75.0 (ADR-0209): the key exchange the agent reports for its tunnel, None when it cannot tell
+            "tunnel_key_exchange": self.tunnel_key_exchange,
             # 0.57.0 (ADR-0172): the declared configuration of the node's OpenAI-compatible server (None = not reported)
             "upstream_profile": copy.deepcopy(self.upstream_profile),
             # 0.66.0 (ADR-0187): model_load_api "llama-server" = the server loads and unloads single models (UI: llama-server)

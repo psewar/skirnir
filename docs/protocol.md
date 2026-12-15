@@ -80,6 +80,11 @@ With `ollama_managed: false` an agent from 0.38.0 on says why in `ollama_unmanag
 with it. Only for older agents, which send no reason, does the router still infer `tray` from the boolean (legacy). On a
 node whose upstream is an OpenAI-compatible server, the managed Ollama is the standby of `upstream_fallback`, and the
 heartbeat's `ollama_version` is the standby's version.
+`tunnel_key_exchange` (agent 0.45.0, ADR-0209) names the TLS key exchange group the agent's own handshake for this
+tunnel negotiated, as Go spells it (`X25519MLKEM768`, `X25519`, `CurveP256`, ...), `none` for a plain `ws://` tunnel and
+`rsa` for an RSA key exchange. The router keeps a plausible name with the node (a new login replaces it) and reports a
+group without ML-KEM as the node finding `tunnel_key_exchange_classical`; it ignores a value that is no plausible name,
+and an absent field claims nothing.
 
 ## Frames
 

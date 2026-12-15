@@ -1026,16 +1026,18 @@ def note_upstream_profile(node, b):
 
 
 def note_env_posture(node):
-    """ADR-0162: the posture findings of the node's reported Ollama settings against the configured role tiers
-    (posture.node_findings), as a fact on the node for its view. A finding that is new or changed is logged once, like
-    the posture lines at the start; the configuration can change in between, so the check runs with every heartbeat."""
-    found = posture.node_findings(state.CFG, {node.name: {"ollama_env": node.ollama_env, "models": node.models}})
+    """ADR-0162, ADR-0209: the posture findings of the node's reported Ollama settings against the configured role tiers
+    and of the key exchange its tunnel reports (posture.node_findings), as a fact on the node for its view. A finding
+    that is new or changed is logged once, like the posture lines at the start; the configuration can change in between,
+    so the check runs with every heartbeat."""
+    found = posture.node_findings(state.CFG, {node.name: {"ollama_env": node.ollama_env, "models": node.models,
+                                                          "tunnel_key_exchange": node.tunnel_key_exchange}})
     before = {f.line() for f in node.env_findings}
     for f in found:
         if f.line() not in before:
             log.warning("posture %s", f.line())
     if before and not found:
-        log.info("posture: node %s: no finding on its Ollama settings any more", node.name)
+        log.info("posture: node %s: no finding on its Ollama settings or its tunnel any more", node.name)
     node.env_findings = found
 
 

@@ -1,4 +1,4 @@
-"""Security posture of a loaded configuration as facts (TM-01, TM-11; ADR-0064).
+"""Security posture of a loaded configuration as facts (TM-01, TM-11, TM-18; ADR-0064).
 
 `router.py --posture <config.yaml>` and the start of the router report what the configuration allows that the threat
 model calls risky: an API port that serves unknown callers, a client policy changeable from the UI, clients recognised
@@ -9,13 +9,17 @@ finding names its code, severity, the risk it maps to and the next step; no secr
 session store, the sslmode of the DSN in the environment (never the DSN itself), or for a SQLite URL the file's location
 and mode (ADR-0114). At start the router also passes its own
 view of the file system (process_view.py, ADR-0083) and reports TLS files it could change; the CLI runs outside the
-unit and cannot see that view, so it leaves this check out.
+unit and cannot see that view, so it leaves this check out. Both pass the TLS library of the Python that runs them
+(tls_policy.support, ADR-0207/0209): one without ML-KEM gives every link a classical key exchange
+(tls_key_exchange_classical, TM-18), and behind a reverse proxy the proxy decides it (tls_key_exchange_at_proxy).
 
 Findings are facts, not errors: the router still starts. A finding the operator accepts stays visible on every start.
 
 `node_findings` (ADR-0162) adds what only the running router knows: the Ollama settings an agent reports for its Ollama
 child, against the role tiers on that node. They are no security risk but a configuration fact the operator reads in the
 same place (risk "performance"); the router logs them when a node's report changes them and shows them in the node view.
+The key exchange an agent reports for its tunnel (ADR-0209) is one: a group without ML-KEM is
+tunnel_key_exchange_classical (TM-18).
 """
 import hashlib
 import ipaddress
@@ -25,6 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .outcome import failed
 from .session_url import parse_store_url
+from . import tls_policy
 
 HIGH, MEDIUM, INFO = "high", "medium", "info"
 # sha256 of placeholder tokens from examples and tutorials; a client still using one has no real secret (ADR-0067).
@@ -53,9 +58,25 @@ def _loopback(host):
         return False
 
 
-def findings(cfg, environ=None, view=None):
+def findings(cfg, environ=None, view=None, tls=None):
     environ = os.environ if environ is None else environ
     out = []
+    # TM-18, ADR-0207: a TLS library without ML-KEM gives every link a classical key exchange. `tls` is the runtime's
+    # tls_policy.Support (the router's own at start, the CLI's with --posture); None leaves the check out.
+    if tls is not None and not tls.hybrid:
+        out.append(Finding("tls_key_exchange_classical", MEDIUM, "TM-18",
+                           f"{tls.runtime()} has no ML-KEM: the control and API port, the agents' tunnels and the router's "
+                           "own connections (cloud, Hindsight, session store) use a classical key exchange, and a recording "
+                           "of them could be decrypted once a quantum computer breaks it.",
+                           "run the router with OpenSSL 3.5 or newer (Debian 13, Ubuntu 26.04 LTS or newer, the router "
+                           "image or the IIS package) (ADR-0207)"))
+    if tls is not None and getattr(getattr(cfg, "hosting", None), "proxied", False):
+        out.append(Finding("tls_key_exchange_at_proxy", INFO, "TM-18",
+                           "TLS from clients and agents ends at the reverse proxy: its key exchange decides whether a "
+                           "recording of that traffic stays confidential against a future quantum computer.",
+                           f"let the proxy offer {tls_policy.HYBRID_GROUPS[0]} (nginx or HAProxy with OpenSSL 3.5 by "
+                           "default; IIS through Schannel only once the group is enabled); each agent's "
+                           "tunnel_key_exchange fact (node view) shows what its tunnel got (ADR-0209)"))
     # TM-14, ADR-0083: root helpers write the certificates; a file the router could change or replace would let a
     # compromised router steer what they write and where. Only the running router knows its unit's view (view).
     control_tls = getattr(cfg, "control_tls", None)
@@ -260,9 +281,13 @@ def node_findings(cfg, nodes):
     "models": names of the models the node has}}. An Ollama that runs several requests in parallel (OLLAMA_NUM_PARALLEL
     above 1) may give every slot the role tier's whole context and so need its KV cache that many times: Ollama 0.40.21
     did, and a 27B model at 196k tokens went partly into system RAM. One finding per node with such a tier (local, its
-    model on the node, num_ctx of at least LARGE_CONTEXT_TOKENS)."""
+    model on the node, num_ctx of at least LARGE_CONTEXT_TOKENS).
+
+    ADR-0209: `tunnel_key_exchange` (optional) is the group the node's agent reports for its tunnel (agent 0.45.0); one
+    without ML-KEM is the finding tunnel_key_exchange_classical. Absent = the agent cannot tell, nothing is claimed."""
     out = []
     for name, seen in sorted(nodes.items()):
+        out.extend(_tunnel_key_exchange(name, seen.get("tunnel_key_exchange")))
         parallel = ollama_num_parallel(seen.get("ollama_env"))
         if parallel is None or parallel <= 1:
             continue
@@ -282,6 +307,23 @@ def node_findings(cfg, nodes):
                            "set OLLAMA_NUM_PARALLEL=1 in the env of the agent's Ollama child (children[].env), or lower the "
                            "tier's num_ctx; /admin/state shows each loaded model's ram_gib (loaded_memory)"))
     return out
+
+
+def _tunnel_key_exchange(name, group):
+    """ADR-0209: a tunnel whose agent reports a key exchange without ML-KEM. The recorded tunnel (prompts, answers, the
+    node's login) could be decrypted once a quantum computer breaks the classical part ("harvest now, decrypt later")."""
+    group = tls_policy.reported_group(group)
+    if group is None or tls_policy.is_post_quantum(group):
+        return []
+    if group == tls_policy.NO_TLS:
+        return [Finding("tunnel_key_exchange_classical", MEDIUM, "TM-18",
+                        f"node {name}'s tunnel runs without TLS (router.allow_plain_http on the agent).",
+                        "point the agent at the router's https:// URL")]
+    return [Finding("tunnel_key_exchange_classical", MEDIUM, "TM-18",
+                    f"node {name}'s agent reports the classical key exchange {group} for its tunnel: a recording of it "
+                    "could be decrypted once a quantum computer breaks that group.",
+                    "run the router, or the reverse proxy in front of it, with OpenSSL 3.5 or newer so it offers "
+                    f"{tls_policy.HYBRID_GROUPS[0]}; the agent offers it by default (ADR-0207)")]
 
 
 def _state_dir(cfg):
@@ -312,9 +354,9 @@ def _sqlite_file(path):
     return out
 
 
-def report(cfg, environ=None, view=None):
+def report(cfg, environ=None, view=None, tls=None):
     """(lines, summary) for the CLI and the start log."""
-    found = findings(cfg, environ, view)
+    found = findings(cfg, environ, view, tls)
     order = {HIGH: 0, MEDIUM: 1, INFO: 2}
     lines = [f.line() for f in sorted(found, key=lambda f: (order[f.severity], f.code))]
     counts = {s: sum(1 for f in found if f.severity == s) for s in (HIGH, MEDIUM, INFO)}

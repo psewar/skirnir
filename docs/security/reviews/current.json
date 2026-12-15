@@ -2,26 +2,121 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "dc28c63a36a185e5efbae02d7d5d295e360f9734",
- "change_digest": "00fe55fbbe5d2bbfcfabda07adf4a9d823ab557bc60e5f4a435e5736749cd141",
+ "base_sha": "8986a74e897bf36762577d331cc54ef89955419e",
+ "change_digest": "ffad37166dc086fefc03703760526626556d1056a7bfed4353b555128b8d3cf0",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "README.de.md",
+  "README.md",
+  "agent/app.go",
+  "agent/config.example.yaml",
+  "agent/config.go",
+  "agent/facts.go",
+  "agent/keyexchange_test.go",
+  "agent/routertls.go",
+  "agent/routertls_test.go",
+  "agent/setup_linux.go",
+  "agent/tunnel.go",
+  "agent/updater.go",
+  "design/post-quantum-cryptography.md",
+  "docs/adr/0207-tls-links-prefer-a-hybrid-post-quantum-key-exchange-with-a-classical-fallback.md",
+  "docs/adr/0208-router-and-agent-can-require-the-hybrid-key-exchange-on-their-links.md",
+  "docs/adr/0209-the-key-exchange-of-the-runtime-and-of-each-tunnel-is-reported-as-a-fact.md",
+  "docs/adr/0210-certificates-node-identities-and-pins-stay-classical-for-now.md",
+  "docs/adr/0211-symmetric-primitives-hashes-and-hmacs-stay-as-they-are.md",
+  "docs/adr/README.md",
+  "docs/install-agent.de.md",
+  "docs/install-agent.md",
+  "docs/install-router.de.md",
+  "docs/install-router.md",
+  "docs/protocol.de.md",
+  "docs/protocol.md",
+  "docs/protocol/facts.schema.json",
+  "docs/security/reviews/current.json",
+  "docs/security/risk-register.json",
+  "docs/security/threat-model.de.md",
+  "docs/security/threat-model.md",
+  "router/config.example.yaml",
+  "router/skirnir_router/app.py",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/config.py",
+  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/poll.py",
+  "router/skirnir_router/posture.py",
+  "router/skirnir_router/registry.py",
+  "router/skirnir_router/tls_policy.py",
+  "router/ui.js",
+  "test/fake_agent.py",
+  "test/selftest_ollama_env.py",
+  "test/selftest_tls_key_exchange.py"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.74.0 / agent 0.44.2 (tag v0.80.0): the changelog row v0.80.0 takes the table's link form. It is the only unreleased row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The added line names only the public release URL of this repository.",
- "findings": [],
+ "risk_ids": [
+  "TM-18",
+  "TM-02",
+  "TM-06",
+  "TM-07",
+  "TM-13",
+  "TM-16"
+ ],
+ "boundaries": [
+  "B1",
+  "B2",
+  "B3",
+  "B6",
+  "B7",
+  "B8",
+  "B9"
+ ],
+ "summary": "Router 0.75.0 / agent 0.45.0: hybrid post-quantum key exchange on TLS links (ADR-0207 to ADR-0211, new threat TM-18). Traced: (1) the router's listener context, moved from app.py into tls_policy.server_context. The default keeps the previous context exactly (PROTOCOL_TLS_SERVER, minimum TLS 1.2, load_cert_chain, no group list), so OpenSSL's default list applies. hybrid_required adds set_groups with the three hybrid groups and minimum TLS 1.3. The start calls tls_policy.refusal before it builds the context and exits 2 on a runtime that cannot honour it, and config.py refuses hybrid_required without control_tls and behind a reverse proxy (hosting.proxied). So a required mode can never silently run as preferred. (2) Outgoing connections (aiohttp _make_ssl_context, asyncpg, paho) are unchanged, and the self-test checks that both aiohttp contexts offer the hybrid group. (3) The agent's routerTLSConfig. Without ca_file and with the default it returns nil as before; with ca_file it returns the same RootCAs and minimum TLS 1.2 as before; hybrid_required sets CurvePreferences to the hybrid groups and minimum TLS 1.3. It is used by the tunnel dialer and the updater's download transport (both towards the router). setup_linux only validates the CA file. (4) The new untrusted input facts.tunnel_key_exchange from an authenticated agent (B3). registry.node_spec_from_entry keeps it only when it fully matches [A-Za-z][A-Za-z0-9_]{0,31}, else None, and so does a reload from nodes.json. It reaches nodes.Node, /admin/state (behind control auth), the node-finding text, the log line and the web UI. The UI builds nodes with text content (h()), so no markup or line break can enter the log or the page. (5) The new posture findings name Python and OpenSSL versions only in the start log and the --posture CLI; router-level findings are not served over HTTP. (6) The protocol schema adds an optional string with the same pattern; additionalProperties and older agents are unaffected. (7) ci.yml only gains a step that runs the new self-test, with no permission, secret or trigger change. TLS 1.3 binds the ClientHello's groups into the transcript that the server's certificate signature covers, so an active attacker today cannot strip the hybrid group from a hybrid-capable pair without the handshake failing. One issue found and fixed: an agent with key_exchange hybrid_required and an http:// router URL (allow_plain_http) would have run without any key exchange while the setting promises a hybrid one; validate now refuses that combination. A rejected-case test was added and confirmed to fail without the check. Also adjusted: the node view showed the new finding under a heading about Ollama, which is now 'Notes on the node', with a row for the tunnel's key exchange.",
+ "findings": [
+  {
+   "id": "PQ-1",
+   "evidence": "agent/config.go validate: routerTLSConfig is not used for a ws:// tunnel, so router.key_exchange: hybrid_required with router.url http:// and allow_plain_http was accepted and the tunnel ran in plain text. The setting promises a hybrid post-quantum key exchange the link does not have (TM-18, B3).",
+   "resolution": "validate refuses hybrid_required with an http:// router URL and says why; TestRouterTLSConfigKeyExchangeModes covers the accepted default and the refused combination, and fails when the check is removed.",
+   "disposition": "fixed"
+  }
+ ],
  "tests": [
+  {
+   "command": "python test/selftest_tls_key_exchange.py",
+   "result": "passed",
+   "evidence": "local Python 3.12.10 / OpenSSL 3.0.16: 16 tests, 2 hybrid tests skipped as designed. Router image (Python 3.15.2, OpenSSL 3.5.9): 15 passed, only the start-refusal test skipped because that runtime can require it. Debian 13 python3 (3.13.5, OpenSSL 3.5.9): passed. A mutation that removes set_groups makes the required-refusal test fail."
+  },
+  {
+   "command": "go test ./... (agent, Windows)",
+   "result": "passed",
+   "evidence": "includes keyexchange_test.go: hybrid preferred, classical fallback, required refused by a classical router before any hello, hello validates against hello.schema.json, plain connection reports none, plain-http refusal (mutation checked)."
+  },
+  {
+   "command": "go vet ./... with GOOS=windows and GOOS=linux; gofmt -l .",
+   "result": "passed",
+   "evidence": "no output from gofmt, vet clean."
+  },
+  {
+   "command": "every test/selftest_*.py named in .github/workflows (130 files)",
+   "result": "passed",
+   "evidence": "0 failures, Windows, Python 3.12.10."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "346 checks, 0 failures (Windows, Python 3.12.10); ports 21434/21435/210xx were free and no other run was active."
+  },
+  {
+   "command": "ruff check .; python test/check_control_flow.py; python test/check_adr_index.py; python test/check_config_example.py; python router/router.py --check router/config.example.yaml --pure",
+   "result": "passed",
+   "evidence": "all clean; 211 ADRs, 398 schema keys."
+  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "0 findings; run after staging this record."
   },
   {
    "command": "python tools/check_neutral.py",
    "result": "passed",
-   "evidence": "files and branch commits, with the private site term lists; run after committing."
+   "evidence": "files and branch commits with the private site term lists; run after committing."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -30,6 +125,10 @@
   }
  ],
  "limitations": [
-  "Scope is the first cell of one row of CHANGELOG.md; nothing else was reviewed for this change."
+  "facts.tunnel_key_exchange is the agent's own statement about its handshake. A compromised agent can misreport it, but it already sees the plaintext of its tunnel. The router does not cross-check it, because Python before 3.15 cannot name a connection's group.",
+  "Authentication stays classical (certificates, the agent's Ed25519 identity, TLS proxy pins; ADR-0210). An active attacker with a future quantum computer could impersonate a peer; this change protects recorded traffic only.",
+  "Behind a reverse proxy (including the IIS package) the proxy's TLS library decides the key exchange. Schannel offers the hybrid groups only once an operator enables them.",
+  "hybrid_required on the router needs Python 3.15 and OpenSSL 3.5. Of the supported runtimes only the router image has both. Debian 12 and Ubuntu 24.04 LTS hosts stay classical and report tls_key_exchange_classical.",
+  "Not run locally: the Go tests on Linux, and the router self-tests on OpenSSL 3.5 outside the router image and Debian 13 containers; CI covers Linux. paramiko's SSH key exchange in deploy/deploy.py was inventoried (K15) but not changed or tested here."
  ]
 }
