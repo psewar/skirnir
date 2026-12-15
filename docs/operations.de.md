@@ -252,6 +252,26 @@ braucht `update.allow_downgrade: true` in der Konfiguration des Knotens
 die Release-Binary nach dem Build Authenticode-signiert (`agent/sign.ps1`; `deploy.py --agent` verweigert eine unsignierte
 Binary, sobald ein Signier-Thumbprint konfiguriert ist).
 
+**Hybride Signatur (Post-Quanten).** Ein Release kann eine zweite Signatur über dasselbe Manifest tragen, erzeugt mit
+einem ML-DSA-65-Schlüssel (FIPS 204); ein gefälschtes Update müsste dann Ed25519 und ML-DSA brechen
+([ADR-0207](adr/0207-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)). Der ML-DSA-Schlüssel ist
+freiwillig und liegt neben dem Ed25519-Schlüssel:
+
+```bash
+python deploy/agent_keys.py --keys <ordner> create --mldsa   # braucht den Ed25519-Schlüssel und cryptography 48 oder neuer
+python deploy/agent_keys.py --keys <ordner> state            # beide öffentlichen Teile
+```
+
+Danach signieren `sign-release` und `deploy.py --agent` mit beiden Schlüsseln; die Update-Ansicht der Weboberfläche zeigt
+*Hybrid-Signatur (ML-DSA-65): signiert*. Ein Knoten verlangt die hybride Signatur, sobald seine Konfiguration den
+öffentlichen ML-DSA-Schlüssel in `update.mldsa_public_keys` nennt (Agent 0.45.0, siehe
+[install-agent.de.md](install-agent.de.md#updates-und-der-update-schlüssel)); er meldet dann
+`update_signatures: ["ed25519", "mldsa65"]`. Der Router (0.75.0) schickt einem solchen Knoten kein Release ohne die
+ML-DSA-Signatur und sagt, warum. Schlüsselwechsel und ein verlorener Schlüssel gehen wie beim Ed25519-Schlüssel, mit
+`--mldsa` (`next --mldsa`, `use-next --mldsa`, `replace-lost --mldsa "<grund>"`); während eines Wechsels nennt der
+Knoten beide ML-DSA-Schlüssel. Das Werkzeug signiert nicht, wenn der ML-DSA-Schlüssel existiert, das installierte
+`cryptography` ihn aber nicht nutzen kann.
+
 ## Ein Release prüfen
 
 Wird ein Release veröffentlicht, baut der Workflow *Release provenance* die Agent-Binaries aus dem Tag nach (sauberer

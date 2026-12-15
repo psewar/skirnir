@@ -539,6 +539,14 @@ func (c *Config) validate() error {
 	if _, err := routerTLSConfig(c.Router.CAFile); err != nil {
 		return err
 	}
+	// ADR-0207: the ML-DSA keys are the second half of a hybrid signature; check them at load, not at the first order
+	if _, err := c.Update.trustedMLDSAKeys(); err != nil {
+		return err
+	}
+	if len(c.Update.MLDSAPublicKeys) > 0 && c.Update.PublicKey == "" && len(c.Update.PublicKeys) == 0 {
+		return fmt.Errorf("update.mldsa_public_keys is set but update.public_key is not: the update signature is hybrid " +
+			"(Ed25519 and ML-DSA-65), and the agent would refuse every order")
+	}
 	if c.MQTT.on() && c.MQTT.Host != "" { // only check local MQTT-Config if set (otherwise the Router provisions it)
 		if c.MQTT.Password == "" && c.MQTT.PasswordSecret == "" {
 			return fmt.Errorf("mqtt.password or mqtt.password_secret missing")

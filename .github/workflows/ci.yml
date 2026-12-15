@@ -78,6 +78,7 @@ jobs:
       - run: python test/selftest_report_crosscheck.py
       - run: python test/selftest_agent_revocation.py
       - run: python test/selftest_key_rotation.py
+      - run: python test/selftest_update_signature.py   # hybrid Ed25519 + ML-DSA-65 agent-update signature (ADR-0207)
       - run: python test/selftest_english_names.py
       - run: python test/selftest_toolcall_rescue.py
       - run: python test/selftest_availability.py

@@ -263,13 +263,15 @@
       "priority": "P2",
       "status": "open",
       "scenario": "Compromised release or old valid manifest.",
-      "controls": "Signed agent manifest and hash; separate Ollama source/checksum. Since agent 0.28.0 the agent refuses a signed version older than the running release (ADR-0054); deliberate rollback only with the node-local update.allow_downgrade switch. Since agent 0.29.0 several node-local keys can be trusted (update.public_keys) and deploy.py prepares and switches the signing key (ADR-0058). A rotation has been practised once in the deployment: agent 0.29.1 was signed only with the new key and accepted by every node before the old key was removed. Since ADR-0066 deploy.py --agent never creates a signing key; --create-agent-key makes the first one and --replace-lost-agent-key \"<reason>\" a recorded replacement; agent/Set-UpdateKey.ps1 performs the node step (Add, Complete, Replace) with backup, check-config and rollback.",
+      "controls": "Signed agent manifest and hash; separate Ollama source/checksum. Since agent 0.28.0 the agent refuses a signed version older than the running release (ADR-0054); deliberate rollback only with the node-local update.allow_downgrade switch. Since agent 0.29.0 several node-local keys can be trusted (update.public_keys) and deploy.py prepares and switches the signing key (ADR-0058). A rotation has been practised once in the deployment: agent 0.29.1 was signed only with the new key and accepted by every node before the old key was removed. Since ADR-0066 deploy.py --agent never creates a signing key; --create-agent-key makes the first one and --replace-lost-agent-key \"<reason>\" a recorded replacement; agent/Set-UpdateKey.ps1 performs the node step (Add, Complete, Replace) with backup, check-config and rollback. Since agent 0.45.0 (ADR-0207) update.mldsa_public_keys makes the signature hybrid: the agent also requires an ML-DSA-65 signature over the same manifest, agent_keys.py keeps the optional ML-DSA key with the same rotation and lost-key steps (--mldsa), and the router does not send a release without it to a node whose facts.update_signatures name mldsa65.",
       "next_action": "Keep the signing key offline from the router; consider a pre-trusted offline backup key in update.public_keys; keep the Ollama source check independent.",
       "owner_role": "maintainer and operator",
       "test_refs": [
         "agent/ollamaupdate_test.go",
         "agent/updater_test.go",
-        "test/selftest_key_rotation.py"
+        "test/selftest_key_rotation.py",
+        "agent/updater_mldsa_test.go",
+        "test/selftest_update_signature.py"
       ],
       "validation_gap": "V13: rotation practised once; lost-key recovery is tooled and unit-tested but not yet practised in the deployment."
     },

@@ -110,6 +110,7 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 		f.OllamaSwapGate = a.ollamaUp.SwapGate()
 		f.UpstreamRelease = a.upHold != nil
 		f.UpstreamFallback = a.upHold != nil && a.upHold.fbChild != ""
+		f.UpdateSignatures = cfg.Update.requiredSignatures() // 0.45.0 (ADR-0207)
 		return f
 	}
 	a.tunnel = newTunnel(cfg.Router.URL, cfg.Tunnel.Upstream, a.id, a.hb, facts, log)

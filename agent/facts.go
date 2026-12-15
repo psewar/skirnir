@@ -48,6 +48,10 @@ type Facts struct {
 	// GPUPresent (0.36.0, ADR-0102): whether the agent found a GPU (gpu.probe). Always sent; a router that does not see
 	// it (older agent) assumes a GPU, as every agent before 0.36.0 had one.
 	GPUPresent bool `json:"gpu_present"`
+	// UpdateSignatures (0.45.0, ADR-0207): the signatures this agent requires on an update manifest, ["ed25519"] or, with
+	// update.mldsa_public_keys, ["ed25519", "mldsa65"]. Left out with updates switched off. The router refuses to send an
+	// order whose manifest lacks one, instead of learning it from the agent's refusal.
+	UpdateSignatures []string `json:"update_signatures,omitempty"`
 }
 
 func collectFacts(ctx context.Context, routerURL, upstream, api string, gpu *GPU) Facts {

@@ -107,6 +107,12 @@
       "type": "boolean",
       "description": "true (with upstream_release): while the upstream is held, a standby Ollama serves in its place and the OLLAMA frame says serving ollama.",
       "x-since-agent": "0.23.0"
+    },
+    "update_signatures": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z0-9_]{1,32}$"},
+      "description": "The signatures the agent requires on an agent-update manifest (ADR-0207): [\"ed25519\"], or [\"ed25519\", \"mldsa65\"] when its update.mldsa_public_keys asks for the hybrid signature. Absent with updates switched off or from agents before 0.45.0, which require ed25519 only. The router does not send an update order whose manifest lacks a signature it knows to be required (mldsa65: the manifest's signature_mldsa65); a kind the router does not know it cannot check, and the agent refuses an order without it.",
+      "x-since-agent": "0.45.0"
     }
   },
   "additionalProperties": true,
@@ -123,11 +129,12 @@
       "local_ip": "192.0.2.21",
       "ollama_version": "0.13.0",
       "ollama_url": "http://127.0.0.1:11434",
-      "agent_version": "0.35.2",
+      "agent_version": "0.45.0",
       "ollama_managed": true,
       "ollama_push": true,
       "ollama_swap_gate": true,
-      "gpu_present": true
+      "gpu_present": true,
+      "update_signatures": ["ed25519", "mldsa65"]
     },
     {
       "hostname": "cpu-node",

@@ -356,6 +356,21 @@ schreibt `manifest.json` und die nach dem Release benannten Binaries (Standard `
 `/etc/skirnir-router/agent/` auf den Router kopieren. Rollout, Schlüsselwechsel (`next`, `use-next`) und ein verlorener
 Schlüssel (`replace-lost "<grund>"`): [operations.de.md](operations.de.md#agent-updates-und-rollout).
 
+**Hybride Signatur (Post-Quanten, Agent 0.45.0).** Hat der Betreiber einen ML-DSA-65-Schlüssel (`agent_keys.py create
+--mldsa`), kann ein Knoten verlangen, dass jedes Release zusätzlich eine gültige ML-DSA-65-Signatur trägt
+([ADR-0207](adr/0207-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)):
+
+```yaml
+update:
+  public_key: <base64 Ed25519>
+  mldsa_public_keys: [<base64 ML-DSA-65, die Zeile aus `agent_keys.py state`>]
+```
+
+Der Knoten lehnt dann ein Release mit der Ed25519-Signatur allein ab und behält seine Binary. `check-config` lehnt einen
+Schlüssel ab, der kein öffentlicher ML-DSA-65-Schlüssel ist (mit seiner Position), ebenso `mldsa_public_keys` ohne
+`public_key`. Ohne die Einstellung ändert sich nichts. `Set-UpdateKey.cmd` kann ML-DSA-Schlüssel noch nicht setzen: unter
+Windows die Konfigurationsdatei bearbeiten, `skirnir-agent check-config` ausführen und den Dienst neu starten.
+
 ## Agent-Befehle
 
 | Befehl | Was er tut |
