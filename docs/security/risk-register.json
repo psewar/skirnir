@@ -263,7 +263,7 @@
       "priority": "P2",
       "status": "open",
       "scenario": "Compromised release or old valid manifest.",
-      "controls": "Signed agent manifest and hash; separate Ollama source/checksum. Since agent 0.28.0 the agent refuses a signed version older than the running release (ADR-0054); deliberate rollback only with the node-local update.allow_downgrade switch. Since agent 0.29.0 several node-local keys can be trusted (update.public_keys) and deploy.py prepares and switches the signing key (ADR-0058). A rotation has been practised once in the deployment: agent 0.29.1 was signed only with the new key and accepted by every node before the old key was removed. Since ADR-0066 deploy.py --agent never creates a signing key; --create-agent-key makes the first one and --replace-lost-agent-key \"<reason>\" a recorded replacement; agent/Set-UpdateKey.ps1 performs the node step (Add, Complete, Replace) with backup, check-config and rollback. Since agent 0.45.0 (ADR-0207) update.mldsa_public_keys makes the signature hybrid: the agent also requires an ML-DSA-65 signature over the same manifest, agent_keys.py keeps the optional ML-DSA key with the same rotation and lost-key steps (--mldsa), and the router does not send a release without it to a node whose facts.update_signatures name mldsa65.",
+      "controls": "Signed agent manifest and hash; separate Ollama source/checksum. Since agent 0.28.0 the agent refuses a signed version older than the running release (ADR-0054); deliberate rollback only with the node-local update.allow_downgrade switch. Since agent 0.29.0 several node-local keys can be trusted (update.public_keys) and deploy.py prepares and switches the signing key (ADR-0058). A rotation has been practised once in the deployment: agent 0.29.1 was signed only with the new key and accepted by every node before the old key was removed. Since ADR-0066 deploy.py --agent never creates a signing key; --create-agent-key makes the first one and --replace-lost-agent-key \"<reason>\" a recorded replacement; agent/Set-UpdateKey.ps1 performs the node step (Add, Complete, Replace) with backup, check-config and rollback. Since agent 0.46.0 (ADR-0213) update.mldsa_public_keys makes the signature hybrid: the agent also requires an ML-DSA-65 signature over the same manifest, agent_keys.py keeps the optional ML-DSA key with the same rotation and lost-key steps (--mldsa), and the router does not send a release without it to a node whose facts.update_signatures name mldsa65.",
       "next_action": "Keep the signing key offline from the router; consider a pre-trusted offline backup key in update.public_keys; keep the Ollama source check independent.",
       "owner_role": "maintainer and operator",
       "test_refs": [
@@ -385,6 +385,29 @@
         "test/selftest_posture.py"
       ],
       "validation_gap": "Wyoming has no authentication or TLS by design; the address check trusts the network's addressing (no spoofing protection beyond TCP). Throughput limits per source are not enforced."
+    },
+    {
+      "id": "TM-18",
+      "title": "Recorded traffic decrypted by a future quantum computer",
+      "boundaries": [
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6"
+      ],
+      "priority": "P2",
+      "status": "open",
+      "scenario": "An observer records TLS traffic today (agent tunnels, API and control port, the router's connections to cloud providers, Hindsight and the session store) and decrypts it once a quantum computer breaks the classical key exchange (X25519, ECDH) of those sessions: prompts, answers, session content and logins are exposed years later.",
+      "controls": "Since router 0.75.0 and agent 0.45.0 (ADR-0207 to ADR-0209): every TLS link keeps the library default, which prefers the hybrid group X25519MLKEM768 where both ends have ML-KEM (Go 1.24+, OpenSSL 3.5+) and falls back to a classical group otherwise; tests handshake the router's real contexts and the agent's dialer; the start log and posture report name a router runtime without ML-KEM (tls_key_exchange_classical) and a reverse proxy that decides the key exchange (tls_key_exchange_at_proxy); each agent reports its tunnel's negotiated group, a classical one is the node finding tunnel_key_exchange_classical; router.control_tls.key_exchange and the agent's router.key_exchange can require the hybrid groups (hybrid_required), refusing a peer without them in the handshake.",
+      "next_action": "Run the router on OpenSSL 3.5 or newer (Debian 13, the router image, the IIS package), resolve classical tunnels, and consider hybrid_required on agents; follow ADR-0210's triggers for authentication.",
+      "owner_role": "maintainer and operator",
+      "test_refs": [
+        "test/selftest_tls_key_exchange.py",
+        "agent/keyexchange_test.go"
+      ],
+      "validation_gap": "Peers without ML-KEM (routers on OpenSSL 3.0, older API clients, providers and PostgreSQL servers outside the operator's control) still get classical sessions; the router does not report the key exchange of individual API clients before Python 3.15; requiring it on the router needs Python 3.15; authentication (certificates, node keys, update signature) stays classical and so does not stop an active attacker who already has a quantum computer (ADR-0210)."
     }
   ]
 }

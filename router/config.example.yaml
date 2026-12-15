@@ -162,6 +162,10 @@ router:
   control_tls:                   # Zertifikat fuer public_url (z. B. Let's Encrypt); Renewal -> skirnir-router-cert.path startet den Dienst neu
     cert: /etc/skirnir-router/certs/fullchain.pem
     key: /etc/skirnir-router/certs/privkey.pem
+    # key_exchange: hybrid_preferred   # TLS key exchange of the router's listeners: hybrid_preferred = OpenSSL's default
+    #                                  # (hybrid post-quantum X25519MLKEM768 first from OpenSSL 3.5, classical fallback);
+    #                                  # hybrid_required = refuse clients and agents without it (needs Python >= 3.15 and
+    #                                  # OpenSSL >= 3.5, e.g. the router image; not behind a reverse proxy) (0.75.0, ADR-0208)
   ollama_poll_s: 5                # Takt fuer /api/tags + /api/ps (welche Modelle geladen sind)
   heartbeat_interval_s: 2         # Takt, in dem Agenten GPU-Auslastung und VRAM melden; wird an die Agenten
                                   # provisioniert und gilt bei deren naechster Verbindung (also nach dem Deploy)

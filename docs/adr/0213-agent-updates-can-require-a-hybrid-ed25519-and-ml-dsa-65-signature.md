@@ -74,10 +74,10 @@ Chosen option 2.
   recovery files). It is never created without the Ed25519 key. `sign-release` and `deploy.py --agent` sign with both
   keys once the ML-DSA key exists (`signature_mldsa65` in `manifest.json`, pure ML-DSA, empty context). They refuse
   before writing or connecting when the key exists but the installed `cryptography` cannot use it.
-* **Router 0.75.0**: keeps a well-formed `signature_mldsa65` and passes it on in the update order. It refuses an order,
+* **Router 0.76.0**: keeps a well-formed `signature_mldsa65` and passes it on in the update order. It refuses an order,
   sending nothing, when the node's facts say it requires `mldsa65` and the manifest has no ML-DSA signature, naming the
   fix. The updates view shows whether the stored release is hybrid-signed.
-* **Agent 0.45.0**: `update.mldsa_public_keys` (list, rotation as with `public_keys`). Set, an order needs the Ed25519
+* **Agent 0.46.0**: `update.mldsa_public_keys` (list, rotation as with `public_keys`). Set, an order needs the Ed25519
   signature and an ML-DSA-65 signature valid under one of these keys; each half alone is refused. `check-config` refuses
   a malformed key with its position, and ML-DSA keys without an Ed25519 key. The hello reports
   `update_signatures` (`["ed25519"]` or `["ed25519", "mldsa65"]`).
@@ -94,8 +94,9 @@ Chosen option 2.
 * Bad, because the operator now keeps two keys and two rotations. `Set-UpdateKey.ps1` (Windows) does not handle ML-DSA
   keys yet: on Windows nodes `update.mldsa_public_keys` is edited in the configuration file, followed by `check-config`
   and a service restart.
-* Neutral: node identities, the router certificate and the TLS proxy pins stay classical (ADR-0210 in the post-quantum
-  key exchange change); this ADR moves only the update anchor.
+* Neutral: node identities, the router certificate and the TLS proxy pins stay classical
+  ([ADR-0210](0210-certificates-node-identities-and-pins-stay-classical-for-now.md)); this ADR moves only the update
+  anchor.
 
 ### Confirmation
 
@@ -113,5 +114,6 @@ Chosen option 2.
 * FIPS 204 (ML-DSA); Go `crypto/mldsa` (Go 1.27); `cryptography` ML-DSA documentation and changelog (47.0.0 module,
   48.0.0 OpenSSL 3.5 support).
 * NIST IR 8547 (final, October 2026); BSI TR-02102-1 (version 2026-01).
-* Inventory and the key exchange part of the transition: the post-quantum key exchange change
-  (`design/post-quantum-cryptography.md`, ADR-0207 to ADR-0211 there). Whichever change merges second renumbers its ADRs.
+* Inventory and the key exchange part of the transition: `design/post-quantum-cryptography.md` and
+  [ADR-0207](0207-tls-links-prefer-a-hybrid-post-quantum-key-exchange-with-a-classical-fallback.md) to
+  [ADR-0211](0211-symmetric-primitives-hashes-and-hmacs-stay-as-they-are.md).

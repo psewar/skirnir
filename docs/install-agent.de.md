@@ -242,6 +242,31 @@ router:
 
 **Bricht Konfigurationen mit `http://`:** `allow_plain_http` mit dem Grund ergänzen, besser auf `https://` umstellen.
 
+## Post-Quanten-Schlüsselaustausch
+
+Das TLS des Agenten (Go) bietet zuerst die hybriden Post-Quanten-Gruppen X25519MLKEM768, SecP256r1MLKEM768 und
+SecP384r1MLKEM1024 an und fällt für einen Router oder Reverse-Proxy ohne sie auf eine klassische Gruppe zurück
+([ADR-0207](adr/0207-tls-links-prefer-a-hybrid-post-quantum-key-exchange-with-a-classical-fallback.md)). Die
+Protokollzeile des Tunnels nennt das Ergebnis, z. B. `tunnel: connected to wss://..., ... key exchange X25519MLKEM768`,
+und ab Agent 0.45.0 meldet der Agent es dem Router (`tunnel_key_exchange`, in der Knotenansicht;
+[ADR-0209](adr/0209-the-key-exchange-of-the-runtime-and-of-each-tunnel-is-reported-as-a-fact.md)). Ein Router mit
+OpenSSL 3.5 oder neuer bekommt die hybride Gruppe, einer mit OpenSSL 3.0 eine klassische, siehe
+[install-router.de.md](install-router.de.md#post-quanten-schlüsselaustausch).
+
+Um einen Router ohne die hybride Gruppe abzulehnen, sie verlangen:
+
+```yaml
+router:
+  url: https://<name>:11435
+  key_exchange: hybrid_required   # Vorgabe: hybrid_preferred
+```
+
+Tunnel und Update-Downloads bieten dann nur die hybriden Gruppen und TLS 1.3 an; ein Router oder Proxy ohne sie scheitert
+am Handshake, bevor der Agent seine Anmeldung sendet, und der Agent versucht es weiter wie bei einem unerreichbaren Router
+([ADR-0208](adr/0208-router-and-agent-can-require-the-hybrid-key-exchange-on-their-links.md)). `check-config` lehnt einen
+unbekannten Wert ab und `hybrid_required` mit einer `http://`-Router-Adresse. Verbindungen zu MQTT, zum Secret-Store und
+zur Release-Quelle von Ollama behalten die Vorgabe von Go mit Rückfall.
+
 ## Knoten freigeben
 
 Ein neuer Agent erzeugt beim ersten Start seinen Ed25519-Schlüssel, meldet sich an und wartet in der Web-UI unter *Knoten*
@@ -356,9 +381,9 @@ schreibt `manifest.json` und die nach dem Release benannten Binaries (Standard `
 `/etc/skirnir-router/agent/` auf den Router kopieren. Rollout, Schlüsselwechsel (`next`, `use-next`) und ein verlorener
 Schlüssel (`replace-lost "<grund>"`): [operations.de.md](operations.de.md#agent-updates-und-rollout).
 
-**Hybride Signatur (Post-Quanten, Agent 0.45.0).** Hat der Betreiber einen ML-DSA-65-Schlüssel (`agent_keys.py create
+**Hybride Signatur (Post-Quanten, Agent 0.46.0).** Hat der Betreiber einen ML-DSA-65-Schlüssel (`agent_keys.py create
 --mldsa`), kann ein Knoten verlangen, dass jedes Release zusätzlich eine gültige ML-DSA-65-Signatur trägt
-([ADR-0207](adr/0207-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)):
+([ADR-0213](adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)):
 
 ```yaml
 update:
@@ -401,4 +426,6 @@ Selbst-Update endet dann als fehlgeschlagener Auftrag, und die alte Binary läuf
 das Beispiel nicht setzt, steht als auskommentierte Zeile mit seiner Vorgabe und seiner Wirkung da (`# key: value   # ...`),
 im Block, zu dem er gehört. Die Tests des Agenten prüfen das (`agent/config_example_test.go`, Teil von `go test ./...` in
 der CI, [ADR-0206](adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md)); bewusst lassen
-sie keinen Schlüssel aus.
+sie keinen Schlüssel aus. Ein Schalter (`true`/`false`) zeigt den Wert, mit dem der Agent ohne den Schlüssel arbeitet,
+und sein Kommentar sagt, was der andere Wert bewirkt; auch das prüft `agent/config_example_defaults_test.go`
+([ADR-0212](adr/0212-the-agents-example-configuration-shows-each-switchs-default.md)).

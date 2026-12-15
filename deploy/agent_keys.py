@@ -1,4 +1,4 @@
-"""Agent signing keys and signed agent releases (ADR-0058, ADR-0066, ADR-0068, ADR-0207). Standalone: needs only Python
+"""Agent signing keys and signed agent releases (ADR-0058, ADR-0066, ADR-0068, ADR-0213). Standalone: needs only Python
 and the `cryptography` package, no SSH and no deploy environment. The key folder is --keys <dir> (or $SKIRNIR_OPS); keep
 it off the router.
 
@@ -13,7 +13,7 @@ it off the router.
                                                                   /etc/skirnir-router/agent/
 
 With --mldsa, create, next, use-next and replace-lost act on the ML-DSA-65 key of the hybrid update signature instead
-(ADR-0207): a second, post-quantum signature over the same manifest, which nodes with update.mldsa_public_keys require
+(ADR-0213): a second, post-quantum signature over the same manifest, which nodes with update.mldsa_public_keys require
 in addition to the Ed25519 one. sign-release signs with both keys once the ML-DSA key exists; it needs `cryptography` 48
 or newer with OpenSSL 3.5 (its wheels bundle it).
 
@@ -54,7 +54,7 @@ class KeyKind:
 KINDS = {
     ED25519: KeyKind("Ed25519", "agent-update.key", "agent-update.next.key", "agent-update", "update.public_key / update.public_keys",
                      "signature"),
-    # ADR-0207: ML-DSA-65 (FIPS 204, NIST category 3), the post-quantum half of the hybrid update signature
+    # ADR-0213: ML-DSA-65 (FIPS 204, NIST category 3), the post-quantum half of the hybrid update signature
     MLDSA65: KeyKind("ML-DSA-65", "agent-update.mldsa65.key", "agent-update.mldsa65.next.key", "agent-update.mldsa65",
                      "update.mldsa_public_keys", "signature_mldsa65"),
 }
@@ -121,7 +121,7 @@ def _mldsa_refusal(kind):
 
 
 def mldsa_key_state(ops):
-    """("absent", None), ("present", public key) or ("unusable", reason) of the optional ML-DSA-65 key (ADR-0207)."""
+    """("absent", None), ("present", public key) or ("unusable", reason) of the optional ML-DSA-65 key (ADR-0213)."""
     path = os.path.join(ops, KINDS[MLDSA65].key)
     if not os.path.exists(path):
         return "absent", None
@@ -133,7 +133,7 @@ def mldsa_key_state(ops):
 def signing_key_state(ops):
     """("present", Ed25519 public key), ("missing", what to do) or ("unusable", why) - for deploy.py --agent and
     sign-release, checked before any connection or file is written. "unusable": the ML-DSA key exists, but this
-    `cryptography` cannot sign with it (ADR-0207)."""
+    `cryptography` cannot sign with it (ADR-0213)."""
     current = os.path.join(ops, KEY)
     if not os.path.exists(current):
         return "missing", (f"No signing key {current}. New installation: agent_keys.py create (or deploy.py --create-agent-key). "
@@ -171,7 +171,7 @@ def create_agent_key(ops, kind=ED25519):
         print(f"Put this public key into update.public_key on every node: {pub}")
     else:
         print("Releases signed from now on carry an ML-DSA-65 signature too. A node requires it once its update.mldsa_public_keys "
-              f"lists this public key (ADR-0207); nodes without that setting ignore it:\n{pub}")
+              f"lists this public key (ADR-0213); nodes without that setting ignore it:\n{pub}")
     return 0
 
 
@@ -243,7 +243,7 @@ def canonical(manifest):
 
 def signed_manifest(key, version, files, mldsa_key=None):
     """{"manifest": ..., "signature": ...} over the canonical JSON the agent verifies. With an ML-DSA-65 key also
-    "signature_mldsa65" over the same bytes (pure ML-DSA, empty context; ADR-0207)."""
+    "signature_mldsa65" over the same bytes (pure ML-DSA, empty context; ADR-0213)."""
     manifest = {"version": version, "generated": time.strftime("%Y-%m-%dT%H:%M:%S"), "files": files}
     data = canonical(manifest)
     out = {"manifest": manifest, "signature": base64.b64encode(key.sign(data)).decode()}
@@ -294,9 +294,9 @@ def _state_lines(keys):
     lines = [f"signing key: {state}" + (f", public {detail}" if state == "present" else f" - {detail}")]
     pq, pq_detail = mldsa_key_state(keys)
     if pq == "present":
-        lines.append(f"ML-DSA-65 key (hybrid signature, ADR-0207): present, public {pq_detail}")
+        lines.append(f"ML-DSA-65 key (hybrid signature, ADR-0213): present, public {pq_detail}")
     elif pq == "absent":
-        lines.append("ML-DSA-65 key (hybrid signature, ADR-0207): absent - releases carry the Ed25519 signature only "
+        lines.append("ML-DSA-65 key (hybrid signature, ADR-0213): absent - releases carry the Ed25519 signature only "
                      "(create --mldsa adds it)")
     return lines
 

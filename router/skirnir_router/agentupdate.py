@@ -5,7 +5,7 @@ Flow
   1. `deploy.py --agent` places binaries and manifest in <config-dir>/agent/ (manifest.json = {"manifest": {...},
      "signature": base64}); signature comes from the operator key in the ops folder, NOT the router - a compromised
      router can redirect inference but cannot push code to nodes. With an ML-DSA-65 key in the ops folder the manifest
-     also carries "signature_mldsa65", the post-quantum half of the hybrid signature (ADR-0207); the router passes it on
+     also carries "signature_mldsa65", the post-quantum half of the hybrid signature (ADR-0213); the router passes it on
      and refuses an order to a node that requires it (facts.update_signatures) when the manifest has none.
   2. Request (UI button or rollout loop): node must be approved, connected, and idle. Router sends via tunnel {"t": "update", version, file, url, sha256, size, token, manifest, signature}; token valid 15 min
      for download from /v1/agent/binary/<file> (no Basic Auth, agent has none).
@@ -36,7 +36,7 @@ DRAIN_S = 600
 STALL_S = 900
 _MANIFEST = {"mtime": None, "data": None}
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")   # version_since, written by the router itself
-# ADR-0207: the post-quantum half of the hybrid update signature. An ML-DSA-65 signature (FIPS 204) has 3309 bytes, a
+# ADR-0213: the post-quantum half of the hybrid update signature. An ML-DSA-65 signature (FIPS 204) has 3309 bytes, a
 # multiple of 3, so its standard base64 has 4412 characters and no padding.
 SIGNATURE_MLDSA65 = "mldsa65"
 MLDSA65_SIGNATURE_BYTES = 3309
@@ -79,7 +79,7 @@ def load_manifest():
 
 
 def mldsa_signature(raw):
-    """ADR-0207: the manifest's ML-DSA-65 signature (agent_keys.py signs with it once the operator has an ML-DSA key), or
+    """ADR-0213: the manifest's ML-DSA-65 signature (agent_keys.py signs with it once the operator has an ML-DSA key), or
     "" when there is none. Only its form is checked here, standard base64 of exactly MLDSA65_SIGNATURE_BYTES; the agent
     verifies it, because the router's `cryptography` may have no ML-DSA (Debian 13 ships 43.0.0). A malformed value is
     dropped with a warning, so a node that requires the signature is refused before anything is sent (order_update)."""
@@ -95,7 +95,7 @@ def mldsa_signature(raw):
 
 def requires_mldsa(facts):
     """The node's agent requires the hybrid update signature (facts.update_signatures, agent with update.mldsa_public_keys;
-    ADR-0207)."""
+    ADR-0213)."""
     wanted = facts.get("update_signatures")
     return isinstance(wanted, list) and SIGNATURE_MLDSA65 in wanted
 
@@ -250,7 +250,7 @@ async def order_update(fp, reason="ui", force=False):
     url = f"{state.CFG.public_url.rstrip('/')}/v1/agent/binary/{f['name']}"
     msg = {"t": "update", "version": version, "file": f["name"], "url": url, "sha256": f["sha256"], "size": f.get("size", 0),
            "token": token, "manifest": canonical(m["manifest"]).decode("utf-8"), "signature": m["signature"]}
-    if m["signature_mldsa65"]:   # ADR-0207: passed on as signed; agents without update.mldsa_public_keys ignore it
+    if m["signature_mldsa65"]:   # ADR-0213: passed on as signed; agents without update.mldsa_public_keys ignore it
         msg["signature_mldsa65"] = m["signature_mldsa65"]
     now = time.time()
     e["update"] = {"version": version, "state": "requested", "message": "", "t": now, "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "by": reason}
@@ -290,7 +290,7 @@ async def handle_manifest(request):
     m = load_manifest()
     cfg = state.CFG.agent_update or {}
     return web.json_response({"manifest": m["manifest"] if m else None, "signed": bool(m and m.get("signature")),
-                             "signed_mldsa65": bool(m and m.get("signature_mldsa65")),   # ADR-0207
+                             "signed_mldsa65": bool(m and m.get("signature_mldsa65")),   # ADR-0213
                              "canary": cfg.get("canary"), "canary_clean_h": cfg.get("canary_clean_h"), "enabled": cfg.get("enabled"),
                              "dir": agent_dir()})
 

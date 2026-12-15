@@ -167,6 +167,10 @@ type RouterCfg struct {
 	// only https:// is accepted: over http:// the tunnel carries prompts, answers and the node's login unencrypted, and
 	// anyone on the path can pose as the router.
 	AllowPlainHTTP string `yaml:"allow_plain_http"`
+	// KeyExchange (agent 0.45.0, ADR-0208): hybrid_preferred (default, empty) = Go's TLS default, hybrid post-quantum
+	// X25519MLKEM768 first with a classical fallback for a router without ML-KEM; hybrid_required = the hybrid groups only,
+	// so the tunnel and update downloads refuse a router (or reverse proxy) that cannot do them (routertls.go).
+	KeyExchange string `yaml:"key_exchange"`
 }
 
 // validateRouterURL (ADR-0192): router.url is https:// with a host; http:// only when router.allow_plain_http states why.
@@ -536,16 +540,20 @@ func (c *Config) validate() error {
 	if err := validateRouterURL(c.Router); err != nil {
 		return err
 	}
-	if _, err := routerTLSConfig(c.Router.CAFile); err != nil {
+	if _, err := routerTLSConfig(c.Router.CAFile, c.Router.KeyExchange); err != nil {
 		return err
 	}
-	// ADR-0207: the ML-DSA keys are the second half of a hybrid signature; check them at load, not at the first order
+	// ADR-0213: the ML-DSA keys are the second half of a hybrid signature; check them at load, not at the first order
 	if _, err := c.Update.trustedMLDSAKeys(); err != nil {
 		return err
 	}
 	if len(c.Update.MLDSAPublicKeys) > 0 && c.Update.PublicKey == "" && len(c.Update.PublicKeys) == 0 {
 		return fmt.Errorf("update.mldsa_public_keys is set but update.public_key is not: the update signature is hybrid " +
 			"(Ed25519 and ML-DSA-65), and the agent would refuse every order")
+	}
+	if c.Router.KeyExchange == keyExchangeRequired && c.Router.plainHTTP() { // ADR-0208: nothing to require over ws://
+		return fmt.Errorf("router.key_exchange: hybrid_required needs an https:// router.url; over http:// (router.allow_plain_http) " +
+			"the tunnel has no key exchange at all")
 	}
 	if c.MQTT.on() && c.MQTT.Host != "" { // only check local MQTT-Config if set (otherwise the Router provisions it)
 		if c.MQTT.Password == "" && c.MQTT.PasswordSecret == "" {

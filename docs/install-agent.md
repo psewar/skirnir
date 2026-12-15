@@ -231,6 +231,31 @@ router:
 
 **Breaking for configurations with `http://`:** add `allow_plain_http` with the reason, or better switch to `https://`.
 
+## Post-quantum key exchange
+
+The agent's TLS (Go) offers the hybrid post-quantum groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024
+first and falls back to a classical group for a router or reverse proxy without them
+([ADR-0207](adr/0207-tls-links-prefer-a-hybrid-post-quantum-key-exchange-with-a-classical-fallback.md)). The tunnel's
+log line names the result, e.g. `tunnel: connected to wss://..., ... key exchange X25519MLKEM768`, and from agent 0.45.0
+on the agent reports it to the router (`tunnel_key_exchange`, shown in the node view;
+[ADR-0209](adr/0209-the-key-exchange-of-the-runtime-and-of-each-tunnel-is-reported-as-a-fact.md)). A router on
+OpenSSL 3.5 or newer gets the hybrid group, one on OpenSSL 3.0 a classical one, see
+[install-router.md](install-router.md#post-quantum-key-exchange).
+
+To refuse a router without the hybrid group, require it:
+
+```yaml
+router:
+  url: https://<name>:11435
+  key_exchange: hybrid_required   # default: hybrid_preferred
+```
+
+The tunnel and update downloads then offer only the hybrid groups and TLS 1.3; a router or proxy without them fails the
+handshake before the agent sends its login, and the agent keeps retrying as for an unreachable router
+([ADR-0208](adr/0208-router-and-agent-can-require-the-hybrid-key-exchange-on-their-links.md)). `check-config` refuses an
+unknown value and `hybrid_required` with an `http://` router URL. Connections to MQTT, the secret store and Ollama's
+release source keep Go's default with fallback.
+
 ## Approving the node
 
 A new agent creates its Ed25519 key on first start, logs in and waits as *pending* in the web UI under *Nodes* (a counter on
@@ -342,9 +367,9 @@ writes `manifest.json` and the release-named binaries (default `<dist>/publish`)
 on the router. Rollout, rotation (`next`, `use-next`) and a lost key (`replace-lost "<reason>"`):
 [operations.md](operations.md#agent-updates-and-rollout).
 
-**Hybrid signature (post-quantum, agent 0.45.0).** Once the operator has an ML-DSA-65 key (`agent_keys.py create
+**Hybrid signature (post-quantum, agent 0.46.0).** Once the operator has an ML-DSA-65 key (`agent_keys.py create
 --mldsa`), a node can require that every release also carries a valid ML-DSA-65 signature
-([ADR-0207](adr/0207-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)):
+([ADR-0213](adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)):
 
 ```yaml
 update:
@@ -386,4 +411,6 @@ and the old binary keeps running (agent 0.28.0, [ADR-0051](adr/0051-agent-reject
 set is a commented line with its default and what it does (`# key: value   # ...`), in the block where it belongs. The
 agent's tests check this (`agent/config_example_test.go`, part of `go test ./...` in CI,
 [ADR-0206](adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md)); no key is left out on
-purpose.
+purpose. A switch (`true`/`false`) shows the value the agent uses without the key, and its comment says what the
+other value does; `agent/config_example_defaults_test.go` checks that too
+([ADR-0212](adr/0212-the-agents-example-configuration-shows-each-switchs-default.md)).

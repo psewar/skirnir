@@ -38,7 +38,7 @@ type UpdateCfg struct {
 	// on every node, sign with it, then remove the old one. Only the node's own configuration lists keys; the router
 	// cannot add one.
 	PublicKeys []string `yaml:"public_keys"`
-	// MLDSAPublicKeys (0.45.0, ADR-0207): the operator's ML-DSA-65 public keys (base64, 1952 bytes each). Set, every order
+	// MLDSAPublicKeys (0.46.0, ADR-0213): the operator's ML-DSA-65 public keys (base64, 1952 bytes each). Set, every order
 	// needs a hybrid signature: the Ed25519 one above AND an ML-DSA-65 signature (signature_mldsa65) that verifies under
 	// one of these keys, so a forged update would have to break both. Several keys allow a rotation, as for public_keys.
 	// Empty (the default) = the Ed25519 signature alone, as before.
@@ -120,13 +120,13 @@ func (c *UpdateCfg) trustedKeys() ([]ed25519.PublicKey, error) {
 	return keys, nil
 }
 
-// Signature kinds as the agent reports the ones it requires (facts.update_signatures, ADR-0207).
+// Signature kinds as the agent reports the ones it requires (facts.update_signatures, ADR-0213).
 const (
 	signatureEd25519 = "ed25519"
 	signatureMLDSA65 = "mldsa65"
 )
 
-// trustedMLDSAKeys decodes mldsa_public_keys (ADR-0207). Every entry must be an ML-DSA-65 public key: a typo is reported
+// trustedMLDSAKeys decodes mldsa_public_keys (ADR-0213). Every entry must be an ML-DSA-65 public key: a typo is reported
 // with its position instead of silently dropping the post-quantum half of the signature.
 func (c *UpdateCfg) trustedMLDSAKeys() ([]*mldsa.PublicKey, error) {
 	keys := make([]*mldsa.PublicKey, 0, len(c.MLDSAPublicKeys))
@@ -144,7 +144,7 @@ func (c *UpdateCfg) trustedMLDSAKeys() ([]*mldsa.PublicKey, error) {
 	return keys, nil
 }
 
-// requiredSignatures: what this agent requires on a manifest, reported as facts.update_signatures (ADR-0207); nil with
+// requiredSignatures: what this agent requires on a manifest, reported as facts.update_signatures (ADR-0213); nil with
 // updates switched off.
 func (c *UpdateCfg) requiredSignatures() []string {
 	if !c.on() {
@@ -166,7 +166,7 @@ type UpdateOrder struct {
 	Token            string
 	Manifest         string // compact JSON, exactly the signed bytes
 	Signature        string // base64, Ed25519
-	SignatureMLDSA65 string // base64, ML-DSA-65 over the same bytes (ADR-0207); required with update.mldsa_public_keys
+	SignatureMLDSA65 string // base64, ML-DSA-65 over the same bytes (ADR-0213); required with update.mldsa_public_keys
 }
 
 // UpdateReport is sent to the router with the heartbeat (block `update`).
@@ -282,7 +282,7 @@ func signedByAny(keys []ed25519.PublicKey, msg, sig []byte) bool {
 }
 
 // signedByAnyMLDSA: the ML-DSA-65 signature (pure ML-DSA, empty context, as agent_keys.py signs) verifies under one of
-// the trusted keys (ADR-0207).
+// the trusted keys (ADR-0213).
 func signedByAnyMLDSA(keys []*mldsa.PublicKey, msg, sig []byte) bool {
 	for _, k := range keys {
 		if mldsa.Verify(k, msg, sig, nil) == nil {
@@ -311,7 +311,7 @@ func (u *Updater) verifyOrder(o UpdateOrder) (*manifestFile, error) {
 	if err != nil || !signedByAny(keys, []byte(o.Manifest), sig) {
 		return nil, errors.New("Manifest-Signatur ungueltig - Auftrag abgelehnt")
 	}
-	// ADR-0207: with ML-DSA keys the signature is hybrid; both halves must hold, the Ed25519 one above and this one
+	// ADR-0213: with ML-DSA keys the signature is hybrid; both halves must hold, the Ed25519 one above and this one
 	pqKeys, err := u.cfg.trustedMLDSAKeys()
 	if err != nil {
 		return nil, err
@@ -359,7 +359,7 @@ func (u *Updater) download(ctx context.Context, url, token, dst string, want *ma
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	client := &http.Client{Timeout: 10 * time.Minute}
-	if u.tls != nil { // router.ca_file (ADR-0070)
+	if u.tls != nil { // router.ca_file (ADR-0070), router.key_exchange (ADR-0208)
 		client.Transport = &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: u.tls}
 	}
 	resp, err := client.Do(req)

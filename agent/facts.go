@@ -48,7 +48,11 @@ type Facts struct {
 	// GPUPresent (0.36.0, ADR-0102): whether the agent found a GPU (gpu.probe). Always sent; a router that does not see
 	// it (older agent) assumes a GPU, as every agent before 0.36.0 had one.
 	GPUPresent bool `json:"gpu_present"`
-	// UpdateSignatures (0.45.0, ADR-0207): the signatures this agent requires on an update manifest, ["ed25519"] or, with
+	// TunnelKeyExchange (0.45.0, ADR-0209): the key exchange the tunnel's TLS connection negotiated, Go's name of the
+	// group (X25519MLKEM768, X25519, CurveP384, ...), "none" without TLS (routertls.go keyExchangeOf). Set per session
+	// after the handshake; the router reports a group without ML-KEM as tunnel_key_exchange_classical.
+	TunnelKeyExchange string `json:"tunnel_key_exchange,omitempty"`
+	// UpdateSignatures (0.46.0, ADR-0213): the signatures this agent requires on an update manifest, ["ed25519"] or, with
 	// update.mldsa_public_keys, ["ed25519", "mldsa65"]. Left out with updates switched off. The router refuses to send an
 	// order whose manifest lacks one, instead of learning it from the agent's refusal.
 	UpdateSignatures []string `json:"update_signatures,omitempty"`

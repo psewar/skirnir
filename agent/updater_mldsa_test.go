@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// The hybrid update signature (ADR-0207): with update.mldsa_public_keys an order needs the Ed25519 signature AND an
+// The hybrid update signature (ADR-0213): with update.mldsa_public_keys an order needs the Ed25519 signature AND an
 // ML-DSA-65 signature over the same manifest bytes. Each half alone, a missing or foreign ML-DSA signature, and a
 // malformed key are refused.
 

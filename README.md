@@ -176,6 +176,9 @@ clients: [docs/clients.md](docs/clients.md).
 - One token per client; never keep an example token. Tokens are stored only as sha256.
 - TLS on both ports: `router.control_tls` (cert, key) for the control port 11435 and `router.api_tls: true` for the API port
   11434. `api_tls` defaults to `false`; without `control_tls` the control port speaks plain HTTP.
+- OpenSSL 3.5 or newer (Debian 13, the router image) gives every TLS link a hybrid post-quantum key exchange with a
+  classical fallback; on OpenSSL 3.0 the start log reports `tls_key_exchange_classical`
+  ([post-quantum key exchange](docs/install-router.md#post-quantum-key-exchange)).
 - Firewall port 11435 to the GPU nodes and admin machines; 11434 is for clients.
 - Ollama on the nodes bound to loopback (`OLLAMA_HOST=127.0.0.1`); the router reaches it only through the agent's tunnel.
 - Compare the fingerprint with `skirnir-agent identity` before approving a node, over another channel than the network it

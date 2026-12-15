@@ -179,7 +179,8 @@ const I18N_EN = {   // German source -> English; 'tag>Text' = only for text node
   "Server-Profil": "Server profile",
   "nicht gesetzt": "not set",
   "Digest {d}": "digest {d}",
-  "Hinweise zur Ollama-Konfiguration": "Notes on the Ollama configuration",
+  "Hinweise zum Knoten": "Notes on the node",
+  "Schlüsselaustausch des Tunnels": "Tunnel key exchange",
   "{v} VRAM · {r} RAM": "{v} VRAM · {r} RAM",
   "Geladen": "Loaded",
   "Auf dem Knoten": "On the node",
@@ -1194,9 +1195,12 @@ function viewNode(name) {
         // the allowlisted settings of the node's Ollama child (ADR-0162); null = the agent cannot tell, {} = none set
         n.ollama_env ? [t('Ollama-Einstellungen'), Object.keys(n.ollama_env).length
           ? Object.entries(n.ollama_env).map(([k, v]) => `${k}=${v}`).join(' · ') : t('keine gesetzt')] : null,
+        // the TLS key exchange group the agent reports for its tunnel (ADR-0209); null = the agent cannot tell
+        n.tunnel_key_exchange ? [t('Schlüsselaustausch des Tunnels'), n.tunnel_key_exchange] : null,
       ])))));
-    const posture = Array.isArray(n.posture) ? n.posture : [];   // findings on those settings, e.g. parallel slots with a large context
-    if (posture.length) out.push(sec('posture', t('Hinweise zur Ollama-Konfiguration'), null, card(null, h('ul', { class: 'plain lines' },
+    // findings on the node: its Ollama settings (e.g. parallel slots with a large context) and its tunnel's key exchange
+    const posture = Array.isArray(n.posture) ? n.posture : [];
+    if (posture.length) out.push(sec('posture', t('Hinweise zum Knoten'), null, card(null, h('ul', { class: 'plain lines' },
       posture.map((f, i) => h('li', { sec: 'pf:' + i }, badge(f.severity === 'warning' || f.severity === 'critical' ? 'warn' : '', tv(f.severity || 'info')),
         ' ', f.text || f.code, f.next_step ? h('div', { class: 'muted small' }, f.next_step) : null))))));
     const memOf = m => Object.hasOwn(n.loaded_memory || {}, m) ? n.loaded_memory[m] : null;   // ADR-0161: size, VRAM and RAM per model
@@ -1279,7 +1283,7 @@ function viewUpdates() {
     sec('agent', t('Agent-Update'), null, card(null, errLine('agentUpdate'),
       m ? kv([[t('hinterlegt'), h('b', null, m.version)], [t('Dateien'), (m.files || []).map(f => f.os + '/' + f.arch).join(', ')],
               [t('Signatur'), au.signed ? h('span', { class: 'ok' }, t('signiert')) : h('span', { class: 'bad' }, t('unsigniert'))],
-              // ADR-0207: the post-quantum half of the hybrid signature; nodes with update.mldsa_public_keys require it
+              // ADR-0213: the post-quantum half of the hybrid signature; nodes with update.mldsa_public_keys require it
               [t('Hybrid-Signatur (ML-DSA-65)'), au.signed_mldsa65 ? h('span', { class: 'ok' }, t('signiert')) : h('span', { class: 'muted' }, t('nur Ed25519'))],
               ['Rollout', t(au.enabled ? 'an' : 'aus')], [t('Kanarienvogel'), au.canary ? t('Kanarienvogel {c}, danach {h} h warten', { c: au.canary, h: au.canary_clean_h }) : t('kein Kanarienvogel')]])
         : empty(t('kein Agent-Update hinterlegt (deploy.py --agent legt Binaries und Manifest auf den Router)')))),

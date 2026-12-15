@@ -241,7 +241,7 @@ signing thumbprint is configured).
 
 **Hybrid signature (post-quantum).** A release can carry a second signature over the same manifest, made with an
 ML-DSA-65 key (FIPS 204), so a forged update would have to break Ed25519 and ML-DSA
-([ADR-0207](adr/0207-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)). The ML-DSA key is optional
+([ADR-0213](adr/0213-agent-updates-can-require-a-hybrid-ed25519-and-ml-dsa-65-signature.md)). The ML-DSA key is optional
 and lives next to the Ed25519 key:
 
 ```bash
@@ -251,8 +251,8 @@ python deploy/agent_keys.py --keys <folder> state            # both public parts
 
 From then on `sign-release` and `deploy.py --agent` sign with both keys; the web UI's update view shows *Hybrid
 signature (ML-DSA-65): signed*. A node requires the hybrid signature once its configuration lists the ML-DSA public key
-in `update.mldsa_public_keys` (agent 0.45.0, see [install-agent.md](install-agent.md#updates-and-the-update-key)); it
-then reports `update_signatures: ["ed25519", "mldsa65"]`. The router (0.75.0) does not send such a node a release
+in `update.mldsa_public_keys` (agent 0.46.0, see [install-agent.md](install-agent.md#updates-and-the-update-key)); it
+then reports `update_signatures: ["ed25519", "mldsa65"]`. The router (0.76.0) does not send such a node a release
 without the ML-DSA signature and says why. Rotation and a lost key work as for the Ed25519 key, with `--mldsa`
 (`next --mldsa`, `use-next --mldsa`, `replace-lost --mldsa "<reason>"`); during a rotation the node lists both ML-DSA
 keys. The tool refuses to sign when the ML-DSA key exists but the installed `cryptography` cannot use it.

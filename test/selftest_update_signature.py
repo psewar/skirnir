@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test (router 0.75.0 / agent 0.45.0, ADR-0207; TM-13): the hybrid agent-update signature.
+"""Self-test (router 0.76.0 / agent 0.46.0, ADR-0213; TM-13): the hybrid agent-update signature.
 
 - deploy/agent_keys.py keeps an optional ML-DSA-65 key next to the Ed25519 one (create, next, use-next, replace-lost with
   --mldsa), never without the Ed25519 key and never with a `cryptography` that cannot use it; sign-release then writes
@@ -249,7 +249,7 @@ class RouterTests(Folder):
 
     def order(self, facts):
         self.sent.clear()
-        e = {"name": "node-a", "state": "approved", "facts": {"os": "windows", "arch": "amd64", "agent_version": "0.45.0", **facts}}
+        e = {"name": "node-a", "state": "approved", "facts": {"os": "windows", "arch": "amd64", "agent_version": "0.46.0", **facts}}
 
         class Reg:
             nodes = {"fp1": e}
