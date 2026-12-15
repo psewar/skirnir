@@ -287,8 +287,9 @@ Without `install.sh` (another distribution, or to see each step):
 3. Check: `python3 /opt/skirnir-router/router.py --check /etc/skirnir-router/config.yaml` and
    `python3 /opt/skirnir-router/router.py --posture /etc/skirnir-router/config.yaml`.
 4. Copy the systemd units from `router/` to `/etc/systemd/system/`: `skirnir-router.service`, optionally
-   `skirnir-router-cert.path`/`.service` and `skirnir-router-secrets.*`; `systemctl daemon-reload`,
-   `systemctl enable --now skirnir-router`.
+   `skirnir-router-cert.path`/`.service` and `skirnir-router-secrets.*`. The optional units start scripts directly, which
+   must be executable: `chmod 0755 /opt/skirnir-router/render-env.sh /opt/skirnir-router/router-layout.sh`. Then
+   `systemctl daemon-reload`, `systemctl enable --now skirnir-router`.
 5. Secrets and, if wanted, the decision engine as above.
 6. Install agents and approve them in the UI ([install-agent.md](install-agent.md)).
 

@@ -9,8 +9,11 @@ prints the posture; a broken one is refused while the program files stay install
 another Python version, as a distribution upgrade leaves it, is created again (ADR-0214). Synthetic values only."""
 import ast
 import base64
+import glob
 import io
 import os
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -20,6 +23,15 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.join(HERE, "..", "router", "install.sh")
+
+
+def unit_scripts(pattern, prefix):
+    """Names of the shell scripts below prefix that the systemd units start directly (Exec...= lines)."""
+    names = set()
+    for path in glob.glob(pattern):
+        with open(path, encoding="utf-8") as f:
+            names |= set(re.findall(r"^Exec\w+=[-+!:@]*" + re.escape(prefix) + r"([\w.-]+\.sh)\b", f.read(), re.M))
+    return names
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "install.sh targets Debian/Ubuntu; CI runs it on Linux")
@@ -91,6 +103,31 @@ class InstallTests(unittest.TestCase):
         rc, out, last = self.install()
         self.assertEqual((rc, last), (2, "STATE: refused"), out)
         self.assertTrue(os.path.exists(os.path.join(self.root, "opt", "skirnir-router", "router.py")), "program files stay installed")
+
+    def test_scripts_the_units_start_are_executable(self):
+        """systemd starts them directly: without the execute bit the unit fails with 203/EXEC."""
+        router = os.path.join(HERE, "..", "router")
+        scripts = unit_scripts(os.path.join(router, "*.service"), "/opt/skirnir-router/")
+        self.assertEqual(scripts, {"render-env.sh", "router-layout.sh"})
+        # whatever mode the source has: a checkout or copy may have lost it
+        source = os.path.join(self.tmp.name, "router")
+        shutil.copytree(router, source, ignore=shutil.ignore_patterns("__pycache__"))
+        for script in scripts:
+            os.chmod(os.path.join(source, script), 0o644)
+        r = subprocess.run(["bash", os.path.join(source, "install.sh"), "--root", self.root, "--no-venv", "--os-release", self.os_release],
+                           capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for script in scripts:
+            mode = stat.S_IMODE(os.stat(os.path.join(self.root, "opt", "skirnir-router", script)).st_mode)
+            self.assertEqual(oct(mode), "0o755", script)
+
+    def test_the_repository_marks_the_units_scripts_executable(self):
+        """For an installation by hand, which copies the folder from a checkout or the release archive."""
+        for folder, prefix in (("router", "/opt/skirnir-router/"), ("monitoring", "/opt/skirnir-monitoring/")):
+            scripts = unit_scripts(os.path.join(HERE, "..", folder, "*.service"), prefix)
+            self.assertTrue(scripts, folder)
+            for script in scripts:
+                self.assertTrue(os.access(os.path.join(HERE, "..", folder, script), os.X_OK), f"{folder}/{script}")
 
     def test_without_mqtt(self):
         """ADR-0104: --without-mqtt leaves out the MQTT library; refused while the configuration names a broker."""

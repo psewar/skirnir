@@ -143,6 +143,9 @@ for f in router.py ui.html ui.js ui.css skirnir.png favicon.png config.example.y
          quality-probes.example.yaml render-env.sh router-layout.sh render-env.conf.example requirements.txt requirements-session.txt requirements-lock.txt install.sh; do
   [ -e "$SRC/$f" ] && cp "$SRC/$f" "$STAGE/$f"
 done
+# systemd starts render-env.sh and router-layout.sh directly (skirnir-router-secrets*.service, skirnir-router-cert.service),
+# so they are executable whatever mode the source folder has.
+chmod 0755 "$STAGE"/*.sh || refuse "cannot make the scripts in $STAGE executable"
 rm -rf "$DEST/skirnir_router.old"
 [ -d "$DEST/skirnir_router" ] && mv "$DEST/skirnir_router" "$DEST/skirnir_router.old"
 mv "$STAGE/skirnir_router" "$DEST/skirnir_router" || refuse "replacing the package failed"
