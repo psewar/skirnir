@@ -11,7 +11,7 @@ configuration in [configuration.md](configuration.md).
 
 | What | Details |
 |---|---|
-| Operating system | Debian 12 or Ubuntu (or comparable; `install.sh` supports Debian and Ubuntu, elsewhere follow [Manual installation](#manual-installation)). A system container (LXC) is fine; for Docker or Podman use the router image ([Container](#container)). On Windows the router runs with the default event loop (development). |
+| Operating system | Debian 12 or Ubuntu (or comparable; `install.sh` supports Debian and Ubuntu, elsewhere follow [Manual installation](#manual-installation)). A system container (LXC) is fine; for Docker or Podman use the router image ([Container](#container)). On Windows the router runs with the default event loop (development). Debian 13 (OpenSSL 3.5) also gives the TLS links a post-quantum key exchange, Debian 12 (OpenSSL 3.0) a classical one ([Post-quantum key exchange](#post-quantum-key-exchange)). |
 | Python | 3.11 or newer |
 | Packages | `python3`, `python3-venv`, `python3-aiohttp`, `python3-yaml`, `python3-cryptography`, `python3-paho-mqtt`, `python3-uvloop`, `curl`, `jq` (`install.sh` installs missing ones). `python3-paho-mqtt` is needed only for Home Assistant over MQTT (`install.sh --without-mqtt` leaves it out). What the distribution lacks or ships too old (on Debian 12: `asyncpg` for a PostgreSQL session store) comes into the venv only from the hash-locked `router/requirements-lock.txt` (ADR-0074). A SQLite session store (`sqlite:///...`, ADR-0114) uses Python's own `sqlite3` and needs SQLite 3.37 or newer (Debian 12 has 3.40). |
 | Ports | **11434** for clients (Ollama, OpenAI and Anthropic APIs), **11435** for the agents' tunnel, the web UI, `/admin/*` and `/metrics` |
@@ -114,6 +114,61 @@ The rest of `/etc/skirnir-router` stays writable for the router: keep certificat
 outside the router's writable folders (`/etc/skirnir-router`, `/var/lib/skirnir-router`, `/var/log/skirnir-router`).
 Make `certs` and `tls` real folders, not symlinks: systemd protects a link's target, but the router could replace the
 link itself.
+
+## Post-quantum key exchange
+
+The router's TLS uses the key exchange its OpenSSL offers. From OpenSSL 3.5 on it offers and prefers the hybrid group
+X25519MLKEM768 (X25519 combined with ML-KEM-768) on the control and API port and on its own connections (cloud
+providers, Hindsight, session store, MQTT), and falls back to a classical group for a peer without it. A recording of a
+hybrid session stays confidential even once a quantum computer breaks X25519
+([ADR-0207](adr/0207-tls-links-prefer-a-hybrid-post-quantum-key-exchange-with-a-classical-fallback.md)). Nothing needs
+to be configured for that.
+
+| Runtime | OpenSSL | Hybrid by default | `hybrid_required` possible |
+|---|---|---|---|
+| Router image ([Container](#container)) | 3.5 | yes | yes (Python 3.15) |
+| Debian 13 (`install.sh`) | 3.5 | yes | no (Python 3.13) |
+| Ubuntu 26.04 LTS | 3.5 | yes | only with Python 3.15 or newer |
+| IIS package | 3.5 for the router's own connections | IIS decides for clients and agents | no (reverse proxy) |
+| Debian 12, Ubuntu 24.04 LTS | 3.0 | no | no |
+
+The start log says what the runtime does, for example
+`TLS key exchange: hybrid post-quantum X25519MLKEM768 preferred, classical fallback (Python 3.15.2 with OpenSSL 3.5.9 ...)`
+or `TLS key exchange: classical only (...)`. A runtime without ML-KEM is also the posture finding
+`tls_key_exchange_classical` (medium) on every start and in `router.py --posture`.
+
+**Requiring it.** `router.control_tls.key_exchange: hybrid_required` restricts both ports to the hybrid groups
+X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 and therefore to TLS 1.3: an agent, browser or client without
+them fails the handshake before it sends anything. It needs `control_tls`, OpenSSL 3.5 and Python 3.15 (the router
+image); on another runtime the router does not start (exit code 2) and says what is missing. Behind a reverse proxy the
+configuration refuses it, because the proxy decides
+([ADR-0208](adr/0208-router-and-agent-can-require-the-hybrid-key-exchange-on-their-links.md)). Before switching it on,
+check every client: current browsers, Go 1.24 or newer and curl or Python on OpenSSL 3.5 have the hybrid group, Home
+Assistant or scripts on OpenSSL 3.0 do not. The node view shows what each agent's tunnel gets now.
+
+```yaml
+router:
+  control_tls:
+    cert: /etc/skirnir-router/certs/fullchain.pem
+    key: /etc/skirnir-router/certs/privkey.pem
+    key_exchange: hybrid_required   # default: hybrid_preferred
+```
+
+**Per node.** An agent from 0.45.0 on reports the group its tunnel negotiated: `tunnel_key_exchange` in `/admin/state`
+and the node view ([ADR-0209](adr/0209-the-key-exchange-of-the-runtime-and-of-each-tunnel-is-reported-as-a-fact.md)).
+A group without ML-KEM (`X25519`, `CurveP256`, ... from a router or proxy on OpenSSL 3.0) is the node finding
+`tunnel_key_exchange_classical`; `none` means the tunnel runs over plain `ws://`. An agent can require the hybrid group
+on its side too, see [install-agent.md](install-agent.md#post-quantum-key-exchange).
+
+**Behind a reverse proxy** the proxy's TLS library decides, and the posture report notes `tls_key_exchange_at_proxy`.
+nginx or HAProxy on OpenSSL 3.5 offer the hybrid group by default. IIS uses Windows' Schannel, which according to
+Microsoft has it on Windows 11 and Windows Server 2025 with current updates, for TLS 1.3 only and not enabled by
+default; Microsoft enables it with `Enable-TlsEccCurve -Name X25519_MLKEM768 -Position 0`.
+
+Certificates and the agents' identities stay classical
+([ADR-0210](adr/0210-certificates-node-identities-and-pins-stay-classical-for-now.md)): forging them needs a quantum
+computer at the time of the attack, while a recorded key exchange can be broken later. Why and what changes where:
+[design/post-quantum-cryptography.md](../design/post-quantum-cryptography.md).
 
 ## Start the service
 
@@ -412,6 +467,8 @@ The router then needs a service manager of its own, for example a scheduled task
 - `client_auth.mode: enforce` and `locked: true` (`--init` writes both).
 - One token per client, no example token (`--posture` reports `clients_share_token` and `client_example_token`).
 - `control_tls` set and `api_tls: true`.
+- OpenSSL 3.5 or newer for a post-quantum key exchange (Debian 13, the router image); the start log reports
+  `tls_key_exchange_classical` otherwise ([Post-quantum key exchange](#post-quantum-key-exchange)).
 - Certificate and key in `/etc/skirnir-router/certs`, `/etc/skirnir-router/tls` or outside the router's writable
   folders; the start log reports `tls_files_changeable` otherwise.
 - Audit log bounded: `client_auth.audit_log_max_mib` set (`--init` writes 64) or an external tool such as logrotate;

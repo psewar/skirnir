@@ -28,15 +28,15 @@ func writeServerCA(t *testing.T, ts *httptest.Server) string {
 }
 
 func TestRouterTLSConfigInputs(t *testing.T) {
-	if cfg, err := routerTLSConfig(""); cfg != nil || err != nil {
+	if cfg, err := routerTLSConfig("", ""); cfg != nil || err != nil {
 		t.Fatalf("empty ca_file must mean system defaults, got %v %v", cfg, err)
 	}
-	if _, err := routerTLSConfig(filepath.Join(t.TempDir(), "missing.pem")); err == nil {
+	if _, err := routerTLSConfig(filepath.Join(t.TempDir(), "missing.pem"), ""); err == nil {
 		t.Fatal("a missing ca_file must be an error")
 	}
 	empty := filepath.Join(t.TempDir(), "empty.pem")
 	_ = os.WriteFile(empty, []byte("not a certificate\n"), 0o600)
-	if _, err := routerTLSConfig(empty); err == nil || !strings.Contains(err.Error(), "no PEM certificate") {
+	if _, err := routerTLSConfig(empty, ""); err == nil || !strings.Contains(err.Error(), "no PEM certificate") {
 		t.Fatalf("a file without a certificate must be an error, got %v", err)
 	}
 }
@@ -54,7 +54,7 @@ func TestTunnelDialTrustsOnlyWithCAFile(t *testing.T) {
 	if _, _, err := (&websocket.Dialer{}).Dial(url, nil); err == nil || !strings.Contains(err.Error(), "certificate") {
 		t.Fatalf("without ca_file the private certificate must be refused, got %v", err)
 	}
-	cfg, err := routerTLSConfig(writeServerCA(t, ts))
+	cfg, err := routerTLSConfig(writeServerCA(t, ts), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestUpdateDownloadTrustsOnlyWithCAFile(t *testing.T) {
 	if err := u.download(context.Background(), ts.URL+"/agent/file", "synthetic-token", dst, want); err == nil {
 		t.Fatal("without ca_file the download from a privately certified router must fail")
 	}
-	cfg, err := routerTLSConfig(writeServerCA(t, ts))
+	cfg, err := routerTLSConfig(writeServerCA(t, ts), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ if importlib.util.find_spec("cryptography") is not None:   # Debian: python3-cry
 else:  # pragma: no cover
     InvalidSignature = Ed25519PublicKey = None
 
-from . import agentupdate, hosting, nodes, ollamaupdate, problems, state, tunnel, values
+from . import agentupdate, hosting, nodes, ollamaupdate, problems, state, tls_policy, tunnel, values
 from .common import BASE64, VERSION, log, normalize_mac, open_private, read_env_value, read_json, safe_node_name
 from .outcome import Problem, failed, invalid, unauthenticated
 from .waker_config import check_choice as check_waker_choice
@@ -244,6 +244,8 @@ def node_spec_from_entry(e):
             spec["upstream_releasable"] = True
             if facts.get("upstream_fallback") is True:   # ... with a standby Ollama while it is held (agent >= 0.23.0)
                 spec["upstream_fallback"] = True
+    # Agent >= 0.45.0 (ADR-0209): the key exchange its tunnel negotiated; None = the agent cannot tell (or an implausible name)
+    spec["tunnel_key_exchange"] = tls_policy.reported_group(facts.get("tunnel_key_exchange"))
     return spec
 
 

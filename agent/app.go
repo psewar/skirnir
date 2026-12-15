@@ -119,7 +119,7 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 	}
 	// the passthrough allowlist depends on the upstream's kind (llama-server: /models/load and /models/unload, ADR-0187)
 	a.tunnel.upstreamAPI = cfg.Tunnel.UpstreamAPI
-	routerTLS, err := routerTLSConfig(cfg.Router.CAFile) // validated by loadConfig; checked again for the error value
+	routerTLS, err := routerTLSConfig(cfg.Router.CAFile, cfg.Router.KeyExchange) // validated by loadConfig; checked again for the error value
 	if err != nil {
 		return nil, err
 	}

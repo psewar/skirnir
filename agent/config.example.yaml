@@ -56,6 +56,9 @@ router:
   # allow_plain_http: router on loopback for a local test   # url only https:// unless this states why http:// (an
   #                                            # unencrypted tunnel, anyone on the path can pose as the router) is accepted;
   #                                            # logged at every start (0.44.2, ADR-0192)
+  # key_exchange: hybrid_preferred            # TLS key exchange to the router (tunnel, updates): hybrid_preferred = hybrid
+  #                                            # post-quantum X25519MLKEM768 first, classical fallback; hybrid_required =
+  #                                            # refuse a router without ML-KEM (OpenSSL >= 3.5) (0.45.0, ADR-0208)
 
 # ollama_proxy:                                 # TLS-Vorschaltstelle vor Ollama (Alternative ohne Tunnel; braucht router.token);
 #                                               #   reicht nur die Pfade des Tunnels durch, sonst 403 (0.44.1, ADR-0190)

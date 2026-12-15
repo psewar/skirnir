@@ -85,6 +85,12 @@ Mit `ollama_managed: false` sagt ein Agent ab 0.38.0 in `ollama_unmanaged_reason
 Ollama-Update-Auftrag damit ab. Nur bei älteren Agenten, die keinen Grund schicken, schliesst der Router weiterhin aus dem
 Schalter auf `tray` (Altlast). Auf einem Knoten, dessen Upstream ein OpenAI-kompatibler Server ist, ist das verwaltete
 Ollama das Standby aus `upstream_fallback`, und `ollama_version` im Heartbeat ist dessen Version.
+`tunnel_key_exchange` (Agent 0.45.0, ADR-0209) nennt die Gruppe des TLS-Schlüsselaustauschs, die der eigene Handshake des
+Agenten für diesen Tunnel ausgehandelt hat, so wie Go sie schreibt (`X25519MLKEM768`, `X25519`, `CurveP256`, ...), `none`
+für einen einfachen `ws://`-Tunnel und `rsa` für einen RSA-Schlüsselaustausch. Der Router hält einen plausiblen Namen beim
+Knoten (eine neue Anmeldung ersetzt ihn) und meldet eine Gruppe ohne ML-KEM als Knotenbefund
+`tunnel_key_exchange_classical`; einen Wert, der kein plausibler Name ist, übergeht er, und ein fehlendes Feld behauptet
+nichts.
 
 ## Rahmen
 
