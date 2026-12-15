@@ -20,7 +20,7 @@ from .waker_config import FIELDS as WAKER_FIELDS, check_choice as check_waker_ch
 from .values import LOOPBACK_HOSTS, egress_url, in_networks, ip_network, model_grant, number
 from .hosting import FIELDS as HOSTING_FIELDS, check_proxy_config, parse_hosting
 from .privacy import FIELDS as PRIVACY_FIELDS, parse_privacy_config
-from . import cost_keys, quality_probes, reasoning
+from . import cost_keys, quality_probes, reasoning, tls_policy
 from . import settings as settings_mod
 from .common import AUDIT_LOG_KEEP_DEFAULT, DATA_CLASSES_DEFAULT, GIB, PRIORITIES, REASONING_OFF, THINK_MODES, TRUST_LEVELS, log, open_private, tls_fingerprint
 from .outcome import Problem, failed, invalid
@@ -105,7 +105,7 @@ ROLE_OPTIONS = {"temperature": (float, 0.0, 2.0), "top_p": (float, 0.0, 1.0), "t
 _MEMORY_SCHEMA = {**dict.fromkeys(CLIENT_MEMORY_FIELDS), "projects": {"*": dict.fromkeys(PROJECT_FIELDS)}}
 SCHEMA = {
     "router": {
-        "listen": None, "control_listen": None, "public_url": None, "state_dir": None, "control_tls": {"cert": None, "key": None},
+        "listen": None, "control_listen": None, "public_url": None, "state_dir": None, "control_tls": {"cert": None, "key": None, "key_exchange": None},
         "ollama_poll_s": None, "heartbeat_interval_s": None, "heartbeat_stale_s": None, "offline_after_misses": None,
         "agent_missing_problem_s": None, "ram_spill_problem_gib": None, "problem_language": None, "expose_concrete_models": None,
         "request_timeout_s": None, "agent_enrollment_networks": None, "admin_networks": None,
@@ -551,6 +551,19 @@ class Config:
         # TLS for the Control port: {cert: <fullchain.pem>, key: <key.pem>}; missing block -> plaintext (tests only)
         tls = r.get("control_tls") or {}
         self.control_tls = (tls.get("cert"), tls.get("key")) if tls.get("cert") and tls.get("key") else None
+        # ADR-0208: key exchange of the router's listeners; hybrid_preferred = the TLS library's default (hybrid
+        # post-quantum first where OpenSSL has ML-KEM, classical fallback), as before. Whether this runtime can require it
+        # is checked at start (tls_policy.refusal), where the router's own Python decides.
+        kx = tls.get("key_exchange", tls_policy.DEFAULT_MODE)
+        if kx not in tls_policy.MODES:
+            return invalid(f"router.control_tls.key_exchange must be one of {', '.join(tls_policy.MODES)}, not {kx!r}")
+        if kx == "hybrid_required" and self.hosting.proxied:
+            return invalid("router.control_tls.key_exchange hybrid_required: behind a reverse proxy TLS ends at the proxy "
+                           "(ADR-0153), so the router cannot require it; require the hybrid group X25519MLKEM768 at the proxy")
+        if kx == "hybrid_required" and not self.control_tls:
+            return invalid("router.control_tls.key_exchange hybrid_required needs control_tls.cert and control_tls.key: "
+                           "without them the router's listeners speak plain HTTP")
+        self.control_tls_key_exchange = kx
         self.public_url = r.get("public_url", "")
         sd = r.get("state_dir")
         if sd is not None and not (isinstance(sd, str) and (sd.startswith("/") or os.path.isabs(sd))):

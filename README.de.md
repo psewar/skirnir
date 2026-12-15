@@ -180,6 +180,9 @@ Tab *Clients*). Weitere Clients: [docs/clients.de.md](docs/clients.de.md).
 - Ein Token je Client; nie ein Beispiel-Token stehen lassen. Gespeichert wird nur der sha256 eines Tokens.
 - TLS auf beiden Ports: `router.control_tls` (cert, key) für den Steuer-Port 11435 und `router.api_tls: true` für den
   API-Port 11434. `api_tls` steht standardmäßig auf `false`; ohne `control_tls` spricht der Steuer-Port Klartext-HTTP.
+- OpenSSL 3.5 oder neuer (Debian 13, das Router-Image) gibt jeder TLS-Verbindung einen hybriden
+  Post-Quanten-Schlüsselaustausch mit klassischem Rückfall; mit OpenSSL 3.0 meldet das Startprotokoll
+  `tls_key_exchange_classical` ([Post-Quanten-Schlüsselaustausch](docs/install-router.de.md#post-quanten-schlüsselaustausch)).
 - Port 11435 per Firewall auf die GPU-Knoten und Admin-Rechner beschränken; 11434 ist für die Clients.
 - Ollama auf den Knoten an Loopback binden (`OLLAMA_HOST=127.0.0.1`); der Router erreicht es nur durch den Tunnel des Agenten.
 - Vor der Freigabe eines Knotens den Fingerprint mit `skirnir-agent identity` vergleichen, über einen anderen Weg als das Netz,

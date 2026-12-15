@@ -153,7 +153,7 @@ class RuntimeLog(unittest.TestCase):
         lines = [r for r in logs.output if "ollama_parallel_large_context" in r]
         self.assertEqual(len(lines), 1, logs.output)
         self.assertIn("WARNING:router:posture INFO   ollama_parallel_large_context (performance): node synthetic-node", lines[0])
-        self.assertTrue(any("no finding on its Ollama settings any more" in r for r in logs.output), logs.output)
+        self.assertTrue(any("no finding on its Ollama settings or its tunnel any more" in r for r in logs.output), logs.output)
         self.assertEqual(self.node.snapshot(now)["posture"], [])
         poll.apply_heartbeat(self.node, {**GPU_HB, "ollama_env": {"OLLAMA_NUM_PARALLEL": "2"}}, now + 4)
         view = self.node.snapshot(now)["posture"]

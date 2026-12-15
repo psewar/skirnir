@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// The example shows each switch's default (ADR-0207, extends ADR-0206). AGENTS.md asks that an optional key is a
+// The example shows each switch's default (ADR-0212, extends ADR-0206). AGENTS.md asks that an optional key is a
 // commented line with its default and a short explanation; for a switch the example once showed the other value
 // instead (`game.enabled: false` while detection is on by default), so a reader took the sample for the default.
 // TestConfigExampleShowsSwitchDefaults compares every commented true/false line of a boolean key with the value the

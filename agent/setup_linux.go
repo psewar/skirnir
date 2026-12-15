@@ -78,7 +78,7 @@ func setupLinux(args []string, stdin io.Reader, out io.Writer, cfgPath string) e
 			}
 		}
 		caFile := opt["--ca-file"]
-		if _, err := routerTLSConfig(caFile); err != nil {
+		if _, err := routerTLSConfig(caFile, ""); err != nil {
 			return err
 		}
 		var b strings.Builder

@@ -291,7 +291,7 @@ func (u *Updater) download(ctx context.Context, url, token, dst string, want *ma
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	client := &http.Client{Timeout: 10 * time.Minute}
-	if u.tls != nil { // router.ca_file (ADR-0070)
+	if u.tls != nil { // router.ca_file (ADR-0070), router.key_exchange (ADR-0208)
 		client.Transport = &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: u.tls}
 	}
 	resp, err := client.Do(req)
