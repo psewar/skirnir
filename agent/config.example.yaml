@@ -62,7 +62,7 @@ router:
 
 # ollama_proxy:                                 # TLS-Vorschaltstelle vor Ollama (Alternative ohne Tunnel; braucht router.token);
 #                                               #   reicht nur die Pfade des Tunnels durch, sonst 403 (0.44.1, ADR-0190)
-#   enabled: true
+#   enabled: false                              #   Standard aus; true schaltet die Vorschaltstelle ein
 #   listen: 0.0.0.0:11443
 #   upstream: http://127.0.0.1:11434
 #   cert_dir: C:\ProgramData\skirnir-agent\tls
@@ -133,19 +133,23 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #                                               #   none = gar nicht suchen (CPU-Rechner, AMD/Intel/Apple vorerst so)
 
 # game:                                         # Spielerkennung (0.36.0, ADR-0103): Standard an unter Windows, sonst aus
-#   enabled: false                              #   aus = keine Prozess-Abfrage; der Router sieht enabled: false und kein Spiel
+#   enabled: true                               #   false = keine Prozess-Abfrage; der Router sieht enabled: false und kein Spiel.
+#                                               #   Ausserhalb von Windows sucht der Agent nie, gleich was hier steht
 
 # gpuz:                                         # GPU-Z-Sensoren (Windows) als Zusatzquelle, Standard an: laeuft GPU-Z,
-#   enabled: false                              #   kommen Speichertemperatur, Hot Spot, Spannung, 16-Pin-Leistung dazu
+#   enabled: true                               #   kommen Speichertemperatur, Hot Spot, Spannung, 16-Pin-Leistung dazu;
+#                                               #   false = GPU-Z nie lesen
 
 # update:                                       # Selbst-Update ueber den Router (Standard an); Schluessel zeigt `deploy.py --agent`
 #   public_key: <base64 Ed25519>                #   ohne public_key lehnt der Agent jeden Auftrag ab
 #   public_keys: [<base64 Ed25519>]            #   weitere vertraute Schluessel fuer den Schluesselwechsel (ADR-0058)
-#   allow_downgrade: true                       #   NUR fuer einen bewussten Rueckschritt: aeltere signierte Version zulassen (ADR-0054)
-#   enabled: false
+#   allow_downgrade: false                      #   true NUR fuer einen bewussten Rueckschritt: aeltere signierte Version
+#                                               #   zulassen (ADR-0054)
+#   enabled: true                               #   false = jeden Update-Auftrag ablehnen (update.enabled: false)
 
 # ollama_update:                                # Ollama-Update ueber den Router (0.12.0; nur wenn Ollama ein Kind ist, s. children)
-#   enabled: false                              #   Standard an; der Agent laedt das Release-Archiv selbst von `source`
+#   enabled: true                               #   Standard an; der Agent laedt das Release-Archiv selbst von `source`;
+#                                               #   false = keine Ollama-Updates ueber den Router
 #   source: https://github.com/ollama/ollama/releases/download/   # <source>v<version>/<datei> + sha256sum.txt (interner Spiegel moeglich)
 #   allow_downgrade: false                    # aeltere Version oder Vorabversion nur mit true (bewusstes Zurueckgehen, ADR-0073);
 #                                             #   ebenso, wenn der Agent die installierte Version nicht kennt (0.44.2, ADR-0193)
@@ -180,7 +184,7 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #   listen: 127.0.0.1:10398                     # /health fuer 'status'; POST /restart-child braucht X-Agent-Token (control.token neben der Config)
 
 # mqtt:                                         # kommt nach der Freigabe vom Router; lokal nur zum Ueberschreiben:
-#   enabled: false                              #   ... oder um das HA-Geraet fuer diesen Rechner abzuschalten
+#   enabled: true                               #   ... oder mit false das HA-Geraet fuer diesen Rechner abschalten
 #   host: mqtt.example.net                      #   lokale Angaben gewinnen ueber das Provisionierte
 #   port: 1883                                  #   8883 mit tls: true
 #   tls: false
@@ -213,7 +217,7 @@ tunnel:                                         # ausgehende Verbindung zum Rout
 #                                             #   der Agent legt ihn geschuetzt an wie den Standardordner
 # children:                                     # optionale Kindprozesse, die der Agent startet/ueberwacht (Beispiel: ein STT-Server)
 #   - name: stt
-#     # enabled: false                          # Eintrag behalten, aber nicht starten
+#     # enabled: true                           # false = Eintrag behalten, aber nicht starten
 #     cmd: 'C:\Pfad\zu\python.exe'
 #     args: ['C:\Pfad\stt_server.py', '--uri', 'tcp://0.0.0.0:10300']
 #     cwd: 'C:\Pfad'

@@ -1,5 +1,18 @@
 # Changelog
 
+## The agent's example configuration shows each switch's default (unreleased; router and agent unchanged)
+
+- `agent/config.example.yaml` now shows every switch with the value the agent uses when the key is absent, and says in
+  the comment what the other value does (ADR-0212, proposed; extends ADR-0206). Eight lines showed the other value:
+  `game.enabled`, `gpuz.enabled`, `update.enabled`, `ollama_update.enabled`, `mqtt.enabled` and `children[].enabled`
+  are now shown as `true` (each is on by default; game detection on Windows, where it exists), `update.allow_downgrade`
+  and `ollama_proxy.enabled` as `false`. To use the TLS front end in front of Ollama, uncomment its block and set
+  `enabled: true`. Only comments change: the parsed example, and so what a node does, is identical.
+- New test `agent/config_example_defaults_test.go` (runs in `go test ./...` on Linux and Windows): every commented
+  `true`/`false` line of a boolean key must show the key's default. A plain `bool` is `false` when absent. Each `*bool`
+  key's default is read through the method the agent itself calls (`GPUZCfg.on`, `ProxyCfg.requireToken`, ...), listed
+  in a table the test requires to cover every `*bool` key. AGENTS.md and the agent installation guide (EN/DE) name it.
+
 ## The agent's example configuration names every key (unreleased; router and agent unchanged)
 
 - `agent/config.example.yaml` now names all 108 keys the agent reads (ADR-0206, proposed; extends ADR-0203 to the

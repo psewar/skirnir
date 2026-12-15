@@ -396,4 +396,6 @@ and the old binary keeps running (agent 0.28.0, [ADR-0051](adr/0051-agent-reject
 set is a commented line with its default and what it does (`# key: value   # ...`), in the block where it belongs. The
 agent's tests check this (`agent/config_example_test.go`, part of `go test ./...` in CI,
 [ADR-0206](adr/0206-the-agents-example-configuration-lists-every-key-checked-by-a-go-test.md)); no key is left out on
-purpose.
+purpose. A switch (`true`/`false`) shows the value the agent uses without the key, and its comment says what the
+other value does; `agent/config_example_defaults_test.go` checks that too
+([ADR-0212](adr/0212-the-agents-example-configuration-shows-each-switchs-default.md)).
