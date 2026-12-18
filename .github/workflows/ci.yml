@@ -182,10 +182,21 @@ jobs:
       - run: python test/integration_deletion_lifecycle.py
       - run: python test/integration_interoperability.py
       - run: python test/benchmark_context.py
-      - name: Personal and site information, generic rules (ADR-0182)
+      - name: Personal and site information, generic rules (ADR-0182, ADR-0215)
         env:
           NEUTRAL_SITE_TERMS: "none: CI has no site term list; the maintainer runs the full check locally (ADR-0182)"
-        run: python test/selftest_check_neutral.py && python tools/check_neutral.py
+          # Whose commits they are: the author of the pull request, or the account that pushed. Only the maintainer's
+          # must carry GitHub no-reply addresses (ADR-0215).
+          BY: ${{ github.event.pull_request.user.login || github.actor }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python test/selftest_check_neutral.py
+          python tools/check_neutral.py --by "$BY"
+          # A push to main: main's own line, without the merges and squashes GitHub committed (ADR-0215). A first push
+          # has no earlier commit to start from.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            python tools/check_neutral.py --commits "$BEFORE..$GITHUB_SHA" --by "$BY" --push
+          fi
       - name: Check added lines for common public-data leaks
         if: github.event_name == 'pull_request'
         env:

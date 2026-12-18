@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-r"""Keeps the repository free of personal and site information (ADR-0182).
+r"""Keeps the repository free of personal and site information (ADR-0182, ADR-0215).
 
-    python tools/check_neutral.py                 every tracked or new (not ignored) file, and this branch's commits
+    python tools/check_neutral.py [--by ACCOUNT]  every tracked or new (not ignored) file, and this branch's commits
                                                  (origin/main..HEAD) when origin/main exists
     python tools/check_neutral.py --text FILE...  any text, e.g. a commit message or a pull request description
-    python tools/check_neutral.py --commits REV   all commits in REV (e.g. origin/main..HEAD)
+    python tools/check_neutral.py --commits REV [--by ACCOUNT] [--push]
+                                                 all commits in REV (e.g. origin/main..HEAD)
 
-A commit is checked by its message and by its author and committer: their addresses must be GitHub no-reply addresses
-(<id>+<account>@users.noreply.github.com, a bot's, or GitHub's own for merges), their names hold no site term.
+A commit is checked by its message; the maintainer's also by its author and committer: their addresses must be GitHub
+no-reply addresses (<id>+<account>@users.noreply.github.com, a bot's, or GitHub's own for merges), their names hold no
+site term. --by names the GitHub account that brought the commits (the author of the pull request, the account that
+pushed): they are the maintainer's when it is the publishing account, and all are without --by, as in a local run
+before a push. Someone else's commits keep the identity their author chose, also where the message repeats its address
+(Signed-off-by:); any other address in the message is still a hit. --push takes REV as what a push brought: the
+branch's own line (git log --first-parent) without the commits GitHub committed itself (merge, squash or rebase of a
+pull request, an edit on the web); a merged pull request's commits were checked in it, under its author.
 
 Two kinds of rules:
 - Generic rules, here in the code: private and carrier-grade NAT addresses and global IPv6 addresses (examples use
@@ -30,7 +37,8 @@ Not matched, each with its reason in the code: the publishing account (from the 
 copyright line of LICENSE; this project's own name;
 the words in ALLOWED_TERMS. SYNTHETIC files hold made-up user text, so the operations-log and date rules skip them.
 This file and its self-test are checked against site terms only. Exit 0 clean, 1 hits (file:line and what matched),
-2 no site list, or git cannot read the checkout or the commits.
+2 no site list, git cannot read the checkout or the commits, options that do not parse (an empty account among them),
+or --by without a publishing account.
 """
 
 import glob
@@ -274,12 +282,15 @@ def check_file(path: str, rel: str, terms, location) -> list[str]:
     return check_text(raw.decode("utf-8", errors="replace"), rel, terms, location, own)
 
 
-def commit_messages(rev: str) -> list[tuple[str, tuple[str, ...], str]] | None:
+def commit_messages(rev: str, first_parent: bool = False) -> list[tuple[str, tuple[str, ...], str]] | None:
     """The commits in rev as (name, (author, committer) as "Name <address>", message), or None when git is missing or
-    cannot list them."""
+    cannot list them. first_parent: only the branch's own line, not what its merges brought."""
     if not rev or rev.startswith("-"):
         return None  # an option-looking revision would reach git log as an option (e.g. --output=<file>)
-    done = run_git("log", "--format=%h%x00%an <%ae>%x00%cn <%ce>%x00%B%x01", rev, "--", text=True, encoding="utf-8")
+    line = ["--first-parent"] if first_parent else []
+    done = run_git(
+        "log", *line, "--format=%h%x00%an <%ae>%x00%cn <%ce>%x00%B%x01", rev, "--", text=True, encoding="utf-8"
+    )
     if done is None or done.returncode != 0:
         return None
     commits = []
@@ -289,10 +300,19 @@ def commit_messages(rev: str) -> list[tuple[str, tuple[str, ...], str]] | None:
     return commits
 
 
-# A published commit names its author and committer. Only GitHub's no-reply addresses keep the person's own address
-# (work, private domain) out of the history: the account's no-reply address, a bot's, and GitHub's own for merges.
+# A published commit names its author and committer. Only GitHub's no-reply addresses keep the maintainer's own
+# address (work, private domain) out of the history: the account's no-reply address, a bot's, and GitHub's own for
+# merges. Someone else's commits keep the identity their author chose (ADR-0215).
 IDENTITY = re.compile(r"^(?P<name>.*) <(?P<address>[^<>]*)>$")
-GITHUB_NOREPLY = "noreply" + "@github.com"  # in pieces: test/check_public_changes.py reports whole addresses
+# GitHub as the committer of a merge, squash, rebase or edit on the web. In pieces: test/check_public_changes.py
+# reports whole addresses.
+GITHUB_NOREPLY = "noreply" + "@github.com"
+
+
+def address_of(person: str) -> str:
+    """The address of "Name <address>", lower case, or '' when the identity has no such form."""
+    m = IDENTITY.match(person)
+    return m.group("address").lower() if m else ""
 
 
 def check_identities(people: tuple[str, str], name: str, terms, location) -> list[str]:
@@ -302,7 +322,7 @@ def check_identities(people: tuple[str, str], name: str, terms, location) -> lis
     hits = []
     for role, person in zip(("author", "committer"), people, strict=True):
         m = IDENTITY.match(person)
-        address = m.group("address").lower() if m else ""
+        address = address_of(person)
         if not (address.endswith("@users.noreply.github.com") or address == GITHUB_NOREPLY):
             hits.append(
                 f"{name}: {role} address {address!r} is no GitHub no-reply address (set user.email to the account's"
@@ -314,13 +334,56 @@ def check_identities(people: tuple[str, str], name: str, terms, location) -> lis
     return hits
 
 
-def check_commits(commits, terms, location) -> list[str]:
-    """Identities and message of every commit."""
-    return [
-        h
-        for name, people, text in commits
-        for h in check_identities(people, name, terms, location) + check_text(text, name, terms, location)
-    ]
+def check_commit(name: str, people: tuple[str, str], message: str, terms, location, own: bool) -> list[str]:
+    """One commit. The message is always checked; author and committer only when the commit is the maintainer's own
+    (ADR-0215). Someone else's commit keeps the identity its author chose, also where the message repeats its address
+    (Signed-off-by:, Co-authored-by:); any other address in the message is still a hit."""
+    if own:
+        return check_identities(people, name, terms, location) + check_text(message, name, terms, location)
+    addresses = {address_of(p) for p in people} - {""}
+    message = EMAIL.sub(lambda m: "" if m.group().lower() in addresses else m.group(), message)
+    return check_text(message, name, terms, location)
+
+
+def check_commits(commits, terms, location, own: bool = True) -> list[str]:
+    """Every commit; own: they are the maintainer's, so their identities are checked too."""
+    return [h for name, people, text in commits for h in check_commit(name, people, text, terms, location, own)]
+
+
+def commit_options(args: list[str]) -> tuple[str | None, bool] | None:
+    """(by, push) from the options --by ACCOUNT and --push, or None when they do not parse. An empty or option-looking
+    account is refused: it would make the maintainer's commits someone else's."""
+    by, push = None, False
+    while args:
+        if args[0] == "--by" and by is None and len(args) >= 2 and args[1] and not args[1].startswith("-"):
+            by, args = args[1], args[2:]
+        elif args[0] == "--push" and not push:
+            push, args = True, args[1:]
+        else:
+            return None
+    return by, push
+
+
+def maintainers(by: str | None, location) -> bool | None:
+    """Whether the commits brought by the account `by` are the maintainer's: True without --by (a local run before a
+    push) or for the publishing account in any case, False for anyone else, None when --by names an account but no
+    publishing account is known, so no commit can be told to be the maintainer's."""
+    if by is None:
+        return True
+    if not location[0]:
+        return None
+    return by.lower() == location[0].lower()
+
+
+def theirs(by: str | None, own: bool) -> str:
+    """What the summary line adds for someone else's commits."""
+    return "" if own else f" by {by}, whose author and committer are theirs (ADR-0215)"
+
+
+NO_ACCOUNT = (
+    "check_neutral: --by needs the publishing account, <account> in the module path github.com/<account>/... of"
+    " agent/go.mod; without it no commit can be told to be the maintainer's"
+)
 
 
 def has_ref(ref: str) -> bool:
@@ -346,14 +409,26 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["--text"] and len(argv) > 1:
         hits = [h for p in argv[1:] for h in check_file(p, p, terms, location)]
         what = f"{len(argv) - 1} text(s)"
-    elif argv[:1] == ["--commits"] and len(argv) == 2:
-        msgs = commit_messages(argv[1])
+    elif argv[:1] == ["--commits"] and len(argv) >= 2 and (options := commit_options(argv[2:])) is not None:
+        by, push = options
+        own = maintainers(by, location)
+        if own is None:
+            print(NO_ACCOUNT, file=sys.stderr)
+            return 2
+        msgs = commit_messages(argv[1], first_parent=push)
         if msgs is None:
             print(f"check_neutral: git cannot list the commits {argv[1]!r}; name a revision range", file=sys.stderr)
             return 2
-        hits = check_commits(msgs, terms, location)
-        what = f"{len(msgs)} commit(s)"
-    elif not argv:
+        if push:  # GitHub's own commits: a merged pull request (checked in it, under its author) or an edit on the web
+            msgs = [c for c in msgs if address_of(c[1][1]) != GITHUB_NOREPLY]
+        hits = check_commits(msgs, terms, location, own)
+        what = f"{len(msgs)} commit(s)" + theirs(by, own)
+    elif (options := commit_options(argv)) is not None and not options[1]:  # --push names a push, so it needs --commits
+        by = options[0]
+        own = maintainers(by, location)
+        if own is None:
+            print(NO_ACCOUNT, file=sys.stderr)
+            return 2
         files = repo_files()
         if files is None:
             print(
@@ -366,8 +441,8 @@ def main(argv: list[str]) -> int:
         what = f"{len(files)} files"
         if has_ref("origin/main"):
             msgs = commit_messages("origin/main..HEAD") or []
-            hits += check_commits(msgs, terms, location)
-            what += f" and {len(msgs)} commit(s) of this branch"
+            hits += check_commits(msgs, terms, location, own)
+            what += f" and {len(msgs)} commit(s) of this branch" + theirs(by, own)
         else:
             notes.append("no origin/main in this checkout, commits not checked")
     else:

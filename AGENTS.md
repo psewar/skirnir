@@ -28,11 +28,16 @@ source; tool-specific files such as `CLAUDE.md` only import it.
   requests); it does not replace the manual review. The same applies to pull request texts and release notes.
 - No names of people, host names, domains, devices, workstation paths or dated stories of one installation ("on
   2026-11-16 the node ..."; state what holds, or name the version). Decisions name a role (`decision-makers:
-  maintainer`), never a person. Commit with the account's GitHub no-reply address as `user.email`. `python
-  tools/check_neutral.py` checks every file and the commits of the branch (message, author and committer) against generic rules and a private list of site terms kept outside the repository (`~/.config/neutral/*.txt`
-  or `NEUTRAL_SITE_TERMS`); CI runs the generic rules only (ADR-0182). Check pull request texts and release notes with
+  maintainer`), never a person. `python tools/check_neutral.py` checks every file and the commits of the branch
+  against generic rules and a private list of site terms kept outside the repository (`~/.config/neutral/*.txt` or
+  `NEUTRAL_SITE_TERMS`); CI runs the generic rules only (ADR-0182). Check pull request texts and release notes with
   `python tools/check_neutral.py --text <file>` before publishing them. Exceptions (the project's name, a supported
   product, synthetic vocabulary) live in the tool with their reason, never as a silent switch.
+- The maintainer, the account in the module path of `agent/go.mod`, commits with the account's GitHub no-reply address
+  as `user.email`; CI refuses any other author or committer address in the maintainer's pull requests and pushes.
+  Everyone else commits under the identity they chose, also in a `Signed-off-by:` line: CI checks only the message of
+  their commits (ADR-0215). Without `--by` the tool takes the branch's commits as the maintainer's; a contributor runs
+  it locally as `python tools/check_neutral.py --by <their account>`.
 - Do not test against personal infrastructure or import real memory/session content.
 
 ## What a change brings along

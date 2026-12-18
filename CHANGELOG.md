@@ -1,5 +1,18 @@
 # Changelog
 
+## Only the maintainer's commits must carry a no-reply address (unreleased; router and agent unchanged)
+
+- CI no longer refuses a pull request whose commits carry the contributor's own address. `tools/check_neutral.py` takes
+  `--by <account>`, the GitHub account that brought the commits; only when it is the publishing account (the
+  maintainer, from `agent/go.mod`) must author and committer carry GitHub no-reply addresses (ADR-0215, proposed;
+  changes ADR-0182 in this point). Someone else's commits keep their identity, also in a `Signed-off-by:` line; their
+  messages are checked as before. Without `--by` every commit counts as the maintainer's, as in a local run.
+- CI also checks every push to `main` (`--commits <before>..<after> --push`): main's own line, without the merges,
+  squashes and rebases GitHub committed, so merging someone else's pull request passes and a direct push with a private
+  address does not.
+- New cases in `test/selftest_check_neutral.py`. AGENTS.md and the README (EN/DE) say that only the maintainer needs the
+  no-reply address, and how a contributor runs the check locally.
+
 ## The Windows agent binary stays unsigned for now (unreleased; router and agent unchanged)
 
 - ADR-0179 is decided: the Windows release binary gets no Authenticode signature for now. The release path, its provenance

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Self-test: tools/check_neutral.py keeps personal and site information out of the repository (ADR-0182).
+"""Self-test: tools/check_neutral.py keeps personal and site information out of the repository (ADR-0182, ADR-0215).
 
 The cases name what the rules look for, so the tool checks this file against site terms only. Sample addresses, paths
 and e-mail addresses are split into pieces so that test/check_public_changes.py does not report the cases themselves. Runs without router and
 network; the site terms are made up here."""
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import shutil
@@ -198,6 +200,104 @@ with tempfile.TemporaryDirectory() as tmp:
         and all("Some One" not in h and "address" in h for h in hits),
         str(hits),
     )
+
+# --- whose commits (ADR-0215): the maintainer's identities are checked, someone else's keep the identity they chose
+PRIVATE = "private-domain" + ".ch"
+MAINTAINER = f"acct <1+acct@{NOREPLY}>"
+CONTRIBUTOR = f"Some One <dev@{PRIVATE}>"
+GITHUB = "GitHub <noreply@" + "github.com>"
+signed = f"Fix the parser\n\nSigned-off-by: Some One <DEV@{PRIVATE.upper()}>\n"
+people = (CONTRIBUTOR, CONTRIBUTOR)
+hits = cn.check_commit("commit x", people, signed, None, loc, own=False)
+check("someone else's commit keeps its identity, also in a Signed-off-by line", not hits, str(hits))
+hits = cn.check_commit("commit x", people, signed, None, loc, own=True)
+check("the same commit as the maintainer's: author, committer and the address in the message", len(hits) == 3, str(hits))
+for message in (
+    f"Co-authored-by: Other <other@{PRIVATE}>",
+    f"Signed-off-by: Some One <xdev@{PRIVATE}>",  # contains their address, but is another one
+    "hub at 192.168" + ".1.2",
+):
+    hits = cn.check_commit("commit x", people, message, None, loc, own=False)
+    check(f"someone else's message is still checked: {message}", len(hits) == 1, str(hits))
+check("options: none", cn.commit_options([]) == (None, False))
+check(
+    "options: --by and --push in any order",
+    cn.commit_options(["--by", "acct", "--push"]) == ("acct", True) and cn.commit_options(["--push", "--by", "x"]) == ("x", True),
+)
+for args in (["--by"], ["--by", ""], ["--by", "--push"], ["--by", "a", "--by", "b"], ["--push", "--push"], ["x"]):
+    check(f"options that do not parse: {args}", cn.commit_options(args) is None)
+check("without --by the commits are the maintainer's", cn.maintainers(None, loc) and cn.maintainers(None, (None, None)))
+check("the publishing account in any case", cn.maintainers("ACCT", loc) is True and cn.maintainers("other", loc) is False)
+check("--by without a publishing account tells nobody's commits apart", cn.maintainers("acct", (None, None)) is None)
+
+with tempfile.TemporaryDirectory() as tmp:
+    failed_git = []
+
+    def git(*args, author=MAINTAINER, committer=None):
+        env = dict(os.environ)
+        for role, person in (("AUTHOR", author), ("COMMITTER", committer or author)):
+            m = cn.IDENTITY.match(person)
+            env[f"GIT_{role}_NAME"], env[f"GIT_{role}_EMAIL"] = m.group("name"), m.group("address")
+        done = subprocess.run(
+            ["git", "-C", tmp, "-c", "commit.gpgsign=false", *args], env=env, capture_output=True, text=True
+        )
+        if done.returncode != 0:
+            failed_git.append(f"git {' '.join(args)}: {done.stderr.strip()}")
+        return done.stdout.strip()
+
+    def commit(message="x", **who):
+        git("commit", "-q", "--allow-empty", "-m", message, **who)
+        return git("rev-parse", "HEAD")
+
+    def module(path):
+        with open(os.path.join(tmp, "agent", "go.mod"), "w", encoding="utf-8") as f:
+            f.write(f"module {path}\n")
+
+    def run(*args):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return cn.main(list(args))
+
+    git("init", "-q", "-b", "main")
+    os.mkdir(os.path.join(tmp, "agent"))
+    module("github.com/acct/proj/agent")
+    root, go_mod = cn.ROOT, cn.GO_MOD
+    cn.ROOT, cn.GO_MOD = tmp, os.path.join(tmp, "agent", "go.mod")
+
+    base = commit()
+    commit(f"Fix\n\nSigned-off-by: {CONTRIBUTOR}", author=CONTRIBUTOR)
+    rev = f"{base}..HEAD"
+    check("--commits --by someone else: their commit passes", run("--commits", rev, "--by", "someone-else") == 0)
+    check("--commits --by the publishing account, in any case: a hit", run("--commits", rev, "--by", "ACCT") == 1)
+    check("--commits without --by: the maintainer's, a hit", run("--commits", rev) == 1)
+    git("update-ref", "refs/remotes/origin/main", base)
+    check(
+        "the full run checks the branch's commits as those of --by",
+        run("--by", "someone-else") == 0 and run("--by", "acct") == 1 and run() == 1,
+    )
+
+    # A push to main that merges someone else's pull request (GitHub commits the merge, the contribution is behind
+    # it) and squashes another one (GitHub commits it, the contributor is its author).
+    base = commit()
+    git("switch", "-q", "-c", "contribution")
+    commit(author=CONTRIBUTOR)
+    git("switch", "-q", "main")
+    git("merge", "-q", "--no-ff", "-m", "Merge pull request #1 from someone/contribution", "contribution", committer=GITHUB)
+    commit("Squashed contribution (#2)", author=CONTRIBUTOR, committer=GITHUB)
+    rev = f"{base}..HEAD"
+    check("a push with a merged and a squashed pull request passes", run("--commits", rev, "--by", "acct", "--push") == 0)
+    check("the same commits as the maintainer's pull request are hits", run("--commits", rev, "--by", "acct") == 1)
+    commit(author=f"acct <acct@{PRIVATE}>")
+    check("the maintainer pushes with a private address: a hit", run("--commits", rev, "--by", "acct", "--push") == 1)
+
+    check("--push without --commits refuses with 2", run("--push") == 2 and run("--by", "acct", "--push") == 2)
+    check(
+        "an empty or missing account refuses with 2",
+        run("--commits", rev, "--by") == 2 and run("--commits", rev, "--by", "") == 2 and run("--by") == 2,
+    )
+    module("proj")  # no github.com/<account>/ in the module path
+    check("--by without a publishing account refuses with 2", run("--commits", rev, "--by", "x") == 2 and run("--by", "x") == 2)
+    cn.ROOT, cn.GO_MOD = root, go_mod
+    check("the scratch repository was built", not failed_git, "; ".join(failed_git))
 if saved is None:
     os.environ.pop("NEUTRAL_SITE_TERMS", None)
 else:
