@@ -229,7 +229,9 @@ ruff check .                      # lint (ruff.toml: F, E9, B904, B905)
 
 Dependencies for running and developing: `router/requirements.txt` (runtime, matches the Debian 12 packages) and
 `requirements-dev.txt` (lint, deploy, tests). CI runs lint, `go vet`/`go test`, a Windows cross-build and the self-tests on
-every push; the end-to-end suite runs nightly because it is timing-sensitive. Workflow, PR requirements and project rules:
+every push; the end-to-end suite runs nightly because it is timing-sensitive. Contributors commit under the identity they
+chose; only the maintainer's commits must carry the account's GitHub no-reply address
+([ADR-0215](docs/adr/0215-only-the-maintainers-commits-must-carry-a-no-reply-address.md)). Workflow, PR requirements and project rules:
 [AGENTS.md](AGENTS.md); release history: [CHANGELOG.md](CHANGELOG.md); repo layout: [docs/reference.md](docs/reference.md#repo-layout).
 
 ## License

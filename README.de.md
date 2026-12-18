@@ -233,7 +233,9 @@ ruff check .                      # Lint (ruff.toml: F, E9, B904, B905)
 
 Abhängigkeiten für Betrieb und Entwicklung: `router/requirements.txt` (Laufzeit, entspricht den Debian-12-Paketen) und
 `requirements-dev.txt` (Lint, Deploy, Tests). Die CI prüft bei jedem Push Lint, `go vet`/`go test`, einen Windows-Cross-Build
-und die Selbsttests; die End-to-End-Suite läuft nächtlich, weil sie zeitempfindlich ist. Arbeitsablauf, Pflichten eines PR und
+und die Selbsttests; die End-to-End-Suite läuft nächtlich, weil sie zeitempfindlich ist. Beitragende committen unter der
+Identität ihrer Wahl; nur die Commits des Maintainers müssen die GitHub-No-Reply-Adresse des Kontos tragen
+([ADR-0215](docs/adr/0215-only-the-maintainers-commits-must-carry-a-no-reply-address.md)). Arbeitsablauf, Pflichten eines PR und
 Projektregeln: [AGENTS.md](AGENTS.md); Release-Historie: [CHANGELOG.md](CHANGELOG.md); Repo-Layout:
 [docs/reference.de.md](docs/reference.de.md#repo-layout).
 

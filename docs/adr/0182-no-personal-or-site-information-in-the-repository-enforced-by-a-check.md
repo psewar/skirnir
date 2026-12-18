@@ -7,6 +7,9 @@ decision-makers: maintainer (proposed by Claude)
 # No personal or site information in the repository, enforced by a check
 
 > Complements the public-data rules in `AGENTS.md` and `test/check_public_changes.py`, which stays as it is.
+>
+> Changed by [ADR-0215](0215-only-the-maintainers-commits-must-carry-a-no-reply-address.md) in one point: only the
+> maintainer's commits must carry GitHub no-reply addresses; someone else's keep the identity they chose.
 
 ## Context and Problem Statement
 
