@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-21
 decision-makers: maintainer (asked to parallelise the self-tests in the container job and in the python job; proposed
   by Claude)

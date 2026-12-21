@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-21
 decision-makers: maintainer (asked to keep the IDs, to derive the name and to cover the native API; proposed by Claude)
 ---

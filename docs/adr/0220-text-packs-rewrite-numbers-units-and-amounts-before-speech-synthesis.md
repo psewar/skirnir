@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-21
 decision-makers: maintainer (asked for numbers in spoken answers to be read correctly; proposed by Claude)
 ---

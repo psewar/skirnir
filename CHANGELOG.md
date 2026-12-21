@@ -1,11 +1,19 @@
 # Changelog
 
+## ADR-0216 to ADR-0220 accepted (unreleased; router and agent unchanged)
+
+- The maintainer accepted the five decisions of router 0.77.0 to 0.80.0 and of the parallel self-tests: the spill gate
+  compares only models seen before (ADR-0216), tool results are named and keep their call IDs (ADR-0217), self-tests
+  run in parallel (ADR-0218), a model's failure opens the breaker of that model on its node (ADR-0219), and text packs
+  rewrite numbers before speech synthesis (ADR-0220). Their status and the ADR index say so; the rows of releases
+  v0.83.0 to v0.86.0 keep the word "proposed" they were released with.
+
 ## Self-tests run in parallel in CI (unreleased; router and agent unchanged)
 
 - CI ran the router's self-tests one after another: inside the image in the `container` job, the longest of the pull
   request checks, and as one step per file in the `python` job. Both now use the new `test/run_selftests.py`: as many
   files at a time as the runner or container may use CPUs, each in its own process and temporary folder, one report line
-  per file with its time, and a failing file's whole output kept together (ADR-0218, proposed).
+  per file with its time, and a failing file's whole output kept together (ADR-0218, accepted).
 - `ci.yml`'s job `python` lists its test files in one parallel step (the former step names are comments there); steps
   with arguments, environment or conditions stay steps. `test/smoke_container.sh --selftests` takes `--jobs N`;
   `--jobs 1` runs one test at a time, as before.

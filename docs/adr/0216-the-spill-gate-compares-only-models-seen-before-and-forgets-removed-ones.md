@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-21
 decision-makers: maintainer (asked for both changes after a first load of a large model held the rollout; proposed by Claude)
 ---
