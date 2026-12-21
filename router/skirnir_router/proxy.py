@@ -15,7 +15,7 @@ from aiohttp import ClientTimeout, web
 
 from . import admission, answer_check, auth, fallback_observation, hosting, cloud, decision, context_check, metrics, memory, managed, nodes, openai_node, ops, perf, poll, privacy, reasoning, scheduler, state, stream_end, toolcall_rescue, wakers
 from . import request as request_mod
-from .common import VERSION, GIB, log, ollama_error, read_json
+from .common import VERSION, GIB, log, name_tool_results, ollama_error, read_json
 from .outcome import Problem, bad_gateway, failed
 from .shape import OllamaShape
 
@@ -508,6 +508,11 @@ def _backend_body(body, role, tier, ctx, node):
         # journal and X-Skirnir-Think report
         levels = reasoning.accepted(state.CFG.models.get(tier["model"]), reasoning.target_api(node, tier["model"]))
         out["think"] = reasoning.effective(out["think"], levels)
+    if isinstance(out.get("messages"), list) and not (tier.get("cloud") or getattr(node, "is_cloud", False)):
+        # ADR-0217: every chat body for a node (native, the client APIs, a managed session's history) names its tool
+        # results, by call ID or by position; Home Assistant sends neither names nor IDs. Not for a cloud target: the
+        # privacy check before it redacts by tool name and sees only the names the client sent or an ID gave
+        out["messages"] = name_tool_results(out["messages"])
     out["keep_alive"] = state.CFG.keep_alive.get(node.state, "5m")   # Number (seconds, -1) or duration like 5m - Ollama accepts both
     append = system_append_for(role, tier, out)
     if append:

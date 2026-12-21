@@ -541,7 +541,10 @@ Limits (`router.cloud`):
 - **Credential scan** (`block`): prompts with recognisable keys (`sk-…`, `AKIA…`, `ghp_…`, JWT, `PRIVATE KEY`, `password: …`)
   do not go to the cloud; locally they run normally. It reads every text the provider would receive: message contents
   (also as content parts), tool results, the arguments of tool calls in the history, prompt and system (since router
-  0.42.6; before, content parts and tool call arguments were not read).
+  0.42.6; before, content parts and tool call arguments were not read), and the IDs of tool calls and results (since
+  router 0.78.0, which passes a client's IDs on; an ID other than letters, digits, `_` and `-` up to 40 characters reaches
+  the provider replaced by one derived from it; tool results reach the privacy check named only by the client or by
+  their call ID, never by position, [ADR-0217](adr/0217-tool-results-are-named-and-keep-their-call-ids-on-every-path-into-ollama.md)).
 - **Budget** per provider and month (`budget_month`), in the currency of the catalogue prices (`price_per_m`, per million
   tokens); exhausted = the provider drops out as a tier, from `warn_at_percent` on a Home Assistant problem is raised. Cost
   per request in usage and metrics. See [currency](#currency-of-prices-and-budgets). A client can also have its own

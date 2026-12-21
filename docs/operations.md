@@ -331,8 +331,11 @@ version orders no further node, and problem `ollama_rollout_held` says so. A reg
 one updated by hand) is reported but holds nothing, so a single agent cannot delay every node's updates; without a
 canary the gate therefore only reports. `GET /admin/ollama-update` shows the hold under `hold`, the node under `ollama_update.spill_regression`, the decision log as event `ollama_update` with state `spill`. A model
 that always spilled the same amount, a spill while a game runs, and a version change without observations of the old
-version do not count. The hold clears when the model loads again without the extra RAM (for example after lowering
-`OLLAMA_NUM_PARALLEL`) or a newer release appears. To accept the extra RAM, update the other nodes with their button or
+version do not count. Since router 0.77.0 ([ADR-0216](adr/0216-the-spill-gate-compares-only-models-seen-before-and-forgets-removed-ones.md)) a model that was not loaded under the old
+version does not count either: there is nothing to compare it with, and a large model spills under any version. The
+node view lists it as `ollama_update.spill_without_baseline`, as information only; the problem `ram_spill` reports its
+spill as before. The hold clears when the model loads again without the extra RAM (for example after lowering
+`OLLAMA_NUM_PARALLEL`), when the model is deleted from the node (router 0.77.0), or when a newer release appears. To accept the extra RAM, update the other nodes with their button or
 set `spill_gate_gib: 0` (off, as before router 0.49.0). The router does not roll Ollama back by itself.
 
 **Quality gate** (router 0.61.0, ADR-0176, off by default): the spill gate notices a model that became slower; this

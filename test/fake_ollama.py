@@ -94,7 +94,12 @@ async def infer(req):
         loaded.pop(next(iter(loaded)))
     print(json.dumps({"node": name, "path": req.path, "model": m, "num_ctx": ctx, "keep_alive": b.get("keep_alive"),
                       "stream": b.get("stream", True), "tools": bool(b.get("tools")), "format": b.get("format"),
-                      "think": b.get("think"), "options": b.get("options")}), flush=True)
+                      "think": b.get("think"), "options": b.get("options"),
+                      # what identifies tool calls and results: [role, tool_name, tool_call_id, ids of the calls]
+                      "tool_refs": [[x.get("role"), x.get("tool_name"), x.get("tool_call_id"),
+                                     [c.get("id") for c in x.get("tool_calls") or [] if isinstance(c, dict)]]
+                                    for x in b.get("messages") or [] if isinstance(x, dict)
+                                    and (x.get("tool_calls") or x.get("role") == "tool")]}), flush=True)
     if req.path == "/api/generate" and b.get("prompt") is not None and not b.get("stream", True):
         await asyncio.sleep(delay)
         return web.json_response({"model": m, "response": f"Hallo von {name}", "done": True, "done_reason": "stop",

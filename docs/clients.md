@@ -27,7 +27,9 @@ All endpoints: [reference.md](reference.md#interfaces).
 The integration sends the key as `Authorization: Bearer`. Home Assistant must trust the router's certificate (public, or the
 private CA added to its trust store). Voice assistants benefit from a role with `priority: interactive` and a `busy_ok` tier,
 so they keep answering while a node is gaming. Home Assistant can also show the router as a device with sensors over MQTT
-([operations.md](operations.md#home-assistant-entities)).
+([operations.md](operations.md#home-assistant-entities)). The integration sends tool results without the tool's name and
+calls without IDs; since router 0.78.0 the router names each result after the call it answers, by position, because some
+models' templates refuse a tool result without a name or an ID ([ADR-0217](adr/0217-tool-results-are-named-and-keep-their-call-ids-on-every-path-into-ollama.md)).
 
 ## Node-RED
 
@@ -46,7 +48,12 @@ curl https://<name>:11434/v1/models -H "Authorization: Bearer <client token>"
 
 SDKs: base URL `https://<name>:11434/v1`, API key = the client token, model = a role. The router translates `/v1` to Ollama's
 `/api/chat` itself, so roles, context tiers and `keep_alive` apply; SSE streaming, `tools` and `response_format` work.
-`/v1/embeddings` needs an embedding model on the node.
+`/v1/embeddings` needs an embedding model on the node. In a tool round each call keeps its `id` and each result its
+`tool_call_id`, and a result without `name` takes the name of the call it answers, because some models' templates need
+the name or the ID (router 0.78.0, [ADR-0217](adr/0217-tool-results-are-named-and-keep-their-call-ids-on-every-path-into-ollama.md)). The request for an Ollama node names its
+results on every path, the native `/api/chat` included: by call ID, or by position where the calls carry no IDs; a name
+the client sent stays. A request for a cloud model is named by call ID only, because its privacy check redacts by tool
+name.
 
 Native Ollama:
 
@@ -67,7 +74,7 @@ with Ollama's default context and pushes out the runner all other clients share.
 |---|---|
 | `system` (string or text blocks, `cache_control` ignored) | one `system` message |
 | `text` / `image` (base64) blocks | `content` / `images`; image URLs → 400 |
-| `tool_use` (assistant) / `tool_result` (user) | `tool_calls` / one `role: tool` message each, `tool_name` from the matching `tool_use` id; `is_error` → prefix `Error: ` |
+| `tool_use` (assistant) / `tool_result` (user) | `tool_calls` with the `tool_use` id / one `role: tool` message each, `tool_name` from the matching `tool_use` id, `tool_call_id` = `tool_use_id`; `is_error` → prefix `Error: ` |
 | `thinking` / `redacted_thinking` in the history | dropped |
 | `role: system` inside `messages` (not in the public API, but Claude Code 2.x sends it) | a `system` message at that position |
 | `tools` (`input_schema`) | `tools` as functions; Anthropic server tools without a schema are left out |
@@ -133,7 +140,7 @@ curl https://router.example.org:11434/v1/responses -H "Authorization: Bearer ${S
 | `instructions` and the `system` / `developer` items that open `input` | one `system` message at the start; later ones stay in place |
 | `input` as a string, `message` items with `input_text`, `output_text` or `refusal` parts | `user`, `assistant`, `system` messages |
 | `input_image` as a base64 data URL (user input, tool output) | `images`; an image URL or `file_id` → 400 |
-| `function_call` / `function_call_output` | `tool_calls` of the assistant message before it / one `role: tool` message each, `tool_name` from the call with the same `call_id` |
+| `function_call` / `function_call_output` | `tool_calls` of the assistant message before it, with `call_id` as the call's id / one `role: tool` message each, `tool_name` from the call with the same `call_id`, `tool_call_id` = `call_id` |
 | `reasoning` items of earlier turns | dropped |
 | `tools` of `type: function` | `tools` as functions; any other type → 400 |
 | `tool_choice` | `none` drops the tools; `required` and a named function become a system hint (Ollama cannot force a call); `auto` changes nothing |
