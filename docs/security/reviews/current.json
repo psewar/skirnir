@@ -2,63 +2,26 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "a45f53fd9cd345a6962c3360cd64fa591a6162a2",
- "change_digest": "8e6ac2895134cd17872d70e24268e949972199144dde27beda8293dd901ea34d",
+ "base_sha": "0a9196b291ba44eed71cdd051f62839610bebc33",
+ "change_digest": "f0f6c6f350dd3d311c8a5dd7a9767b3d3edc76ecfc7c8edcb9f5b5a5e1d3c335",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "design/responses-api.md",
-  "docs/adr/0217-tool-results-are-named-and-keep-their-call-ids-on-every-path-into-ollama.md",
-  "docs/adr/README.md",
-  "docs/clients.de.md",
-  "docs/clients.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/security/reviews/current.json",
-  "router/skirnir_router/anthropic_api.py",
-  "router/skirnir_router/cloud.py",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/openai_api.py",
-  "router/skirnir_router/proxy.py",
-  "router/skirnir_router/responses_api.py",
-  "test/fake_ollama.py",
-  "test/run_tests.py",
-  "test/selftest_anthropic_messages.py",
-  "test/selftest_responses_api.py",
-  "test/selftest_tool_call_ids.py"
+  "docs/security/reviews/current.json"
  ],
- "risk_ids": [
-  "TM-05",
-  "TM-09"
- ],
- "boundaries": [
-  "B1",
-  "B3",
-  "B6",
-  "B7"
- ],
- "summary": "Router 0.78.0 (ADR-0217, proposed). (a) IDs: /v1/chat/completions (openai_api.oa_messages_to_native), /v1/messages (anthropic_api.messages_to_native/_tool_result) and /v1/responses (responses_api._function_call/_function_output) keep the client's tool call IDs on the native body (`id` on each call, `tool_call_id` on each result), also without routing.session (the preserve_tool_ids switch is removed); common.tool_call_ref keeps only nonempty strings, so lists, objects and numbers are left out (they used to raise TypeError in anthropic_api as dictionary keys). (b) Names: common.name_tool_results names each tool result without tool_name after the call it answers in the preceding assistant turn, by tool_call_id, or by position where the calls carry no IDs (Home Assistant sends calls without id and results without tool_name); a named result answers the open call of its name, a result without ID prefers an open call without ID, an ID matching none of the calls that carry IDs gets no guess, a client's name is never changed, changed messages are copies. The client APIs call it by ID only (by_position=False). Position is used only in proxy._backend_body for a node that is neither tier.cloud nor node.is_cloud, i.e. after the cloud decision and never in the body the privacy check (privacy.check on self.out for cloud tiers) sees: that check redacts by tool name (redact_tools, generic_json named rules, unrecognised_tool_results), and a positional guess could point a rule at the wrong result. On /v1/chat/completions a result named by its call ID now reaches the privacy check with that name, as on the other two client APIs, so a rule for that tool applies (more redaction or keep-local, never less). (c) Cloud and OpenAI-compatible targets: cloud._CallPairs pairs calls and results for _oa_messages and _an_body: towards a cloud provider an ID outside [A-Za-z0-9_-]{1,40} is replaced by a sha256-derived one (encoded with surrogatepass, so a lone surrogate from JSON cannot raise), an OpenAI-compatible server (local_server) gets the client's IDs as they are; a call without ID or with an ID repeated in its turn gets a fresh ID that no ID of the request uses; a result pairs by ID with the last turn's open calls, else with the first open call without ID; cloud._texts (credential scan) also reads call and result IDs. Traced: B1/TM-09: IDs and names are client-chosen strings used only for pairing; they select no node, grant, session, project or memory scope. Managed sessions unchanged (validate_messages rejects assistant history; tool results kept tool_call_id there already; context_manager.tool_delta still resolves against persisted calls). B3: the node receives two more string fields per tool turn and, on every path, Ollama's tool_name where the client left it out; Ollama ignores unknown fields; a derived name is the name of a call in the same request. B6/TM-05: IDs now reach cloud providers without a session; the data-class decision does not depend on them; they are bounded or replaced and scanned. B7: the privacy check sees only names the client sent or a call ID gives. An independent review of the staged diff found a lone-surrogate crash, collisions of generated with client IDs, ID rewriting towards local OpenAI-compatible servers, wrong positional pairing with mixed IDs, and the privacy interaction; all five are fixed in this change and covered by tests, as are two pre-existing crashes (TypeError for list/object IDs in anthropic_api, tool_calls that are not a list in the cloud converters). No new endpoint, configuration key, secret, dependency or log field; no new try/except; control flow is explicit isinstance/regex checks.",
+ "risk_ids": [],
+ "boundaries": [],
+ "summary": "Documentation only, release preparation for router 0.78.0 / agent 0.46.0 (tag v0.84.0): the changelog row v0.84.0 takes the table's link form, and the row v0.83.0 (router 0.77.0) becomes 'included in v0.84.0, not released on its own', the form the table already uses for v0.82.1. These were the only two unreleased rows. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The changed lines name only the public release URL of this repository.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_tool_call_ids.py",
+   "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "all checks pass with the change; with the router modules of origin/main it fails (an earlier run against main's conversions showed the ID and name checks failing and a non-object tool call raising AttributeError). Covered: client-style transcripts on three APIs answered out of order; Home Assistant style transcript named by position in the node body, not in the body for a cloud node or cloud tier (rejected case); naming rules (named result, ID before position, mixed IDs, unmatched ID, extra result, by-ID-only for client APIs); rejected values (numbers, empty, lists, objects, non-list tool_calls, lone surrogate); cloud pairing (replacement, stability, no collision with client IDs, repeated ID in a turn, IDs on results only); OpenAI-compatible server keeps IDs; key-shaped ID caught by the credential scan."
+   "evidence": "run after staging this record."
   },
   {
-   "command": "python test/selftest_anthropic_messages.py; python test/selftest_responses_api.py; python test/selftest_cloud_final_payload.py; python test/selftest_context.py; python test/selftest_privacy_check.py",
+   "command": "python tools/check_neutral.py",
    "result": "passed",
-   "evidence": "pinned translations updated to carry the IDs; managed-session, cloud payload and privacy check tests unchanged and passing."
-  },
-  {
-   "command": "full local run of every workflow command and the end-to-end suite (test/run_tests.py, with new checks of what the fake node receives for a native tool round without names or IDs and for tool rounds on /v1/chat/completions and /v1/messages)",
-   "result": "passed",
-   "evidence": "133 workflow commands on the branch with main merged in: restore_coverage.py and trusted_gate.py fail locally because they need GitHub environment variables; selftest_update_signature.py failed only because the local runner passed the step's trailing comment as arguments, and passes when run as CI does. Chained checks, control flow (0 findings) and the SQLite store integrations exit 0. End-to-end suite: 349 PASS (3 new), 0 failures. Before merging main, the same run on the branch alone also passed (349 PASS)."
-  },
-  {
-   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
-   "result": "passed",
-   "evidence": "run after staging this record and after committing; files, commits and the PR text."
+   "evidence": "files and branch commits, with the private site term lists; run after committing."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -67,7 +30,6 @@
   }
  ],
  "limitations": [
-  "Not run against a real Ollama node, Home Assistant or a cloud provider; the self-test and the end-to-end suite use synthetic transcripts and the fake node. The failing template behaviour was reported from a separate measurement, not reproduced in this repository.",
-  "The 40-character bound towards providers is a conservative choice, not a documented limit of every provider. Naming by position can pick the wrong call when a client answers calls without IDs out of order; such a name reaches only the local model (ADR-0217)."
+  "Scope is the first cell of two rows of CHANGELOG.md; nothing else was reviewed for this change. The content of v0.83.0 and v0.84.0 was reviewed in PR 301 and PR 302."
  ]
 }
