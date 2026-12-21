@@ -115,6 +115,10 @@ CATALOGUE = {
     "node_wake_failed": ("warning", {
         "de": "Knoten {node}: Aufwecken ueber {waker} fehlgeschlagen ({reason})",
         "en": "node {node}: wake via {waker} failed ({reason})"}),
+    # ADR-0219: one model's breaker on a node is open or probing; the node and its other models keep serving
+    "model_failing": ("warning", {
+        "de": "Knoten {node}: {model} scheitert wiederholt ({reason}), sein Breaker ist {breaker}; die uebrigen Modelle des Knotens bedienen weiter",
+        "en": "node {node}: {model} keeps failing ({reason}), its breaker is {breaker}; the node's other models keep serving"}),
 }
 CODES = tuple(CATALOGUE)
 
@@ -206,6 +210,11 @@ def compute(now=None, unservable=None, lang=None):
     out += deletion_journal.journal_problems()    # deletion journal not writable or incomplete (TM-12)
     out += cloud.key_problems()                   # secrets_file missing or unreadable
     out += wakers.wake_problems()                 # a node that did not wake
+    # ADR-0219: a model whose breaker on a node is not closed (the node's own breaker is in the node's state)
+    for n in online:
+        for m, mb in sorted(n.model_breakers.items()):
+            if mb.breaker != "closed":
+                out.append(make("model_failing", node=n.name, subject=m, model=m, breaker=mb.breaker, reason=mb.reason))
     for r in out:
         r["message"] = message(r, lang)
     return out

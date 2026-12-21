@@ -387,6 +387,12 @@ Write the tier's `num_ctx` to match the server's start setting.
   ok / error / timeout / structured_error. Persisted in `perf.json`.
 - **Circuit breaker per node** (`modes.breaker`): three backend errors in 60 s → `open` (30 s), then `half_open` with exactly
   one probe. A restart of the node resets it. Retry on another node on connection error or 5xx before the first byte.
+- **Circuit breaker per model on a node** (router 0.79.0, ADR-0219), with the same thresholds: an error status the node's
+  server answers with (500 and every other 5xx except 501, 502, 503 and 504) counts for that model on that node, not for
+  the node. While it is open, the role takes its next tier, on the same node too, and the request that failed moves on to
+  it at once; a 503 names the model with the code `model_failing`. Connection errors, timeouts, a lost tunnel and 502, 503
+  and 504 count for the node as before, and so do failures of two or more models of one node within the window with no
+  good answer between them. Journal event `model_breaker`, problem `model_failing`, `model_breakers` in the node's state.
 - **Model switch:** while a node is loading a model, further requests that would need that node wait for the load to
   finish instead of getting 503 (event `wait_load`). The same holds before a cold pick: if a local tier ranked before the
   picked tier is loading its own model, the request waits once for that load (at most until its admission deadline)

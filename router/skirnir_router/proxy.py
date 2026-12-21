@@ -109,6 +109,7 @@ async def _route_inner(request, path, body, shape, err):
                 if first is not None:
                     return _retry_done(req, role, answer_check.NO_TIER, first.response)
                 return err(503, f"no node available for model '{name}': {why['detail']}", why)
+        req.failed_scope = None
         result = await dispatch(request, path, body, role, tier, ctx, node, tier_idx, shape, req)
         if isinstance(result, Problem):   # managed turn could not be fitted to this tier
             return err(result.status, result.message)
@@ -123,6 +124,8 @@ async def _route_inner(request, path, body, shape, err):
                 ops.maybe_shadow(role, body, node, req)   # Stage 6: shadow run after the response, client notices nothing
             return result
         # None = error before the first byte -> next candidate
+        if req.failed_scope == nodes.MODEL:
+            acquire.model_failed(node.name, tier["model"])
 
 
 async def switch_wait(node, tier, deadline, role_name, request_id, tier_idx=0):
@@ -337,7 +340,10 @@ class _Acquire:
     def __init__(self, name, role, tiers, req, client_ctx, body=None, path=None, client=None):
         self.name, self.role, self.tiers, self.req, self.client_ctx = name, role, tiers, req, client_ctx
         self.body, self.path, self.client = body, path, client   # for observation mode (fallback_observation)
-        self.tried = set()
+        self.tried = set()   # nodes this request has been sent to (the journal's `tried`)
+        # What the selection leaves out (scheduler.excluded): a node's name once a request went there, replaced by
+        # (node, model) when that attempt failed for its model alone (ADR-0219)
+        self.exclude = set()
         self.woke = False
         self.waited_loads = set()   # (node, model) for which loading has already been waited on
         self.t_enq = None
@@ -354,18 +360,26 @@ class _Acquire:
         answered is healthy, so every node is eligible again; nothing is woken for a retry, and waiting for a slot or a
         loading model stays within the request's admission deadline."""
         self.tried = set()
+        self.exclude = set()
         self.woke = True
         self.fitting = self._fitting(self.tiers)
+
+    def model_failed(self, node_name, model):
+        """ADR-0219: the attempt on `node_name` failed for `model` alone (an error status of the node's server, not a
+        server-wide one): the request leaves out that model on that node and keeps the node for its other tiers, so the
+        next tier on the same node can answer at once."""
+        self.exclude.discard(node_name)
+        self.exclude.add((node_name, model))
 
     async def next_candidate(self):
         """(tier_idx, tier, ctx, node) of the next candidate, or a Refusal (503 with reason), if none remain."""
         while True:
             now = time.time()
             # The selection is pure; moving expired breakers to half_open (one probe) is this caller's step (ADR-0108)
-            scheduler.probe_breakers(self.tiers, now, self.tried, self.req)
-            pick = scheduler.choose(self.role, self.tiers, self.client_ctx, now, self.tried, self.req)
+            scheduler.probe_breakers(self.tiers, now, self.exclude, self.req)
+            pick = scheduler.choose(self.role, self.tiers, self.client_ctx, now, self.exclude, self.req)
             if pick is None:
-                if await self._wait_for_load(now, scheduler.loading_for(self.fitting, now, self.tried)):
+                if await self._wait_for_load(now, scheduler.loading_for(self.fitting, now, self.exclude)):
                     continue   # Loading finished (or deadline reached): re-select
                 refused = await self._wake_or_refuse()
                 if refused:
@@ -373,7 +387,7 @@ class _Acquire:
                 continue
             node, model = pick[3], pick[1]["model"]
             if not node.is_loaded(model) and await self._wait_for_load(
-                    now, scheduler.tier_loading(self._fitting(self.tiers[:pick[0]]), now, self.tried)):
+                    now, scheduler.tier_loading(self._fitting(self.tiers[:pick[0]]), now, self.exclude)):
                 # ADR-0095/0096: the pick is cold (a cloud tier is never warm) while a tier before it is loading its model on
                 # a node (the load's claim takes the budget, so that tier has no candidate yet) - wait once for that load
                 # instead of starting a second, lower model or going to the cloud, then re-select.
@@ -388,6 +402,7 @@ class _Acquire:
             if not self.tried and any(s["reason"] == context_check.TOO_LARGE for s in self.req.skipped):
                 metrics.count_context_fit(self.role["name"], "skipped")   # once per request: its first pick
             self.tried.add(node.name)
+            self.exclude.add(node.name)
             return pick
 
     async def _wait_for_load(self, now, found):
@@ -425,7 +440,7 @@ class _Acquire:
         """Candidates exhausted -> one wake attempt (None: woken, re-select), then a Refusal 503."""
         node = None if self.woke else scheduler.wakeable_for(self.fitting)
         if node is None:
-            why = scheduler.unavailable(self.tiers, self.client_ctx, time.time(), self.tried, self.req.context_need)
+            why = scheduler.unavailable(self.tiers, self.client_ctx, time.time(), self.exclude, self.req.context_need)
             state.remember({"event": "no_node", "role": self.role["name"], "tried": sorted(self.tried),
                             "code": why["code"], "detail": why["detail"], "blockers": why["blockers"]})
             if any(b["code"] == context_check.TOO_LARGE for b in why["blockers"]):
@@ -679,7 +694,7 @@ class _Relay:
         if self.outcome:
             perf.perf_outcome(model, node.name, self.outcome)
             if self.outcome == "ok":
-                node.breaker_ok()
+                node.answered(model)   # the node's breaker and, on a node, the model's (ADR-0219)
         cost = cloud.request_cost(model, self.ptoks, self.ctoks) if self.is_cloud and self.outcome == "ok" else 0.0
         if cost:
             cloud.add_spend(node.provider, cost)
@@ -705,10 +720,14 @@ class _Relay:
             # otherwise the next request is incorrectly treated as a cold start for up to 5 s
             state.spawn(poll.poll_node(node))
 
-    def _fail(self, outcome, breaker_reason):
-        """Error before the first byte: Breaker counts, caller takes the next candidate."""
+    def _fail(self, outcome, breaker_reason, scope=nodes.NODE):
+        """Error before the first byte: the breaker whose failure it is counts it, the caller takes the next candidate.
+        `scope` (ADR-0219): NODE for a fault of the node or the way to it, MODEL for an error status the node's server
+        answered this model's request with (nodes.failure_scope). Whose failure the target counted it as (a cloud
+        provider's own; the node's once several of its models fail) goes on the request, so the selection leaves out
+        only what failed."""
         self.outcome = outcome
-        self.node.breaker_fail(time.time(), breaker_reason)
+        self.req.failed_scope = self.node.failed(self.model, time.time(), breaker_reason, scope)
         return None
 
     # -- Node --
@@ -771,7 +790,7 @@ class _Relay:
         if upstream.status == 404:
             self.node.models.discard(self.model)   # like _node_failed: node does not have the model (anymore)
         elif _failed_before_first_byte(upstream.status):
-            self._fail("error", f"HTTP {upstream.status}")
+            self._fail("error", f"HTTP {upstream.status}", nodes.failure_scope(upstream.status))
         try:
             j = json.loads(txt)
         except ValueError:  # exception-ok: upstream data; Ollama errors are JSON, anything else (proxy, cut off) stays text
@@ -794,7 +813,8 @@ class _Relay:
         if upstream.status == 404:
             self.node.models.discard(self.model)   # Node does not have the model (anymore); not a Breaker case
             return None
-        return self._fail("structured_error" if self.out.get("format") else "error", f"HTTP {upstream.status}")
+        return self._fail("structured_error" if self.out.get("format") else "error", f"HTTP {upstream.status}",
+                          nodes.failure_scope(upstream.status))
 
     async def _pass_through_error(self, upstream):
         """4xx and 501 ("does not support embeddings": model cannot do that, another node cannot either) -> to the client."""
@@ -1024,7 +1044,8 @@ class _Relay:
                 self.node.models.discard(self.model)   # server does not have the model (anymore); not a Breaker case
                 return None
             if _failed_before_first_byte(e.status):
-                return self._fail("structured_error" if self.out.get("format") else "error", f"HTTP {e.status}")
+                return self._fail("structured_error" if self.out.get("format") else "error", f"HTTP {e.status}",
+                                  nodes.failure_scope(e.status))
             self.outcome = "error"
             return self._client_error(e.status, str(e))
         except UPSTREAM_ERRORS as e:  # exception-ok: network/tunnel to the node
@@ -1090,7 +1111,7 @@ class _Relay:
         except cloud.CloudError as e:  # exception-ok: provider HTTP error raised by the stream generator (its only channel)
             if resp is None:   # nothing sent yet -> next candidate
                 log.warning("%s: %s -> HTTP %s: %s", self.node.name, self.model, e.status, e)
-                return self._fail("error", f"HTTP {e.status}")
+                return self._fail("error", f"HTTP {e.status}", nodes.failure_scope(e.status))
             if self.shape.reports_abort_in_stream:
                 return await self._end_with_error(502, f"{self.node.name} aborted: {e}")
             # exception-ok: aiohttp's way to end a handler with 502 when no error event fits the client's format

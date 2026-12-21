@@ -400,6 +400,13 @@ Das `num_ctx` der Stufe passend zur Starteinstellung des Servers eintragen.
 - **Circuit Breaker je Knoten** (`modes.breaker`): drei Backend-Fehler in 60 s → `open` (30 s), dann `half_open` mit genau
   einer Probe. Ein Neustart des Knotens setzt ihn zurück. Retry auf einen anderen Knoten bei Verbindungsfehler oder 5xx vor dem
   ersten Byte.
+- **Circuit Breaker je Modell auf einem Knoten** (Router 0.79.0, ADR-0219), mit denselben Schwellen: Ein Fehlerstatus, mit dem
+  der Server des Knotens antwortet (500 und jeder andere 5xx außer 501, 502, 503 und 504), zählt für dieses Modell auf diesem
+  Knoten, nicht für den Knoten. Solange er offen ist, nimmt die Rolle ihre nächste Stufe, auch auf demselben Knoten, und die
+  gescheiterte Anfrage geht sofort dorthin weiter; ein 503 nennt das Modell mit dem Code `model_failing`. Verbindungsfehler,
+  Zeitüberschreitungen, ein verlorener Tunnel sowie 502, 503 und 504 zählen wie bisher für den Knoten, ebenso Fehler von zwei
+  oder mehr Modellen eines Knotens im Fenster ohne gute Antwort dazwischen. Journal-Ereignis `model_breaker`, Problem
+  `model_failing`, `model_breakers` im Zustand des Knotens.
 - **Modellwechsel:** Lädt ein Knoten gerade ein Modell, warten weitere Anfragen, die diesen Knoten bräuchten, auf das
   Ende des Ladens statt 503 zu bekommen (Ereignis `wait_load`). Das gilt auch vor einer kalten Wahl: Lädt gerade eine
   lokale Stufe, die vor der gewählten steht, ihr eigenes Modell, wartet die Anfrage einmal auf dieses Laden (höchstens

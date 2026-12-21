@@ -22,6 +22,12 @@ def known_concrete(name):
     return None
 
 
+def excluded(exclude, name, model):
+    """Whether a request leaves node `name` out for `model`: the node altogether (its name in `exclude`), or only this
+    model on it ((name, model) in `exclude`) after an attempt that failed for the model alone (proxy._Acquire, ADR-0219)."""
+    return name in exclude or (name, model) in exclude
+
+
 def resolve_tiers(name, body):
     if name.startswith("workload:"):   # Alias from spec (§1): workload:standard == standard:latest
         base = name[len("workload:"):]
@@ -43,9 +49,9 @@ def candidates_for(tier, client_ctx, now, exclude=()):
     ctx = min(client_ctx, tier["num_ctx"]) if client_ctx else tier["num_ctx"]
     if tier.get("cloud"):   # Stage 5: the provider is the only "node" of this tier (guard checks request.tier_blocked)
         t = cloud.target_for(tier)
-        return ctx, ([t] if t is not None and t.name not in exclude and t.breaker_would_allow(now) else [])
+        return ctx, ([t] if t is not None and not excluded(exclude, t.name, tier["model"]) and t.breaker_would_allow(now) else [])
     return ctx, [n for n in state.NODES.values()
-                 if n.name not in exclude and n.offers(tier["model"]) and assess(n, tier, ctx, now)[0] is None]
+                 if not excluded(exclude, n.name, tier["model"]) and n.offers(tier["model"]) and assess(n, tier, ctx, now)[0] is None]
 
 
 def probe_breakers(tiers, now, exclude=(), req=None):
@@ -53,25 +59,30 @@ def probe_breakers(tiers, now, exclude=(), req=None):
     ops.run_shadow): every target the selection is about to judge whose open breaker has run out (open_s over) moves to
     half_open, with log and journal entry, so it is ranked with its probe penalty. Same targets as the selection reaches
     the breaker check for: tiers the request does not block, targets not excluded, local nodes offering the model and
-    passing the state gate (offline, draining, busy). Views (HA, /metrics, availability, observation) do not call it.
+    passing the state gate (offline, draining, busy); a model's breaker on a node (ADR-0219) once the node's breaker lets
+    requests through. Views (HA, /metrics, availability, observation) do not call it.
     Before router 0.37.1 candidates_for(mutate=True) made this transition while judging (ADR-0108)."""
     for t in tiers:
         if req is not None and (req.tier_blocked(t) or context_check.short(t, req.context_need)):
             continue
         if t.get("cloud"):
             target = cloud.target_for(t)
-            if target is not None and target.name not in exclude:
+            if target is not None and not excluded(exclude, target.name, t["model"]):
                 target.breaker_probe(now)
             continue
         for n in state.NODES.values():
-            if n.name not in exclude and n.offers(t["model"]) and _state_gate(n, t, now)[0] is None:
+            if not excluded(exclude, n.name, t["model"]) and n.offers(t["model"]) and _state_gate(n, t, now)[0] is None:
                 n.breaker_probe(now)
+                mb = n.model_breaker(t["model"])
+                if mb is not None and n.breaker_would_allow(now):
+                    mb.breaker_probe(now)
 
 
 def score(node, model):
     """Stage 3: weighted score (modes.score). The defaults mirror the old order - warm (100) before few
     running requests (10 per request; full node additionally -50) before free VRAM (share x2) before weight (x1) -
-    and add measured speed (EWMA tok/s / 100 x2), recent error rate (x20) and breaker probe (-5)."""
+    and add measured speed (EWMA tok/s / 100 x2), recent error rate (x20) and breaker probe (-5; the node's or, since
+    router 0.79.0, the model's on this node, ADR-0219)."""
     w = state.CFG.score
     s = w["warm"] if node.is_loaded(model) else 0.0
     s -= w["inflight"] * node.inflight
@@ -87,11 +98,19 @@ def score(node, model):
     if tps:
         s += w["speed"] * tps / 100.0
     s -= w["errors"] * perf.error_rate(model, node.name)
-    if node.breaker == "half_open":
+    if node.breaker == "half_open" or _model_probe(node, model):
         s -= w["half_open"]
     if not node.is_cloud and node.standby_switch(model):   # 0.15.0: the server must be held first (1-3 min both ways)
         s -= w["switch"]
     return round(s, 3)
+
+
+def _model_probe(node, model):
+    """The model's breaker on this local node probes (half_open, ADR-0219). A cloud target has one breaker."""
+    if node.is_cloud:
+        return False
+    mb = node.model_breaker(model)
+    return mb is not None and mb.breaker == "half_open"
 
 
 def rank(nodes, model, req=None):
@@ -123,7 +142,7 @@ def _claimed_load(tiers, now, exclude, own_model):
         if t.get("cloud"):
             continue
         for n in state.NODES.values():
-            if n.name in exclude or n.state == "offline" or (n.state == "busy" and not t["busy_ok"]):
+            if excluded(exclude, n.name, t["model"]) or n.state == "offline" or (n.state == "busy" and not t["busy_ok"]):
                 continue
             if not own_model and t["model"] not in n.models:
                 continue
@@ -188,7 +207,7 @@ def _steered_away(node, model):
     breaker probes, or the model failed there recently. The conversation's cache does not outweigh them."""
     gg = state.CFG.gpu_guard
     return ((gg["enabled"] and node.guard_policy and node.guard_state() in ("high_load", "throttled"))
-            or node.breaker == "half_open" or perf.error_rate(model, node.name) > 0)
+            or node.breaker == "half_open" or _model_probe(node, model) or perf.error_rate(model, node.name) > 0)
 
 
 def _prefix_node(pick, per_tier, req):
@@ -332,7 +351,8 @@ def role_possible_when_free(role):
 GPU_BUSY = "gpu_busy"                 # Node busy (game) or foreign VRAM takes the space: temporary
 NODE_OFFLINE = "node_offline"
 NODE_DRAINING = "node_draining"       # Agent update running
-NODE_FAILING = "node_failing"         # Breaker offen
+NODE_FAILING = "node_failing"         # the node's breaker is open
+MODEL_FAILING = "model_failing"       # 0.79.0 (ADR-0219): this model's breaker on the node is open, its other models serve
 VRAM_FULL = "vram_full"               # Space missing, without foreign VRAM being the cause (tail, reserve)
 MODEL_TOO_LARGE = "model_too_large"   # does not fit on the empty card either: configuration error, waiting does not help
 MODEL_MISSING = "model_missing"       # no node has the model
@@ -345,7 +365,7 @@ CONTEXT_TOO_LARGE = context_check.TOO_LARGE   # 0.50.0 (ADR-0160): the tier's co
 NO_NODE = "no_node"
 
 # When a client should retry (Retry-After). No entry: waiting does not help.
-RETRY_AFTER_S = {GPU_BUSY: 30, NODE_DRAINING: 60, NODE_FAILING: 30, VRAM_FULL: 10, ATTEMPT_FAILED: 10, NODE_OFFLINE: 60,
+RETRY_AFTER_S = {GPU_BUSY: 30, NODE_DRAINING: 60, NODE_FAILING: 30, MODEL_FAILING: 30, VRAM_FULL: 10, ATTEMPT_FAILED: 10, NODE_OFFLINE: 60,
                  MEMORY_PRESSURE: 60, SERVER_BUSY: 30, SERVER_STARTING: 30, NODE_MEASURING: 60}
 
 
@@ -372,14 +392,17 @@ def assess(n, t, ctx, now):
     otherwise (base code, facts for the client). candidates_for keeps the nodes without a code, blockers() explains the
     others, so selection and explanation cannot drift apart (ADR-0108; until router 0.37.1 they were two mirrored
     functions, candidates_for and _node_block). Pure: reads the node, changes nothing. The caller has checked that `n`
-    offers the model (n.offers) and handles exclusion itself. Order of the checks: state gate, breaker, then the way the
-    model is reached (release of the held server, switch to the standby, already loaded, cold load)."""
+    offers the model (n.offers) and handles exclusion itself. Order of the checks: state gate, the node's breaker, the
+    model's breaker on the node (ADR-0219), then the way the model is reached (release of the held server, switch to the
+    standby, already loaded, cold load)."""
     code, info = _state_gate(n, t, now)
     if code is not None:
         return code, info
     if not n.breaker_would_allow(now):   # Stage 3: open breaker stays out (half_open or open_s over: one probe)
         return NODE_FAILING, {"breaker": n.breaker}
     model = t["model"]
+    if not n.model_breaker_allows(model, now):   # ADR-0219: this model failed here; the node's other models stay candidates
+        return MODEL_FAILING, {"breaker": n.model_breaker(model).breaker}
     if n.releases_server_for(model):
         # 0.16.3: the release stops the standby with all its models, and the server sizes itself to the card (its
         # own reserve) as it did before the hold - no budget to check, only a game (busy, above) or memory pressure.
@@ -473,7 +496,7 @@ def blockers(tiers, client_ctx, now, exclude=(), need=None):
                 continue
             code, info = assess(n, t, ctx, now)
             if code is None:
-                if n.name not in exclude:
+                if not excluded(exclude, n.name, t["model"]):
                     continue   # Could serve (e.g. became free): no blocker
                 code = ATTEMPT_FAILED
             out.append(dict({"tier": i, "model": t["model"], "num_ctx": ctx, "node": n.name, "code": code}, **info))
@@ -496,8 +519,8 @@ def unavailable(tiers, client_ctx, now, exclude=(), need=None):
     elif all(c == NODE_OFFLINE for c in codes):
         code = NODE_OFFLINE
     else:
-        code = next(c for c in (ATTEMPT_FAILED, NODE_DRAINING, NODE_MEASURING, NODE_FAILING, MEMORY_PRESSURE, VRAM_FULL,
-                                MODEL_TOO_LARGE, NODE_OFFLINE)
+        code = next(c for c in (ATTEMPT_FAILED, NODE_DRAINING, NODE_MEASURING, NODE_FAILING, MODEL_FAILING, MEMORY_PRESSURE,
+                                VRAM_FULL, MODEL_TOO_LARGE, NODE_OFFLINE)
                     if c in codes)
     detail = _detail(code, bl)
     shorts = [b for b in bl if b["code"] == CONTEXT_TOO_LARGE]
@@ -542,6 +565,8 @@ def _detail(code, bl):
                 f"is released once it has finished")
     if code == CONTEXT_TOO_LARGE and b is not None:
         return _too_small([x for x in bl if x["code"] == CONTEXT_TOO_LARGE]) + "; no tier with enough context can serve now"
+    if code == MODEL_FAILING and b is not None:
+        return f"{b['model']} is failing on {b['node']} (its breaker is {b['breaker']}); the node's other models still serve"
     if code == MODEL_MISSING:
         return "no node has this model"
     if b is not None:

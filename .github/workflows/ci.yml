@@ -62,6 +62,7 @@ jobs:
             test/selftest_browser.py
             test/selftest_model_listing.py
             test/selftest_model_allowlist.py
+            test/selftest_model_breaker.py                # Breaker per model on a node (ADR-0219)
             test/selftest_audit_rotation.py
             test/selftest_hostile_load.py
             test/selftest_client_cloud_budget.py
