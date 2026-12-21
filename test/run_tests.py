@@ -1286,12 +1286,26 @@ def main():
         st, raw = http(R + "/api/chat", {"model": "klein:latest", "messages": short, "stream": False, "think": "medium"})
         logs["small"].seek(0); sent = last_route(logs["small"].read())[-1]
         check("native think medium -> think medium at the node", st == 200 and sent["think"] == "medium", f"{st} {sent.get('think')}")
+        # ADR-0217: a native tool round as Home Assistant sends it (calls without id, results without name) is named
+        ha_round = {"model": "klein:latest", "stream": False, "messages": [{"role": "user", "content": "lamp on, time?"},
+                    {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "HassTurnOn", "arguments": {}}},
+                                                                        {"function": {"name": "GetTime", "arguments": {}}}]},
+                    {"role": "tool", "content": "ok"}, {"role": "tool", "content": "12:00"}]}
+        st, raw = http(R + "/api/chat", ha_round)
+        logs["small"].seek(0); sent = last_route(logs["small"].read())[-1]
+        check("native tool round without names or IDs: the node gets each result named by position (ADR-0217)",
+              st == 200 and sent.get("tool_refs") == [["assistant", None, None, [None, None]], ["tool", "HassTurnOn", None, []],
+                                                      ["tool", "GetTime", None, []]], f"{st} {sent.get('tool_refs')}")
         # Tool result back: assistant.tool_calls (arguments string) + role tool -> native (arguments object)
         follow = {"model": "klein", "messages": [{"role": "user", "content": "wie spaet?"},
                                                  {"role": "assistant", "content": None, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_time", "arguments": "{\"tz\": \"CET\"}"}}]},
                                                  {"role": "tool", "tool_call_id": "call_1", "content": "12:00"}]}
         st, raw = http(R + "/v1/chat/completions", follow)
         check("Tool result round is accepted", st == 200 and json.loads(raw)["choices"][0]["message"]["content"] == "Hallo von small", raw.decode()[:120])
+        logs["small"].seek(0); sent = last_route(logs["small"].read())[-1]
+        check("... the call's id and, for a result without name, the tool name and call ID reach the node (ADR-0217)",
+              sent.get("tool_refs") == [["assistant", None, None, ["call_1"]], ["tool", "get_time", "call_1", []]],
+              str(sent.get("tool_refs")))
         # Streaming als SSE
         st, raw = http(R + "/v1/chat/completions", {"model": "klein", "messages": [{"role": "user", "content": "hi"}], "stream": True,
                                                     "stream_options": {"include_usage": True}})
@@ -1358,6 +1372,10 @@ def main():
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tu[0]["id"] if tu else "toolu_x", "content": "12:00"}]}]}
         st, raw = http(R + "/v1/messages", {**follow, "tools": []}, headers=an_hdr)
         check("... tool result round is accepted", st == 200 and json.loads(raw).get("content", [{}])[0].get("text") == "Hallo von small", raw.decode()[:160])
+        logs["small"].seek(0); sent = last_route(logs["small"].read())[-1]
+        tid = tu[0]["id"] if tu else "toolu_x"
+        check("... the tool_use id reaches the node as call id and tool_call_id, with the tool name (ADR-0217)",
+              sent.get("tool_refs") == [["assistant", None, None, [tid]], ["tool", "get_time", tid, []]], str(sent.get("tool_refs")))
         st, raw = http(R + "/v1/messages", {**an_body, "stream": True}, headers=an_hdr)
         evs = sse_events(raw)
         names = [e for e, _ in evs]

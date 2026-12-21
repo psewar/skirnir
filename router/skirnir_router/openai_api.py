@@ -8,7 +8,7 @@ import time
 from aiohttp import web
 
 from . import anthropic_api, proxy, reasoning, state, values
-from .common import openai_error, parse_tool_args, read_json
+from .common import name_tool_results, openai_error, parse_tool_args, read_json, tool_call_ref
 from .outcome import failed, invalid
 from .shape import Shape
 
@@ -42,7 +42,11 @@ def oa_usage(j):
     return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": p + c}
 
 
-def oa_messages_to_native(msgs, preserve_tool_ids=False):
+def oa_messages_to_native(msgs):
+    """OpenAI chat messages -> Ollama messages. A tool call keeps its `id` and a tool result its `tool_call_id`, and a
+    tool result without `name` takes the name of the call with the same ID (`common.name_tool_results`, by ID only, as
+    on /v1/messages and /v1/responses): some Ollama renderers refuse a tool message with neither (router 0.78.0,
+    ADR-0217; before, the IDs passed only with a managed session and the name only when the client sent it)."""
     out = []
     for m in msgs or []:
         if not isinstance(m, dict):
@@ -67,17 +71,23 @@ def oa_messages_to_native(msgs, preserve_tool_ids=False):
             n["content"] = "" if content is None else str(content)
         if m.get("tool_calls"):
             tcs = []
-            for tc in m["tool_calls"]:
-                fn = (tc or {}).get("function") or {}
-                tcs.append({"function": {"name": fn.get("name", ""), "arguments": parse_tool_args(fn.get("arguments", {}))}})
+            for tc in m["tool_calls"] if isinstance(m["tool_calls"], list) else []:
+                tc = tc if isinstance(tc, dict) else {}
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                call = {"function": {"name": fn.get("name", ""), "arguments": parse_tool_args(fn.get("arguments", {}))}}
+                ref = tool_call_ref(tc.get("id"))
+                if ref:
+                    call["id"] = ref
+                tcs.append(call)
             n["tool_calls"] = tcs
         if m.get("role") == "tool":
-            if m.get("name"):
+            ref = tool_call_ref(m.get("tool_call_id"))
+            if isinstance(m.get("name"), str) and m["name"]:
                 n["tool_name"] = m["name"]
-            if preserve_tool_ids and m.get("tool_call_id"):
-                n["tool_call_id"] = m["tool_call_id"]
+            if ref:
+                n["tool_call_id"] = ref
         out.append(n)
-    return out
+    return name_tool_results(out, by_position=False)
 
 
 _OA_NUMBERS = (("temperature", False), ("top_p", False), ("seed", True), ("frequency_penalty", False),
@@ -142,7 +152,7 @@ def oa_chat_to_native(b):
     options = oa_options(b)
     if failed(options):
         return options
-    native = {"model": b.get("model"), "messages": oa_messages_to_native(b.get("messages"), preserve_tool_ids=isinstance(b.get("routing"), dict) and bool(b["routing"].get("session"))),
+    native = {"model": b.get("model"), "messages": oa_messages_to_native(b.get("messages")),
               "stream": bool(b.get("stream", False)), "options": options}
     if b.get("tools"):
         native["tools"] = b["tools"]

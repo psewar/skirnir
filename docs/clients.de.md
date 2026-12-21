@@ -30,7 +30,10 @@ Die Integration schickt den Key als `Authorization: Bearer`. Home Assistant muss
 (öffentlich oder die private CA in seinem Zertifikatsspeicher). Sprachassistenten profitieren von einer Rolle mit
 `priority: interactive` und einer `busy_ok`-Stufe, damit sie weiter antworten, während auf einem Knoten gespielt wird. Home
 Assistant kann den Router außerdem als Gerät mit Sensoren über MQTT zeigen
-([operations.de.md](operations.de.md#home-assistant-entitäten)).
+([operations.de.md](operations.de.md#home-assistant-entitäten)). Die Integration schickt Werkzeugergebnisse ohne den Namen
+des Werkzeugs und Aufrufe ohne IDs; seit Router 0.78.0 benennt der Router jedes Ergebnis nach dem Aufruf, den es
+beantwortet, nach der Reihenfolge, weil die Vorlagen mancher Modelle ein Werkzeugergebnis ohne Namen und ohne ID ablehnen
+([ADR-0217](adr/0217-tool-results-are-named-and-keep-their-call-ids-on-every-path-into-ollama.md)).
 
 ## Node-RED
 
@@ -50,7 +53,12 @@ curl https://<name>:11434/v1/models -H "Authorization: Bearer <client token>"
 
 SDKs: Basis-URL `https://<name>:11434/v1`, API-Key = das Client-Token, Modell = eine Rolle. Der Router übersetzt `/v1` selbst
 nach Ollamas `/api/chat`, damit Rollen, Kontextstufen und `keep_alive` gelten; SSE-Streaming, `tools` und `response_format`
-funktionieren. `/v1/embeddings` braucht ein Embedding-Modell auf dem Knoten.
+funktionieren. `/v1/embeddings` braucht ein Embedding-Modell auf dem Knoten. In einer Werkzeugrunde behält jeder Aufruf
+seine `id` und jedes Ergebnis seine `tool_call_id`, und ein Ergebnis ohne `name` bekommt den Namen des Aufrufs, den es
+beantwortet, weil die Vorlagen mancher Modelle den Namen oder die ID brauchen (Router 0.78.0, [ADR-0217](adr/0217-tool-results-are-named-and-keep-their-call-ids-on-every-path-into-ollama.md)).
+Die Anfrage an einen Ollama-Knoten benennt ihre Ergebnisse auf jedem Weg, auch auf dem nativen `/api/chat`: über die ID
+des Aufrufs oder, wo die Aufrufe keine IDs tragen, nach der Reihenfolge; ein Name, den der Client schickt, bleibt. Eine
+Anfrage an ein Cloud-Modell wird nur über die ID benannt, weil ihre Datenschutzprüfung nach dem Werkzeugnamen schwärzt.
 
 Nativ über Ollama:
 
@@ -71,7 +79,7 @@ Client-Identität, Metriken und Entscheidungslog (`via=anthropic`). Ollamas eige
 |---|---|
 | `system` (String oder Text-Blöcke, `cache_control` fällt weg) | eine `system`-Nachricht |
 | `text`- / `image`-Blöcke (Base64) | `content` / `images`; Bild-URLs → 400 |
-| `tool_use` (Assistent) / `tool_result` (Nutzer) | `tool_calls` / je Ergebnis eine `role: tool`-Nachricht, `tool_name` aus der zugehörigen `tool_use`-id; `is_error` → Präfix `Error: ` |
+| `tool_use` (Assistent) / `tool_result` (Nutzer) | `tool_calls` mit der `tool_use`-id / je Ergebnis eine `role: tool`-Nachricht, `tool_name` aus der zugehörigen `tool_use`-id, `tool_call_id` = `tool_use_id`; `is_error` → Präfix `Error: ` |
 | `thinking` / `redacted_thinking` im Verlauf | fällt weg |
 | `role: system` mitten in `messages` (gibt es in der öffentlichen API nicht, Claude Code 2.x schickt es) | eine `system`-Nachricht an derselben Stelle |
 | `tools` (`input_schema`) | `tools` als Funktionen; Server-Werkzeuge von Anthropic ohne Schema fallen weg |
@@ -136,7 +144,7 @@ curl https://router.example.org:11434/v1/responses -H "Authorization: Bearer ${S
 | `instructions` und die `system`- / `developer`-Einträge, mit denen `input` beginnt | eine `system`-Nachricht am Anfang; spätere bleiben an ihrer Stelle |
 | `input` als String, `message`-Einträge mit `input_text`-, `output_text`- oder `refusal`-Teilen | `user`-, `assistant`-, `system`-Nachrichten |
 | `input_image` als Base64-Data-URL (Nutzereingabe, Werkzeugausgabe) | `images`; eine Bild-URL oder `file_id` → 400 |
-| `function_call` / `function_call_output` | `tool_calls` der Assistenten-Nachricht davor / je Ergebnis eine `role: tool`-Nachricht, `tool_name` aus dem Aufruf mit derselben `call_id` |
+| `function_call` / `function_call_output` | `tool_calls` der Assistenten-Nachricht davor, mit der `call_id` als id des Aufrufs / je Ergebnis eine `role: tool`-Nachricht, `tool_name` aus dem Aufruf mit derselben `call_id`, `tool_call_id` = `call_id` |
 | `reasoning`-Einträge früherer Züge | fallen weg |
 | `tools` vom `type: function` | `tools` als Funktionen; jeder andere Typ → 400 |
 | `tool_choice` | `none` lässt die Werkzeuge weg; `required` und eine benannte Funktion werden zum Systemhinweis (erzwingen kann Ollama keinen Aufruf); `auto` ändert nichts |

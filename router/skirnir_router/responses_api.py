@@ -138,10 +138,10 @@ def _function_call(item, where):
         return refuse("a function_call needs its call_id", INVALID_VALUE, f"{where}.call_id")
     if args is not None and not isinstance(args, (str, dict)):
         return refuse("function_call arguments must be a JSON string", INVALID_VALUE, f"{where}.arguments")
-    return {"function": {"name": name, "arguments": parse_tool_args(args)}}
+    return {"id": call_id, "function": {"name": name, "arguments": parse_tool_args(args)}}
 
 
-def _function_output(item, where, names, preserve_tool_ids):
+def _function_output(item, where, names):
     call_id = item.get("call_id")
     if call_id is not None and not isinstance(call_id, str):
         return refuse("call_id must be a string", INVALID_VALUE, f"{where}.call_id")
@@ -155,14 +155,14 @@ def _function_output(item, where, names, preserve_tool_ids):
     name = names.get(call_id) or (item.get("name") if isinstance(item.get("name"), str) else None)
     if name:
         msg["tool_name"] = name
-    if preserve_tool_ids and call_id:
-        msg["tool_call_id"] = call_id
+    if call_id:
+        msg["tool_call_id"] = call_id   # router 0.78.0 (ADR-0217): always, not only with a managed session
     if images:
         msg["images"] = images
     return msg
 
 
-def input_to_native(items, preserve_tool_ids=False):
+def input_to_native(items):
     """`input` (a string or a list of items) -> Ollama messages, or a FieldProblem.
 
     message items keep their order (developer becomes system); a function_call joins the assistant message right before
@@ -194,7 +194,7 @@ def input_to_native(items, preserve_tool_ids=False):
                 continue
             msg = {"role": "assistant", "content": "", "tool_calls": [call]}
         elif typ == "function_call_output":
-            msg = _function_output(item, where, names, preserve_tool_ids)
+            msg = _function_output(item, where, names)
         elif typ == "reasoning":
             continue
         elif typ == "item_reference":
@@ -379,7 +379,7 @@ def translate(b, default_think=False):
     if instructions is not None and not isinstance(instructions, str):
         return refuse("instructions must be a string", INVALID_VALUE, "instructions")
     routing = b.get("routing")
-    msgs = input_to_native(b.get("input"), preserve_tool_ids=isinstance(routing, dict) and bool(routing.get("session")))
+    msgs = input_to_native(b.get("input"))
     if failed(msgs):
         return msgs
     tools = tools_to_native(b.get("tools"))
