@@ -2,8 +2,8 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "0a9196b291ba44eed71cdd051f62839610bebc33",
- "change_digest": "de4cd723e580cf6e27e329156a469382da7026bdab593bc706a4d2e19df2b5c0",
+ "base_sha": "8014c3287c1fdce1718dcfabf845815e4d4924e5",
+ "change_digest": "892faffed0e7d78187934dcfb776442044db7ec995c20223956dfb75751ef034",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
   "AGENTS.md",
