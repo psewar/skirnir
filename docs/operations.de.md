@@ -352,8 +352,12 @@ von Hand aktualisierten) wird gemeldet, hält aber nichts an, damit ein einzelne
 aufhalten kann; ohne Kanarienvogel meldet die Sperre deshalb nur. `GET /admin/ollama-update` zeigt die Sperre unter
 `hold`, der Knoten unter `ollama_update.spill_regression`, das Entscheidungsprotokoll als Ereignis `ollama_update` mit
 Zustand `spill`. Ein Modell, das schon immer gleich viel auslagerte, eine Auslagerung während eines Spiels und ein
-Versionswechsel ohne Beobachtungen der alten Version zählen nicht. Die Sperre endet, wenn das Modell wieder ohne den
-zusätzlichen Arbeitsspeicher lädt (etwa nach kleinerem `OLLAMA_NUM_PARALLEL`) oder ein neueres Release erscheint. Wer
+Versionswechsel ohne Beobachtungen der alten Version zählen nicht. Seit Router 0.77.0 ([ADR-0216](adr/0216-the-spill-gate-compares-only-models-seen-before-and-forgets-removed-ones.md))
+zählt auch ein Modell nicht, das unter der alten Version nie geladen war: Es gibt nichts zum Vergleichen, und ein grosses
+Modell lagert unter jeder Version aus. Die Knotenansicht führt es als `ollama_update.spill_without_baseline`, nur als
+Hinweis; das Problem `ram_spill` meldet seine Auslagerung wie bisher. Die Sperre endet, wenn das Modell wieder ohne den
+zusätzlichen Arbeitsspeicher lädt (etwa nach kleinerem `OLLAMA_NUM_PARALLEL`), wenn es vom Knoten gelöscht wird (Router
+0.77.0) oder wenn ein neueres Release erscheint. Wer
 den zusätzlichen Arbeitsspeicher hinnimmt, aktualisiert die anderen Knoten über ihren Knopf oder setzt
 `spill_gate_gib: 0` (aus, wie vor Router 0.49.0). Der Router setzt Ollama nicht von sich aus zurück.
 

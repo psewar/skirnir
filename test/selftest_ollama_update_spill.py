@@ -13,7 +13,10 @@ only the version and the canary's online time would not detect that slowdown bef
 3. the regression stays while the model is unloaded and clears when it loads again without the extra RAM,
 4. no baseline (previous version never observed), gate 0, a busy node (foreign GPU load) or a malformed registry record
    change nothing compared with router 0.47,
-5. configuration: default 0.5 GiB, 0 = off, a negative value is refused.
+5. configuration: default 0.5 GiB, 0 = off, a negative value is refused,
+6. router 0.77.0 (ADR-0216): a model not loaded under the previous version is no regression (listed as information
+   only, no problem, no hold), and a model removed from the node leaves the record, which clears its regression; a
+   node that does not answer, an OpenAI-compatible server's list and a model still loaded remove nothing.
 Runs without router, network and Ollama (real config from router/config.example.yaml, synthetic names)."""
 import asyncio
 import os
@@ -151,8 +154,8 @@ state.DECISIONS.clear()
 push(n, (BIG, 25.0, 20.0), (SMALL, 9.2, 8.0))   # BIG now 5 GiB in RAM, SMALL as always
 reg = ollamaupdate.spill_regression(e)
 check("BIG with 5 GiB in RAM after the update is a regression; SMALL with its usual 1.2 GiB is not",
-      [(r["model"], r["gib"], r["baseline_gib"], r["seen_before"], r["version"], r["baseline_version"]) for r in reg]
-      == [(BIG, 5.0, 0.0, True, NEW, OLD)], str(reg))
+      [(r["model"], r["gib"], r["baseline_gib"], r["version"], r["baseline_version"]) for r in reg]
+      == [(BIG, 5.0, 0.0, NEW, OLD)] and "seen_before" not in reg[0], str(reg))
 check("the regression is saved and published at once", SAVES and state.MQTT_DIRTY)
 check("decision log: one event 'spill' with the model",
       [(d["state"], d["node"]) for d in state.DECISIONS if d.get("event") == "ollama_update"] == [("spill", "canary-node")]
@@ -202,8 +205,59 @@ r = ollamaupdate.spill_regression(e)
 check("SMALL 1.8 GiB: regression with baseline 1.2", [(x["model"], x["gib"], x["baseline_gib"]) for x in r] == [(SMALL, 1.8, 1.2)], str(r))
 push(n, (SMALL, 9.2, 8.0), (OTHER, 6.6, 6.0))
 r = ollamaupdate.spill_regression(e)
-check("a model not loaded under the old version counts from 0 and says so (seen_before false)",
-      [(x["model"], x["seen_before"]) for x in r] == [(OTHER, False)], str(r))
+check("ADR-0216: a model not loaded under the old version is no regression, however much it spills", r == [], str(r))
+w = ollamaupdate.spill_without_baseline(e)
+check("... it is listed as information with GiB and versions",
+      [(x["model"], x["gib"], x["version"], x["baseline_version"]) for x in w] == [(OTHER, 0.6, NEW, OLD)], str(w))
+check("... in the node view, without a problem or a hold",
+      [x["model"] for x in ollamaupdate.update_view(e)["spill_without_baseline"]] == [OTHER] and codes(now) == []
+      and held_records(now) == [] and ollamaupdate.canary_clean(ollamaupdate._cfg(), NEW, now))
+push(n, (SMALL, 9.2, 8.0), (OTHER, 6.2, 6.0))
+check("... and not listed below the gate", ollamaupdate.spill_without_baseline(e) == [])
+
+# --- 6. A model removed from the node (ADR-0216)
+e, n = setup()
+push(n, (BIG, 20.0, 20.0), (SMALL, 9.2, 8.0))
+ollamaupdate.note_version(n, NEW, source="agent")
+push(n, (BIG, 25.0, 20.0))
+check("removal: starts with BIG as the canary's regression, the rollout holds",
+      [x["model"] for x in ollamaupdate.spill_regression(e)] == [BIG] and rollout(now) == [])
+push(n, (BIG, 25.0, 20.0), tags=[t for t in TAGS if t["name"] != BIG])
+check("a model still loaded stays recorded, even when the list of installed models lacks it",
+      BIG in e["ollama_spill"]["models"] and [x["model"] for x in ollamaupdate.spill_regression(e)] == [BIG])
+push(n, up=False, error="connection refused")
+check("Ollama does not answer: nothing is removed", BIG in e["ollama_spill"]["models"] and n.state == "offline", n.state)
+push(n)
+n.state = "busy"
+SAVES.clear()
+push(n, tags=[t for t in TAGS if t["name"] != BIG])
+check("BIG deleted (not installed, not loaded): it leaves the record, also while the node is busy",
+      set(e["ollama_spill"]["models"]) == set() and e["ollama_spill"]["version"] == NEW, str(e["ollama_spill"]))
+n.state = "free"
+check("... the regression, the problem and the hold clear, and the change is saved at once",
+      ollamaupdate.spill_regression(e) == [] and codes(now) == [] and held_records(now) == [] and SAVES)
+check("... the canary is clean and the follower is ordered",
+      ollamaupdate.canary_clean(ollamaupdate._cfg(), NEW, now) and rollout(now) == ["follower"], str(ORDERS))
+check("... the baseline keeps the model: pulled again, it is compared with the old version",
+      BIG in e["ollama_spill_baseline"]["models"])
+push(n, (BIG, 25.0, 20.0))
+check("pulled again and still spilling more: a regression again",
+      [x["model"] for x in ollamaupdate.spill_regression(e)] == [BIG])
+
+e, n = setup()
+push(n, (SMALL, 9.2, 8.0))
+ollamaupdate.note_version(n, NEW, source="agent")
+push(n, (BIG, 40.0, 20.0))   # the case that held a rollout: a large model loaded for the first time after the update
+check("first load of a large model after the update: information, no problem, no hold",
+      ollamaupdate.spill_regression(e) == [] and [x["model"] for x in ollamaupdate.spill_without_baseline(e)] == [BIG]
+      and codes(now) == [] and rollout(now) == ["follower"], str(ORDERS))
+push(n, tags=[t for t in TAGS if t["name"] != BIG])
+check("... deleted: the information goes as well", ollamaupdate.spill_without_baseline(e) == [] and BIG not in e["ollama_spill"]["models"])
+
+e, n = setup()
+e.pop("ollama_spill", None)
+push(n, tags=[])   # nothing recorded under this version yet, nothing loaded
+check("no record under the running version and nothing loaded: no record is created", "ollama_spill" not in e, str(e))
 
 # --- 1b. Whose evidence holds the rollout (TM-07: one agent must not delay everyone's updates)
 e, n = setup()
@@ -267,6 +321,9 @@ push(n, (BIG, 25.0, 20.0), upstream_state="held", serving="ollama")
 check("the serving standby still holds rollout when it spills", rollout(now) == [])
 push(n, (BIG, 0.0, 0.0))
 check("switching back to the OpenAI upstream cannot clear standby spill", rollout(now) == [])
+push(n, tags=[{"name": "server-model", "digest": "openai:server-model", "size": 0}])
+check("... nor can the server's own model list, which lacks the standby's models",
+      BIG in e["ollama_spill"]["models"] and rollout(now) == [])
 push(n, (BIG, 20.0, 20.0), upstream_state="held", serving="ollama")
 check("a clean standby load clears its hold", rollout(now) == ["follower"])
 

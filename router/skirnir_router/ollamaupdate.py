@@ -21,6 +21,8 @@ Flow
      running Ollama version (`ollama_spill`); at a version change that record becomes the baseline (`ollama_spill_baseline`).
      A model that now spills at least `spill_gate_gib` more than under the previous version is a regression: the canary
      is not clean, the rollout of that version holds, and problem `ollama_update_spill` names node, model and GiB.
+     Router 0.77.0 (ADR-0216): only a model observed under the previous version can be a regression; a model the node no
+     longer has leaves the record.
   6. Quality gate (router 0.61.0, ADR-0176, quality_gate.py): with `quality_probes` set, the canary answers the operator's
      probe set twice under its running version before it is updated and once under the new one; a model that lost at
      least `quality_min_lost` probes more than it gained holds the rollout (problem `ollama_update_quality`).
@@ -326,6 +328,7 @@ def update_view(e, now=None):
             "unmanaged_reason": unmanaged_reason(e),
             "auto": bool((e.get("policy") or {}).get("ollama_auto_update")), "version_since": e.get("ollama_version_since"),
             "spill_baseline_version": base["version"] if spill_record(base) else None, "spill_regression": spill_regression(e),
+            "spill_without_baseline": spill_without_baseline(e),
             "quality": quality_gate.view(e), **u}
 
 
@@ -389,46 +392,70 @@ def shift_spill_baseline(e, new_version, now):
     e["ollama_spill"] = {"version": new_version, "models": {}}
 
 
-def spill_regression(e, cfg=None):
-    """Models of this node that, under the running Ollama version, last had at least `spill_gate_gib` more in system RAM than
-    the most they had under the previous version: [{model, gib, baseline_gib, seen_before, version, baseline_version, since}].
-    `seen_before` false means the model was not loaded under the previous version (its baseline counts as 0). Empty when
-    the gate is off, when nothing was observed under the previous version, or when the record belongs to another version.
-    A model that loads again without the extra RAM (e.g. after OLLAMA_NUM_PARALLEL was lowered) leaves the list."""
+def _spill_comparison(e, cfg=None):
+    """Models of this node with at least `spill_gate_gib` in system RAM more than under the previous Ollama version, split by
+    whether that version saw them: ([regression], [without baseline]). Both empty when the gate is off, when nothing was
+    observed under the previous version, or when the record belongs to another version."""
     gate = spill_gate_gib(cfg)
     rec, base, cur = e.get("ollama_spill"), e.get("ollama_spill_baseline"), current_version(e)
     if gate <= 0 or not cur or not spill_record(rec) or not spill_record(base) or rec["version"] != cur or not base["models"]:
-        return []
-    out = []
+        return [], []
+    compared, unbased = [], []
     for m, o in sorted(rec["models"].items()):
         b = base["models"].get(m)
-        floor = b["max"] if b else 0.0
-        if o["last"] + 1e-9 >= floor + gate:
-            out.append({"model": m, "gib": o["last"], "baseline_gib": floor, "seen_before": b is not None,
-                        "version": cur, "baseline_version": base["version"], "since": o.get("ts")})
-    return out
+        if b is None:
+            if o["last"] + 1e-9 >= gate:
+                unbased.append({"model": m, "gib": o["last"], "version": cur, "baseline_version": base["version"],
+                                "since": o.get("ts")})
+        elif o["last"] + 1e-9 >= b["max"] + gate:
+            compared.append({"model": m, "gib": o["last"], "baseline_gib": b["max"], "version": cur,
+                             "baseline_version": base["version"], "since": o.get("ts")})
+    return compared, unbased
+
+
+def spill_regression(e, cfg=None):
+    """Models of this node that, under the running Ollama version, last had at least `spill_gate_gib` more in system RAM than
+    the most they had under the previous version: [{model, gib, baseline_gib, version, baseline_version, since}].
+    A model loads again without the extra RAM (e.g. after OLLAMA_NUM_PARALLEL was lowered) or is removed from the node
+    (note_spill): it leaves the list.
+    ADR-0216: a model that was not loaded under the previous version is no regression. There is nothing to compare it with,
+    and a large model spills under any version (spill_without_baseline lists it)."""
+    return _spill_comparison(e, cfg)[0]
+
+
+def spill_without_baseline(e, cfg=None):
+    """Models with at least `spill_gate_gib` in system RAM under the running version that the previous version never had
+    loaded: [{model, gib, version, baseline_version, since}]. Information only (ADR-0216): no problem, no hold."""
+    return _spill_comparison(e, cfg)[1]
 
 
 def note_spill(node, now=None):
     """Loaded models of a GPU node (/api/ps via poll or agent report): per model the GiB in system RAM under the running
     Ollama version, kept in the registry as `ollama_spill` {version, models: {model: {last, max, ts}}}. Only while the node
-    is free: a game or other foreign GPU load pushes models into system RAM under any version. A change of the regression
-    list is saved and published at once (it holds the rollout); other changes wait for the registry's next save."""
-    # An OpenAI upstream's synthetic /api/ps entries have zero sizes, not Ollama measurements.
-    if (state.REG is None or not node.fp or not node.gpu_present or node.state != "free" or not node.loaded
-            or node.speaks_openai):
+    is free: a game or other foreign GPU load pushes models into system RAM under any version. A model that is neither
+    installed (/api/tags of the same answer) nor loaded leaves the record (ADR-0216): it cannot load again to clear a
+    regression. Called only with a complete answer of the node (apply_ollama_state). A change of the regression list is
+    saved and published at once (it holds the rollout); other changes wait for the registry's next save."""
+    # An OpenAI upstream's model list and synthetic /api/ps entries are not Ollama's: they neither add nor remove anything.
+    if state.REG is None or not node.fp or not node.gpu_present or node.speaks_openai:
         return
     e = state.REG.nodes.get(node.fp)
     cur = current_version(e) if e is not None else None
     if not cur:
         return
+    observe = node.state == "free" and bool(node.loaded)
     rec = e.get("ollama_spill")
     if not spill_record(rec) or rec["version"] != cur:
+        if not observe:
+            return
         rec = e["ollama_spill"] = {"version": cur, "models": {}}
     now = now or time.time()
     before = {r["model"] for r in spill_regression(e)}
-    changed = False
-    for m in sorted(node.loaded):
+    removed = sorted(m for m in rec["models"] if m not in node.models and m not in node.loaded)
+    for m in removed:
+        del rec["models"][m]
+    changed = bool(removed)
+    for m in sorted(node.loaded) if observe else ():
         g = round(float(node.ram_spill.get(m, 0.0)), 2)
         o = rec["models"].get(m)
         if o is None and len(rec["models"]) >= SPILL_KEEP_MODELS:
@@ -450,7 +477,10 @@ def note_spill(node, now=None):
             state.remember({"event": "ollama_update", "node": e["name"], "state": "spill", "version": cur, "reason": reason})
             log.warning("node %s: Ollama %s - %s", e["name"], cur, reason)
     for m in sorted(before - {r["model"] for r in after}):
-        log.info("node %s: Ollama %s - %s loads without the extra system RAM again", e["name"], cur, m)
+        if m in removed:
+            log.info("node %s: Ollama %s - %s was removed from the node, its spill no longer counts", e["name"], cur, m)
+        else:
+            log.info("node %s: Ollama %s - %s loads without the extra system RAM again", e["name"], cur, m)
 
 
 def holds_rollout(e, cfg=None):
