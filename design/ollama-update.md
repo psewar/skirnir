@@ -31,26 +31,34 @@ Facts per registry entry, written by the router only:
 
 | Field | Content |
 |---|---|
-| `ollama_spill` | `{version, models: {model: {last, max, ts}}}`: GiB in system RAM per model observed loaded under the running version, while the node was free; at most 64 models |
+| `ollama_spill` | `{version, models: {model: {last, max, ts}}}`: GiB in system RAM per model observed loaded under the running version, while the node was free; at most 64 models; a model the node neither has installed nor loaded leaves it (ADR-0216) |
 | `ollama_spill_baseline` | the `ollama_spill` record of the version the node left, plus `until`; absent when nothing was observed under it |
 
 ```
 apply_ollama_state (poll or agent report)
-  └─ note_spill(node)          node has a GPU, is free, has loaded models -> update ollama_spill[version]
+  └─ note_spill(node)          node has a GPU and speaks Ollama -> drop models neither installed nor loaded;
+                               node is free and has loaded models -> update ollama_spill[version]
 note_version(node, v)          version changed -> shift_spill_baseline: ollama_spill -> ollama_spill_baseline
-spill_regression(entry)        last(model, now) >= max(model, baseline, 0 if absent) + spill_gate_gib
+spill_regression(entry)        model in the baseline and last(model, now) >= max(model, baseline) + spill_gate_gib
+spill_without_baseline(entry)  model not in the baseline and last(model, now) >= spill_gate_gib (information, ADR-0216)
 holds_rollout(entry)           only the canary (none configured -> nobody)
 rollout_hold(LATEST)           approved nodes on LATEST with a regression whose evidence holds the rollout
 rollout_once                   hold non-empty -> no order this round
 canary_clean                   ... and the canary has no regression
 problems()                     ollama_update_spill per (node, model) with holds_rollout; ollama_rollout_held once
-status_view / update_view      hold, spill_gate_gib / spill_regression, spill_baseline_version
+status_view / update_view      hold, spill_gate_gib / spill_regression, spill_without_baseline, spill_baseline_version
 ```
 
 Properties:
 
 - The regression is computed from stored observations each time it is asked for; there is no separate latch. It stays
-  while a model is unloaded (its `last` keeps the value) and clears when the model loads again without the extra RAM.
+  while a model is unloaded (its `last` keeps the value) and clears when the model loads again without the extra RAM,
+  or when the node no longer has the model (router 0.77.0,
+  [ADR-0216](../docs/adr/0216-the-spill-gate-compares-only-models-seen-before-and-forgets-removed-ones.md)). Only a complete answer of the
+  node removes a model: a node that does not answer and an OpenAI-compatible server's list remove nothing, nor does a
+  model that is loaded but missing from the installed list.
+- A model that was not loaded under the previous version has no baseline and is no regression (ADR-0216); it is listed
+  in the node view as `spill_without_baseline`, without a problem or a hold.
 - A change of the regression list saves the registry at once and publishes to Home Assistant; other observations wait
   for the registry's periodic save.
 - Another node's regression is reported but holds nothing, so a single compromised agent cannot delay every node's

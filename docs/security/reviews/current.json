@@ -2,94 +2,58 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "eb1f774cae539f0c6fb17366b95bd11bc1d07ae9",
- "change_digest": "be9527bc3d29e26eb0d5ae99cf37645a33b2f1ab5ab4a391555ccb6793a3f333",
+ "base_sha": "45ba1a6601377d49556a421f79fe693b4f665f4f",
+ "change_digest": "ec8f6b12d4ad6cbdccf50d06b6f371513f7ccc3a50f7d3356a70310eef5b88ba",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
-  ".github/workflows/threat-model.yml",
-  "AGENTS.md",
   "CHANGELOG.md",
-  "README.de.md",
-  "README.md",
-  "agent/go.mod",
-  "docs/adr/0182-no-personal-or-site-information-in-the-repository-enforced-by-a-check.md",
-  "docs/adr/0215-only-the-maintainers-commits-must-carry-a-no-reply-address.md",
+  "design/ollama-update.md",
+  "docs/adr/0216-the-spill-gate-compares-only-models-seen-before-and-forgets-removed-ones.md",
   "docs/adr/README.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
   "docs/security/reviews/current.json",
-  "test/check_public_changes.py",
-  "test/selftest_check_neutral.py",
-  "tools/check_neutral.py",
-  "tools/security/review.py"
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/ollamaupdate.py",
+  "test/selftest_ollama_update_spill.py"
  ],
  "risk_ids": [
-  "TM-16"
+  "TM-07"
  ],
  "boundaries": [
-  "B9"
+  "B3",
+  "B8"
  ],
- "summary": "Repository tooling and CI. tools/check_neutral.py (ADR-0215, proposed; changes ADR-0182 in one point) checks a commit's author and committer for GitHub no-reply addresses only when the commits are the maintainer's: --by <account> names the GitHub account that brought them, and they are the maintainer's when it equals the publishing account from agent/go.mod (case-insensitive) or when --by is absent (local run). Someone else's commits keep their identity; their own author and committer addresses are removed from the message by whole e-mail matches (EMAIL regex) before the message is checked, so a Signed-off-by line passes and any other address, also one that merely contains theirs, is still a hit. --push (only with --commits) lists the range with git log --first-parent and skips commits whose committer is GitHub's own no-reply address. Refusals with exit 2: --by without a publishing account, an empty, missing or option-looking account, a repeated option, --push without --commits. The revision is still refused when empty or option-looking and -- still ends git's argument list; --first-parent is a fixed literal. CI (ci.yml, python job): BY comes from github.event.pull_request.user.login || github.actor and BEFORE from github.event.before, both through env, never interpolated into the script, and quoted in the shell; the full run passes --by, a push to main also runs --commits BEFORE..GITHUB_SHA --by --push (skipped for the all-zero before of a first push). Traced: the job checks out with fetch-depth 0, so origin/main and BEFORE are present; push triggers only on main; workflow permissions are unchanged and no secret or new action is used. Effect on the maintainer: their pull requests and pushes are checked as before, and a direct push to main is now checked too (origin/main..HEAD is empty there). Weakening, flagged for maintainer review: a contributor's commits may carry any author or committer address, so the maintainer's review of a pull request's commits is the only control on what identities enter main through it; a commit the maintainer adds to someone else's pull request is checked as that person's (GitHub's email privacy settings stop it before the push); on a push, commits that claim GitHub as committer are skipped. ADR-0215, AGENTS.md, README (EN/DE) and the changelog describe the rule.",
+ "summary": "Router 0.77.0 (ADR-0216, proposed; changes ADR-0159 in two points). router/skirnir_router/ollamaupdate.py: spill_regression counts only models that have an observation under the previous Ollama version; a model without one is listed by the new spill_without_baseline (node view field ollama_update.spill_without_baseline) and raises no problem and no hold. note_spill removes from the running version's record every model that is neither in node.models nor in node.loaded, and saves at once when that changes the regression list. Traced: (1) note_spill is called only from poll.apply_ollama_state, which runs only with a complete answer: the poll returns early on a network fault, a non-2xx or 503 answer or a non-JSON body (poll_node), and an agent report with up=false takes the node offline before it (apply_ollama_push); so a node that does not answer removes nothing. (2) node.speaks_openai returns before any removal, so an OpenAI-compatible server's list, which lacks the standby Ollama's models, removes nothing (ADR-0158); tested. (3) B3/TM-07: agent reports remain assertions of that host. The canary could already clear its own regression by reporting the model without spill; leaving it out of the installed list adds no capability. A non-canary node's regression still holds nothing (holds_rollout unchanged), and a report cannot add a regression to another node. (4) B8: the gate decides whether the rollout loop orders further nodes; with this change it holds in fewer cases (no comparison for a model without a baseline). That is the decision recorded in ADR-0216 with its cost; the manual order and spill_gate_gib are unchanged, and downgrades stay refused. (5) The baseline is not changed, so a model pulled again is compared with the previous version. (6) No new endpoint, configuration key, write path, secret or dependency; the admin view gains one read-only field and loses seen_before in spill_regression entries (CHANGELOG names it). (7) Control flow: no new try/except; the removal is an explicit set test.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_check_neutral.py",
+   "command": "python test/selftest_ollama_update_spill.py",
    "result": "passed",
-   "evidence": "98 checks; new cases cover the maintainer's and someone else's commits, a Signed-off-by line with their own address, other addresses in the message, the full run with --by, a push with a merged and a squashed pull request, a maintainer's push with a private address and the refusals. Run against a copy of the tool with the change disabled, 7 of the new cases fail."
+   "evidence": "all checks pass with the change. With the module of origin/main the regression and new-model checks fail and the new function is missing; with the removal step disabled exactly the 4 removal checks fail. Rejected cases covered: Ollama down, a loaded model missing from the installed list, and an OpenAI-compatible server's list remove nothing."
   },
   {
-   "command": "python tools/check_neutral.py; --by psewar; --by someone-else (NEUTRAL_SITE_TERMS=none, generic rules)",
+   "command": "python test/selftest_openai_node_standby.py; selftest_server_while_standby.py; selftest_standby_switch.py; selftest_problems.py",
    "result": "passed",
-   "evidence": "819 files and the branch's commit, clean in all three modes."
+   "evidence": "standby paths that share apply_ollama_state and the problem records are unchanged."
   },
   {
-   "command": "python tools/check_neutral.py --text <commit message>",
+   "command": "full local run of every workflow command and the end-to-end suite (test/run_tests.py)",
    "result": "passed",
-   "evidence": "generic rules, clean."
+   "evidence": "132 workflow commands: restore_coverage.py and trusted_gate.py fail locally because they need GitHub environment variables; selftest_update_signature.py failed only because the local runner passed the step's trailing comment as arguments, and passes when run as CI does. Chained checks, control flow (0 findings) and the SQLite store integrations exit 0. End-to-end suite: 346 PASS, 0 failures."
   },
   {
-   "command": "ruff check .",
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
    "result": "passed",
-   "evidence": "ruff 0.17.6 installed from requirements-ci-lock.txt."
-  },
-  {
-   "command": "python test/check_adr_index.py",
-   "result": "passed",
-   "evidence": "215 ADRs, index regenerated."
-  },
-  {
-   "command": "python test/selftest_pinned_references.py && python test/check_pinned_references.py",
-   "result": "passed",
-   "evidence": "0 failures, 0 findings; no new action or tool."
-  },
-  {
-   "command": "python test/selftest_control_flow.py && python test/check_control_flow.py",
-   "result": "passed",
-   "evidence": "OK; 0 findings."
-  },
-  {
-   "command": "python test/selftest_trusted_gate.py",
-   "result": "passed",
-   "evidence": "all cases pass."
-  },
-  {
-   "command": "python test/check_public_changes.py",
-   "result": "passed",
-   "evidence": "0 findings; sample addresses in the self-test are split into pieces."
+   "evidence": "run after staging this record and after committing; files, commits and the PR text."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
    "result": "passed",
    "evidence": "run after staging this record."
-  },
-  {
-   "command": "python test/selftest_threat_review.py",
-   "result": "not_run",
-   "evidence": "Not run to completion on the Windows workstation: its symlink case needs a privilege the account lacks (the other 25 cases pass), and the WSL distribution has no git. The change does not touch the review tooling; CI runs it on Linux."
   }
  ],
  "limitations": [
-  "No site-term list was available on the workstation, so check_neutral ran with the generic rules only; the maintainer's run with the private list is still due.",
-  "CI's behaviour on GitHub (event fields, the test merge commit of a pull request, a push after a merge) is covered by the self-test's scratch repositories, not by a run on GitHub; the first CI run of the pull request and the first push to main after the merge confirm it.",
-  "Whose commits they are is the account that opened the pull request or pushed; commits of several people in one pull request are all checked as that account's.",
-  "A contributor's commits may carry any address, including one of the maintainer's; the maintainer's review of a pull request's commits is the control. A commit claiming GitHub as committer is skipped on a push."
+  "Not run against a real Ollama node; the self-test drives the router's real report path with synthetic reports.",
+  "A model that a new version spills, but that was not loaded under the previous one, is no longer caught; ADR-0216 accepts this."
  ]
 }
