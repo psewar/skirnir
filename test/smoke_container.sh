@@ -3,11 +3,12 @@
 # configuration with --init into a mounted folder (the documented first start), start it as compose.yaml does and check
 # health, the API from outside, the unprivileged account, the read-only configuration and the start's posture report.
 #
-#   bash test/smoke_container.sh [--engine docker|podman] [--image NAME] [--no-build] [--selftests]
+#   bash test/smoke_container.sh [--engine docker|podman] [--image NAME] [--no-build] [--selftests [--jobs N]]
 #
 # --selftests runs, instead of the start, the router's self-tests from the CI python job inside the image (its Python
 # and packages, the source mounted read-only, as uid 10001 on a read-only root), except the ones that test repository
 # tooling and need git, pip or Go (TOOLING below). CI runs the router's tests on Python 3.11; this covers the image's.
+# They run in parallel (test/run_selftests.py, ADR-0218), as many at a time as the container may use CPUs or --jobs N.
 #
 # Needs the engine (rootful: the test reads owners of files the container wrote) and curl. Works in a fresh temporary
 # folder with a self-signed certificate for the reserved name router.example.net (test/smoke_container_cert.py) and a
@@ -18,6 +19,7 @@ ENGINE=""
 IMAGE=skirnir-router-smoke
 BUILD=1
 SELFTESTS=0
+JOBS=""
 # Self-tests of repository tooling, not of the router: they need git, pip, Go or the lock tool, which the image lacks.
 TOOLING="selftest_pinned_references selftest_pydeps selftest_sbom selftest_threat_review selftest_trusted_gate
          selftest_dependency_audit selftest_container_image selftest_control_flow selftest_english_names
@@ -33,7 +35,9 @@ while [ $# -gt 0 ]; do
     --image) IMAGE="${2:?--image needs a name}"; shift 2 ;;
     --no-build) BUILD=0; shift ;;
     --selftests) SELFTESTS=1; shift ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --jobs) JOBS="${2:-}"; shift $(( $# > 1 ? 2 : 1 ))
+      case "$JOBS" in [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) refuse "--jobs needs a number from 1 to 999" ;; esac ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) refuse "unknown option $1 (see --help)" ;;
   esac
 done
@@ -54,6 +58,7 @@ passes, so only the build would work. Run it on Linux or inside WSL (Docker Desk
 machine), e.g. from this shell:
   MSYS_NO_PATHCONV=1 wsl -d podman-machine-default -u root -e bash -c 'cd $dir && bash test/smoke_container.sh$ARGS'" ;;
 esac
+[ -n "$JOBS" ] && [ "$SELFTESTS" = 0 ] && refuse "--jobs only applies to --selftests"
 if [ -z "$ENGINE" ]; then
   for e in docker podman; do command -v "$e" >/dev/null 2>&1 && { ENGINE=$e; break; }; done
 fi
@@ -97,15 +102,19 @@ esac
 # --- router self-tests on the image's Python ------------------------------------------------------------------------------
 if [ "$SELFTESTS" = 1 ]; then
   TESTS=()
-  for t in $(grep -oE 'python test/selftest_[a-z0-9_]+\.py' "$ROOT/.github/workflows/ci.yml" | awk '{print $2}' | sort -u); do
+  # Every self-test ci.yml names: the list of the python job's parallel step and the steps of their own (ADR-0218).
+  for t in $(grep -oE 'test/selftest_[a-z0-9_]+\.py' "$ROOT/.github/workflows/ci.yml" | sort -u); do
     case " $(echo $TOOLING) " in *" $(basename "$t" .py) "*) continue ;; esac
     TESTS+=("$t")
   done
   [ "${#TESTS[@]}" -gt 0 ] || refuse "no self-tests found in .github/workflows/ci.yml"
+  RUN_ARGS=()
+  [ -n "$JOBS" ] && RUN_ARGS=(--jobs "$JOBS")
+  # In parallel, each test in its own process and temporary folder (ADR-0218); one SELFTEST line per test as before,
+  # a failing test's whole output before its line.
   "$ENGINE" run --rm --user 10001:10001 --read-only --tmpfs /tmp:size=256m,mode=1777 -v "$ROOT:/src:ro" -w /src \
-    --entrypoint sh "$IMAGE" -c 'for t in "$@"; do
-        if python "$t" > /tmp/out 2>&1; then echo "SELFTEST ok $t"; else tail -15 /tmp/out; echo "SELFTEST FAILED $t"; fi
-      done' sh "${TESTS[@]}" > "$WORK/selftests.log" 2>&1
+    --entrypoint python "$IMAGE" test/run_selftests.py ${RUN_ARGS[@]+"${RUN_ARGS[@]}"} "${TESTS[@]}" \
+    > "$WORK/selftests.log" 2>&1
   grep -v '^SELFTEST ok' "$WORK/selftests.log"
   passed=$(grep -c '^SELFTEST ok' "$WORK/selftests.log")
   failed=$(grep -c '^SELFTEST FAILED' "$WORK/selftests.log")

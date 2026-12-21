@@ -2,11 +2,21 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "8014c3287c1fdce1718dcfabf845815e4d4924e5",
- "change_digest": "650b2e2ac09f3a35b28732f2fa0b9c3428b2369e6c183f0e4b10f5c4a0910026",
+ "base_sha": "37f0d4aa15ebc19719f3e08cbb45da787e88b161",
+ "change_digest": "31cc7726293d49af6b84b53eeb8839c5cdbd3710a41def0b8ce98fbe959b1259",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
+  "AGENTS.md",
+  "CHANGELOG.md",
+  "design/router-container.md",
+  "docs/adr/0218-self-tests-run-in-parallel-each-in-its-own-process-and-temporary-folder.md",
+  "docs/adr/README.md",
   "docs/security/reviews/current.json",
-  "monitoring/compose.yaml"
+  "test/run_selftests.py",
+  "test/selftest_isolation_rotation.py",
+  "test/selftest_memory.py",
+  "test/selftest_run_selftests.py",
+  "test/smoke_container.sh"
  ],
  "risk_ids": [
   "TM-16"
@@ -14,33 +24,33 @@
  "boundaries": [
   "B9"
  ],
- "summary": "Dependabot update of the optional monitoring stack, not the router or the agent: the Prometheus image in monitoring/compose.yaml moves from v3.16.0 to v3.17.0 and stays pinned by digest (ADR-0055). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c equals the one Docker Hub reports for prom/prometheus:v3.17.0 (tag active, pushed 2026-12-11; amd64, arm, arm64, ppc64le, riscv64, s390x), so the pin names the official image of that release. Nothing else in the service changes: user 65534, command flags (config file, TSDB path, listen address, lifecycle API), ports, volumes, memory limit, restart policy and health check stay; no new port, volume, flag or environment variable. Release notes of 3.17.0 read: three security fixes (Go 1.26.10, golang.org/x/net, an open redirect in the UI's /graph compatibility redirect, relevant because the UI listens on 9090); the changes concern Kubernetes service discovery, the OTLP delta feature flag, an empty selector in the experimental info() function, relabelling and alert labels named __type__/__unit__; monitoring/prometheus.yml.tmpl, the compose command and the Grafana provisioning use none of these (no feature flag, no OTLP, no Kubernetes SD, no remote write, no metric_relabel_configs, no info()). The new features are behind flags the stack does not set. The branch merges origin/main so the record binds to the current base.",
+ "summary": "CI and test tooling only (ADR-0218, proposed); router and agent code unchanged. New test/run_selftests.py (standard library) runs the given files as `<sys.executable> <file>` processes, at most N at a time (os.sched_getaffinity or --jobs), each with TMPDIR/TEMP/TMP set to a fresh mkdtemp folder removed afterwards, and reports per file as it finishes (SELFTEST ok/FAILED with time, a failing file's whole output together), the five slowest and a summary; it refuses unknown options, missing files, a job count that is not 1..9999 and an empty list (exit 2) before running anything. It runs only files named on its command line, adds nothing to the environment but the temporary folder, and starts no shell. ci.yml job python: 137 steps that each only ran `python test/<file>.py` without arguments (alone or joined by &&) became one step with an explicit bash array of the same 141 files (step names kept as comments) passed quoted to the runner; the run block contains no ${{ }} expression, so no event data reaches the shell. Steps with arguments, environment, conditions or PowerShell (lock check, check_neutral with BY/BEFORE, public-changes scan, the two pwsh tests) are unchanged. Compared before/after: every test file the job named is still named, and the container's list (every test/selftest_*.py in ci.yml minus TOOLING) is identical. test/smoke_container.sh --selftests runs the runner inside the image instead of the sh loop, in the same container (uid 10001, --read-only, source mounted read-only, /tmp tmpfs 256m), and takes --jobs N (validated 1..999, refused without --selftests). Its grep now takes every test/selftest_*.py path in ci.yml instead of only `python test/selftest_*.py` lines. Found while measuring: the memory harness (test/selftest_memory.py, used by selftest_interoperability, selftest_memory_backend, selftest_verified_delivery and others) and selftest_isolation_rotation gave their loopback fake Hindsight timeout_s 0.2; with 24 files at a time replies exceeded it and four files failed with unavailable:timeout. They now allow 2.0 s; test_timeout_and_cancellation sets 0.2 on its client itself so the timeout still fires against the 0.5 s fake delay. Traced B9/TM-16: no new action, dependency, permission, secret or network access; the review and security workflows are not touched; the parallel step fails the job when one file fails, like the separate steps did, so no check is weakened. Changes to CI are flagged for the maintainer's explicit review.",
  "findings": [],
  "tests": [
   {
-   "command": "Docker Hub registry lookup of prom/prometheus:v3.17.0",
+   "command": "python test/selftest_run_selftests.py",
    "result": "passed",
-   "evidence": "hub.docker.com tag API: digest sha256:a6f2ddb4... equals the pinned digest; tag_status active, pushed 2026-12-11."
+   "evidence": "report lines, a failing file's whole output together before its FAILED line (two failing files in parallel), exit codes 0/1, two files that each wait for the other's mark finish with --jobs 2 (true concurrency without a time limit), a temporary folder per file named by TMPDIR/TEMP/TMP and removed afterwards; rejected cases: --jobs 0, abc, missing value, unknown option, missing file, no file (exit 2, reason named, nothing run)."
   },
   {
-   "command": "Prometheus v3.17.0 release notes (GitHub release API)",
+   "command": "bash test/smoke_container.sh --engine podman --selftests [--jobs 4] in the Podman machine (healthcheck shim for its unreachable systemd), and main's serial script on the same image",
    "result": "passed",
-   "evidence": "published 2026-12-11; security fixes, changes and feature flags read and checked against monitoring/compose.yaml, monitoring/prometheus.yml.tmpl and the Grafana provisioning (grep for info(, __type__, __unit__, otlp, kubernetes_sd, enable-feature, remote_write, metric_relabel: none)."
+   "evidence": "parallel default (24 CPUs): 118/118 inside the image, 17 s for the tests; --jobs 4: 119/119 (with the new test), 68 s; main's serial loop on the same image: 118/118, 237 s. After the harness change, with a rebuilt image: 119/119 with 24 jobs (18 s) and with --jobs 4 (63 s). --jobs 0, a missing value and --jobs without --selftests are refused."
   },
   {
-   "command": "python test/check_pinned_references.py",
+   "command": "python test/run_selftests.py <the 141 files of the python job's list> (Windows, Python 3.12, 24 jobs), three runs after the harness change",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "141/141 in each of three runs, 45, 45 and 51 s; before the harness change the same list failed in selftest_memory_backend, selftest_interoperability, selftest_verified_delivery and selftest_isolation_rotation with unavailable:timeout, and those four files passed alone."
   },
   {
-   "command": "python test/check_public_changes.py",
+   "command": "full local run of every workflow command (parallel) and the end-to-end suite",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "149 workflow commands in parallel (12 jobs) in 52 s: only restore_coverage.py and trusted_gate.py fail locally, because they need GitHub's environment variables; the end-to-end suite alongside: 349 PASS, 0 failures."
   },
   {
-   "command": "python tools/check_neutral.py",
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
    "result": "passed",
-   "evidence": "files and branch commits, with the private site term lists; run after committing."
+   "evidence": "run after staging this record and after committing; files, commits and the PR text."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -49,7 +59,7 @@
   }
  ],
  "limitations": [
-  "The new Prometheus image was not started here; its behaviour with the rendered prometheus.yml is confirmed only by the next deployment of the monitoring stack.",
-  "The CVE identifiers in the release notes were not looked up individually; the fixes are in components the image ships (Go runtime, x/net, UI)."
+  "The GitHub runners have 4 CPUs; the local runs used 24 CPUs and --jobs 4 on 24 CPUs. Stability on the real runners is shown by the pull request's CI runs, which are repeated before the merge; a time-bounded test that turns flaky there would show in them.",
+  "Run under Podman with a healthcheck shim, not Docker; CI's container job uses Docker."
  ]
 }

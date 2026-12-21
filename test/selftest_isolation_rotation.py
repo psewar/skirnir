@@ -49,7 +49,8 @@ class IsolationRotationTests(MemoryHarness):
         self.tmp = tempfile.mkdtemp(prefix="skirnir-isolation-")
         self.cfg_path = os.path.join(self.tmp, "config.yaml")
         raw = copy.deepcopy(config.load_yaml(BASE))
-        raw["router"]["hindsight"] = {"enabled": True, "allow_http_loopback": True, "timeout_s": 0.2,
+        # Room for a loopback reply while self-tests run in parallel (ADR-0218); no test here waits for the timeout.
+        raw["router"]["hindsight"] = {"enabled": True, "allow_http_loopback": True, "timeout_s": 2.0,
                                       "retention_enabled": True, "gateway_enabled": True, "mcp_enabled": True}
         raw["router"]["session_store"] = {"enabled": True}
         raw["router"]["control_auth"] = {"users": {"operator": auth.hash_password(PASSWORD, iterations=1000)}}

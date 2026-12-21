@@ -212,12 +212,19 @@ TOOLS = [{"type": "function", "function": {"name": "example_tool", "description"
                                            "parameters": {"type": "object", "properties": {}}}}]
 
 
+# The fake Hindsight answers on loopback at once, but self-tests run in parallel (ADR-0218): with many at a time a
+# reply can take longer than 0.2 s, which this harness allowed before. The one test that needs the timeout to fire sets
+# a short one itself (test_timeout_and_cancellation).
+HINDSIGHT_TIMEOUT_S = 2.0
+
+
 class MemoryHarness(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.previous = state.CFG, state.CLIENT_AUTH_MODE, state.SESSION
         state.CLIENT_AUTH_MODE = None
         cfg = config.Config(BASE, use_overrides=False)
-        cfg.hindsight = HindsightConfig(enabled=True, allow_http_loopback=True, timeout_s=0.2, retention_enabled=True)
+        cfg.hindsight = HindsightConfig(enabled=True, allow_http_loopback=True, timeout_s=HINDSIGHT_TIMEOUT_S,
+                                        retention_enabled=True)
         cfg.client_auth = {"mode": "observe", "audit_log": None, "clients": {name: {
             "token_sha256": hashlib.sha256(name.encode()).hexdigest(), "memory": policy(), "data_class": "personal",
             "models": True}   # the tests call a concrete model; ADR-0052 requires the explicit grant
@@ -908,6 +915,8 @@ class MemoryHttpTests(MemoryHarness):
         self.assertNotEqual(self.service.bank(scope), self.service.bank(stricter))
 
     async def test_timeout_and_cancellation(self):
+        client = self.service.backend.client
+        client.cfg = replace(client.cfg, timeout_s=0.2)   # each attempt's bound; the fake answers only after 0.5 s
         self.delay = 0.5
         await self.assert_recall_unavailable(await self.call(), "unavailable:timeout")
         self.assertEqual(len(self.calls), 2)
