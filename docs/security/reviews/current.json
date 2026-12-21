@@ -2,75 +2,26 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "2751df02c7cb95cfd55f757d38c695a7089bb8ec",
- "change_digest": "6f66decc083c45eb4713bf548de8664dff939761c2313a8499e648d46ea9ae24",
+ "base_sha": "681170182cf2ea895192b78d27b9089f11f2b83c",
+ "change_digest": "4acd2fbbe3fdbcff9e5908c382c655805e1680e5074d33d404c27bd9bfe1fab9",
  "reviewed_paths": [
-  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "design/routing-algorithm.md",
-  "docs/adr/0219-a-model-failure-opens-the-breaker-of-that-model-on-its-node-not-the-node.md",
-  "docs/adr/README.md",
-  "docs/configuration.de.md",
-  "docs/configuration.md",
-  "docs/operations.de.md",
-  "docs/operations.md",
-  "docs/security/reviews/current.json",
-  "docs/troubleshooting.de.md",
-  "docs/troubleshooting.md",
-  "router/config.example.yaml",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/problems.py",
-  "router/skirnir_router/proxy.py",
-  "router/skirnir_router/request.py",
-  "router/skirnir_router/scheduler.py",
-  "router/skirnir_router/settings.py",
-  "test/run_tests.py",
-  "test/selftest_availability.py",
-  "test/selftest_model_breaker.py",
-  "test/selftest_problems.py"
+  "docs/security/reviews/current.json"
  ],
- "risk_ids": [
-  "TM-07",
-  "TM-08"
- ],
- "boundaries": [
-  "B1",
-  "B3",
-  "B9"
- ],
- "summary": "Router 0.79.0 (ADR-0219, proposed; refines ADR-0012). A failure before the first byte now counts for one of two breakers, chosen from facts the router already has, never from error text: nodes.failure_scope(status) makes an HTTP error status the node's server answered with (5xx except 501; 404 stays 'model missing', 4xx/501 go to the client) the model's, except 502, 503 and 504 (server-wide, RFC 9110), which stay the node's; connection failures, timeouts, tunnel ERR frames (ClientError) and cut streams stay the node's. Node.failed(model, now, reason, scope) counts a MODEL failure in a new ModelBreaker per (node, model) with the node's thresholds and states (closed/open/half_open, one probe = one in-flight request of that model) and returns MODEL; failures of two or more models within window_s without a good answer of the node between them make the node's breaker count each of them once and return NODE. Node.answered(model) closes the node's and the model's breaker and clears that count. CloudTarget keeps one breaker (Breaker.failed/answered, always NODE). proxy: _Relay._fail(outcome, reason, scope) calls target.failed and records the returned scope on the request (Routing.failed_scope); the route loop replaces the node's name in _Acquire.exclude by (node, model) only for MODEL, so the request may take the next tier on the same node; scheduler.excluded(exclude, name, model) reads both forms in candidates_for, probe_breakers, _claimed_load and blockers (cloud targets too, so a pair can never let a failed provider back in). assess judges the node's breaker, then the model's (new code model_failing, Retry-After 30). probe_breakers moves a model's breaker only past the node's breaker. Views: journal event model_breaker (node, model, state, router-made reason), counted in skirnir_events_total without a model label; Node.snapshot model_breakers; problem model_failing (warning, subject = model). Traced B1: no route, auth, role or concrete-model right changes; the fallback still runs through _per_tier and req.tier_blocked, so data class, privacy check and cloud blocks apply to the next tier as before. A request whose model fails may now make one more attempt on the same node; per node normally at most two failed attempts per request (the second model's failure is counted as the node's and leaves the node out; a concurrent good answer on the node can reset that count), and never more than the role's tiers on that node, so attempts stay bounded (TM-08). Traced B3: the status the node's server returns decides the scope; an approved but hostile agent can keep one of its own models out with 500s, which it could already do for the whole node (TM-07, no new capability); scope never widens what a node can reach. Traced B9: reasons are the router's own text (HTTP <status>, connect: <class>), never upstream text; model names come from what the node offers (bounded), as in ram_spill; no new endpoint, configuration key, secret, dependency or CI permission (ci.yml only lists the new self-test). Residual, pre-existing and reduced (not introduced): an authenticated client that can send a request shape a model rejects with 500 can open that model's breaker on a node for open_s after three requests; before this change the same requests opened the whole node's breaker. Telling a request-caused 500 from a model fault would need the error text, which the router does not parse by rule.",
+ "risk_ids": [],
+ "boundaries": [],
+ "summary": "Documentation only, release preparation for router 0.79.0 / agent 0.46.0 (tag v0.85.0): the changelog row v0.85.0 takes the table's link form; it was the only unreleased row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The changed line names only the public release URL of this repository.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_model_breaker.py",
+   "command": "python test/check_public_changes.py",
    "result": "passed",
-   "evidence": "scope per status (500, 505, 507, 404 model; 502, 503, 504 node); three model failures open the model's breaker, node breaker stays closed, model_breaker event, assess model_failing and the next tier no blocker; two models without a good answer between count for the node once each and open it, the second reported as NODE so the request leaves the node; rejected cases: a good answer between, a failure outside the window, a node failure counted for the node only; request path: 500 -> next tier on the same node in the same request, open model breaker -> next tier at once, role without other tier -> 503 model_failing, 502 and a refused connection leave the node out and open its breaker; half_open probe, probe penalty, probe waits for the node's breaker, good answer closes; snapshot, problem, event counter, reset when the node comes online, cloud provider single breaker."
+   "evidence": "run after staging this record."
   },
   {
-   "command": "python test/selftest_availability.py; python test/selftest_problems.py",
+   "command": "python tools/check_neutral.py",
    "result": "passed",
-   "evidence": "model_failing code with breaker and model blocker, Retry-After and detail; node breaker judged first; (node, model) exclusion gives attempt_failed for that tier only; problem record, severity warning, German and English texts, every catalogue code raised by the scenario."
-  },
-  {
-   "command": "python test/run_selftests.py --jobs 16 test/selftest_*.py",
-   "result": "passed",
-   "evidence": "every router self-test passes with the change (134 files, 16 jobs)."
-  },
-  {
-   "command": "python test/run_tests.py (end-to-end suite)",
-   "result": "passed",
-   "evidence": "350 PASS, 0 failures: three 500s of a model open its breaker on the fake node while the node's breaker stays closed, model_failing in /admin/problems, the role goes to the next tier, the half_open probe closes it, model_breaker events open/half_open/closed and skirnir_events_total{event=model_breaker}."
-  },
-  {
-   "command": "full local run of every workflow command (parallel) next to the end-to-end suite; ruff; router --check; check_config_example; check_adr_index; check_control_flow",
-   "result": "passed",
-   "evidence": "150 workflow commands in parallel (12 jobs, 43 s): all pass except restore_coverage.py and trusted_gate.py, which need GitHub's environment variables; the end-to-end suite alongside: 350 PASS, 0 failures; all 134 router self-tests again after the last change (16 jobs): 134 passed."
-  },
-  {
-   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
-   "result": "passed",
-   "evidence": "run after staging this record and after committing; files, commits and the PR text."
+   "evidence": "files and branch commits, with the private site term lists; run after committing."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -79,8 +30,6 @@
   }
  ],
  "limitations": [
-  "The OpenAI-compatible node path (_via_openai_node, _cloud_stream) uses the same failure_scope and _fail as the Ollama path; the self-test drives the Ollama path through the whole request, the OpenAI path is covered by code inspection and the shared helpers.",
-  "Not run against a real node; the end-to-end suite uses the fake Ollama node with fail_status 500.",
-  "Residual (pre-existing, reduced): a client-triggered 500 still opens a breaker, now only that model's on the node instead of the node's (TM-08)."
+  "Scope is the first cell of one row of CHANGELOG.md; nothing else was reviewed for this change. The content of v0.85.0 was reviewed in PR 305."
  ]
 }
