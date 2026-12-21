@@ -2,50 +2,70 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "37f0d4aa15ebc19719f3e08cbb45da787e88b161",
- "change_digest": "31cc7726293d49af6b84b53eeb8839c5cdbd3710a41def0b8ce98fbe959b1259",
+ "base_sha": "2751df02c7cb95cfd55f757d38c695a7089bb8ec",
+ "change_digest": "6f66decc083c45eb4713bf548de8664dff939761c2313a8499e648d46ea9ae24",
  "reviewed_paths": [
   ".github/workflows/ci.yml",
-  "AGENTS.md",
   "CHANGELOG.md",
-  "design/router-container.md",
-  "docs/adr/0218-self-tests-run-in-parallel-each-in-its-own-process-and-temporary-folder.md",
+  "design/routing-algorithm.md",
+  "docs/adr/0219-a-model-failure-opens-the-breaker-of-that-model-on-its-node-not-the-node.md",
   "docs/adr/README.md",
+  "docs/configuration.de.md",
+  "docs/configuration.md",
+  "docs/operations.de.md",
+  "docs/operations.md",
   "docs/security/reviews/current.json",
-  "test/run_selftests.py",
-  "test/selftest_isolation_rotation.py",
-  "test/selftest_memory.py",
-  "test/selftest_run_selftests.py",
-  "test/smoke_container.sh"
+  "docs/troubleshooting.de.md",
+  "docs/troubleshooting.md",
+  "router/config.example.yaml",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/nodes.py",
+  "router/skirnir_router/problems.py",
+  "router/skirnir_router/proxy.py",
+  "router/skirnir_router/request.py",
+  "router/skirnir_router/scheduler.py",
+  "router/skirnir_router/settings.py",
+  "test/run_tests.py",
+  "test/selftest_availability.py",
+  "test/selftest_model_breaker.py",
+  "test/selftest_problems.py"
  ],
  "risk_ids": [
-  "TM-16"
+  "TM-07",
+  "TM-08"
  ],
  "boundaries": [
+  "B1",
+  "B3",
   "B9"
  ],
- "summary": "CI and test tooling only (ADR-0218, proposed); router and agent code unchanged. New test/run_selftests.py (standard library) runs the given files as `<sys.executable> <file>` processes, at most N at a time (os.sched_getaffinity or --jobs), each with TMPDIR/TEMP/TMP set to a fresh mkdtemp folder removed afterwards, and reports per file as it finishes (SELFTEST ok/FAILED with time, a failing file's whole output together), the five slowest and a summary; it refuses unknown options, missing files, a job count that is not 1..9999 and an empty list (exit 2) before running anything. It runs only files named on its command line, adds nothing to the environment but the temporary folder, and starts no shell. ci.yml job python: 137 steps that each only ran `python test/<file>.py` without arguments (alone or joined by &&) became one step with an explicit bash array of the same 141 files (step names kept as comments) passed quoted to the runner; the run block contains no ${{ }} expression, so no event data reaches the shell. Steps with arguments, environment, conditions or PowerShell (lock check, check_neutral with BY/BEFORE, public-changes scan, the two pwsh tests) are unchanged. Compared before/after: every test file the job named is still named, and the container's list (every test/selftest_*.py in ci.yml minus TOOLING) is identical. test/smoke_container.sh --selftests runs the runner inside the image instead of the sh loop, in the same container (uid 10001, --read-only, source mounted read-only, /tmp tmpfs 256m), and takes --jobs N (validated 1..999, refused without --selftests). Its grep now takes every test/selftest_*.py path in ci.yml instead of only `python test/selftest_*.py` lines. Found while measuring: the memory harness (test/selftest_memory.py, used by selftest_interoperability, selftest_memory_backend, selftest_verified_delivery and others) and selftest_isolation_rotation gave their loopback fake Hindsight timeout_s 0.2; with 24 files at a time replies exceeded it and four files failed with unavailable:timeout. They now allow 2.0 s; test_timeout_and_cancellation sets 0.2 on its client itself so the timeout still fires against the 0.5 s fake delay. Traced B9/TM-16: no new action, dependency, permission, secret or network access; the review and security workflows are not touched; the parallel step fails the job when one file fails, like the separate steps did, so no check is weakened. Changes to CI are flagged for the maintainer's explicit review.",
+ "summary": "Router 0.79.0 (ADR-0219, proposed; refines ADR-0012). A failure before the first byte now counts for one of two breakers, chosen from facts the router already has, never from error text: nodes.failure_scope(status) makes an HTTP error status the node's server answered with (5xx except 501; 404 stays 'model missing', 4xx/501 go to the client) the model's, except 502, 503 and 504 (server-wide, RFC 9110), which stay the node's; connection failures, timeouts, tunnel ERR frames (ClientError) and cut streams stay the node's. Node.failed(model, now, reason, scope) counts a MODEL failure in a new ModelBreaker per (node, model) with the node's thresholds and states (closed/open/half_open, one probe = one in-flight request of that model) and returns MODEL; failures of two or more models within window_s without a good answer of the node between them make the node's breaker count each of them once and return NODE. Node.answered(model) closes the node's and the model's breaker and clears that count. CloudTarget keeps one breaker (Breaker.failed/answered, always NODE). proxy: _Relay._fail(outcome, reason, scope) calls target.failed and records the returned scope on the request (Routing.failed_scope); the route loop replaces the node's name in _Acquire.exclude by (node, model) only for MODEL, so the request may take the next tier on the same node; scheduler.excluded(exclude, name, model) reads both forms in candidates_for, probe_breakers, _claimed_load and blockers (cloud targets too, so a pair can never let a failed provider back in). assess judges the node's breaker, then the model's (new code model_failing, Retry-After 30). probe_breakers moves a model's breaker only past the node's breaker. Views: journal event model_breaker (node, model, state, router-made reason), counted in skirnir_events_total without a model label; Node.snapshot model_breakers; problem model_failing (warning, subject = model). Traced B1: no route, auth, role or concrete-model right changes; the fallback still runs through _per_tier and req.tier_blocked, so data class, privacy check and cloud blocks apply to the next tier as before. A request whose model fails may now make one more attempt on the same node; per node normally at most two failed attempts per request (the second model's failure is counted as the node's and leaves the node out; a concurrent good answer on the node can reset that count), and never more than the role's tiers on that node, so attempts stay bounded (TM-08). Traced B3: the status the node's server returns decides the scope; an approved but hostile agent can keep one of its own models out with 500s, which it could already do for the whole node (TM-07, no new capability); scope never widens what a node can reach. Traced B9: reasons are the router's own text (HTTP <status>, connect: <class>), never upstream text; model names come from what the node offers (bounded), as in ram_spill; no new endpoint, configuration key, secret, dependency or CI permission (ci.yml only lists the new self-test). Residual, pre-existing and reduced (not introduced): an authenticated client that can send a request shape a model rejects with 500 can open that model's breaker on a node for open_s after three requests; before this change the same requests opened the whole node's breaker. Telling a request-caused 500 from a model fault would need the error text, which the router does not parse by rule.",
  "findings": [],
  "tests": [
   {
-   "command": "python test/selftest_run_selftests.py",
+   "command": "python test/selftest_model_breaker.py",
    "result": "passed",
-   "evidence": "report lines, a failing file's whole output together before its FAILED line (two failing files in parallel), exit codes 0/1, two files that each wait for the other's mark finish with --jobs 2 (true concurrency without a time limit), a temporary folder per file named by TMPDIR/TEMP/TMP and removed afterwards; rejected cases: --jobs 0, abc, missing value, unknown option, missing file, no file (exit 2, reason named, nothing run)."
+   "evidence": "scope per status (500, 505, 507, 404 model; 502, 503, 504 node); three model failures open the model's breaker, node breaker stays closed, model_breaker event, assess model_failing and the next tier no blocker; two models without a good answer between count for the node once each and open it, the second reported as NODE so the request leaves the node; rejected cases: a good answer between, a failure outside the window, a node failure counted for the node only; request path: 500 -> next tier on the same node in the same request, open model breaker -> next tier at once, role without other tier -> 503 model_failing, 502 and a refused connection leave the node out and open its breaker; half_open probe, probe penalty, probe waits for the node's breaker, good answer closes; snapshot, problem, event counter, reset when the node comes online, cloud provider single breaker."
   },
   {
-   "command": "bash test/smoke_container.sh --engine podman --selftests [--jobs 4] in the Podman machine (healthcheck shim for its unreachable systemd), and main's serial script on the same image",
+   "command": "python test/selftest_availability.py; python test/selftest_problems.py",
    "result": "passed",
-   "evidence": "parallel default (24 CPUs): 118/118 inside the image, 17 s for the tests; --jobs 4: 119/119 (with the new test), 68 s; main's serial loop on the same image: 118/118, 237 s. After the harness change, with a rebuilt image: 119/119 with 24 jobs (18 s) and with --jobs 4 (63 s). --jobs 0, a missing value and --jobs without --selftests are refused."
+   "evidence": "model_failing code with breaker and model blocker, Retry-After and detail; node breaker judged first; (node, model) exclusion gives attempt_failed for that tier only; problem record, severity warning, German and English texts, every catalogue code raised by the scenario."
   },
   {
-   "command": "python test/run_selftests.py <the 141 files of the python job's list> (Windows, Python 3.12, 24 jobs), three runs after the harness change",
+   "command": "python test/run_selftests.py --jobs 16 test/selftest_*.py",
    "result": "passed",
-   "evidence": "141/141 in each of three runs, 45, 45 and 51 s; before the harness change the same list failed in selftest_memory_backend, selftest_interoperability, selftest_verified_delivery and selftest_isolation_rotation with unavailable:timeout, and those four files passed alone."
+   "evidence": "every router self-test passes with the change (134 files, 16 jobs)."
   },
   {
-   "command": "full local run of every workflow command (parallel) and the end-to-end suite",
+   "command": "python test/run_tests.py (end-to-end suite)",
    "result": "passed",
-   "evidence": "149 workflow commands in parallel (12 jobs) in 52 s: only restore_coverage.py and trusted_gate.py fail locally, because they need GitHub's environment variables; the end-to-end suite alongside: 349 PASS, 0 failures."
+   "evidence": "350 PASS, 0 failures: three 500s of a model open its breaker on the fake node while the node's breaker stays closed, model_failing in /admin/problems, the role goes to the next tier, the half_open probe closes it, model_breaker events open/half_open/closed and skirnir_events_total{event=model_breaker}."
+  },
+  {
+   "command": "full local run of every workflow command (parallel) next to the end-to-end suite; ruff; router --check; check_config_example; check_adr_index; check_control_flow",
+   "result": "passed",
+   "evidence": "150 workflow commands in parallel (12 jobs, 43 s): all pass except restore_coverage.py and trusted_gate.py, which need GitHub's environment variables; the end-to-end suite alongside: 350 PASS, 0 failures; all 134 router self-tests again after the last change (16 jobs): 134 passed."
   },
   {
    "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
@@ -59,7 +79,8 @@
   }
  ],
  "limitations": [
-  "The GitHub runners have 4 CPUs; the local runs used 24 CPUs and --jobs 4 on 24 CPUs. Stability on the real runners is shown by the pull request's CI runs, which are repeated before the merge; a time-bounded test that turns flaky there would show in them.",
-  "Run under Podman with a healthcheck shim, not Docker; CI's container job uses Docker."
+  "The OpenAI-compatible node path (_via_openai_node, _cloud_stream) uses the same failure_scope and _fail as the Ollama path; the self-test drives the Ollama path through the whole request, the OpenAI path is covered by code inspection and the shared helpers.",
+  "Not run against a real node; the end-to-end suite uses the fake Ollama node with fail_status 500.",
+  "Residual (pre-existing, reduced): a client-triggered 500 still opens a breaker, now only that model's on the node instead of the node's (TM-08)."
  ]
 }
