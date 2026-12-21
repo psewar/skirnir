@@ -1,5 +1,21 @@
 # Changelog
 
+## Self-tests run in parallel in CI (unreleased; router and agent unchanged)
+
+- CI ran the router's self-tests one after another: inside the image in the `container` job, the longest of the pull
+  request checks, and as one step per file in the `python` job. Both now use the new `test/run_selftests.py`: as many
+  files at a time as the runner or container may use CPUs, each in its own process and temporary folder, one report line
+  per file with its time, and a failing file's whole output kept together (ADR-0218, proposed).
+- `ci.yml`'s job `python` lists its test files in one parallel step (the former step names are comments there); steps
+  with arguments, environment or conditions stay steps. `test/smoke_container.sh --selftests` takes `--jobs N`;
+  `--jobs 1` runs one test at a time, as before.
+- Self-tests must not depend on another test or on running alone: no fixed port, no fixed path outside their temporary
+  folder (AGENTS.md). `python test/run_selftests.py test/selftest_*.py` runs all of them locally the same way.
+- New test `test/selftest_run_selftests.py` (in CI and inside the image).
+- The memory test harness (`test/selftest_memory.py`, used by four more files) and `test/selftest_isolation_rotation.py`
+  gave their fake Hindsight 0.2 s to answer; under parallel load that was too little. They now allow 2 s, and the test
+  that needs the timeout to fire sets its short bound itself.
+
 ## Only the maintainer's commits must carry a no-reply address (unreleased; router and agent unchanged)
 
 - CI no longer refuses a pull request whose commits carry the contributor's own address. `tools/check_neutral.py` takes

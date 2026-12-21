@@ -22,167 +22,160 @@ jobs:
       - run: pip install --require-hashes -r requirements-ci-lock.txt   # hash-locked (ADR-0074)
       - run: ruff check .
       - run: python router/router.py --check router/config.example.yaml --pure
-      - name: The example configuration lists every schema key (ADR-0203)
-        run: python test/selftest_check_config_example.py && python test/check_config_example.py
-      - name: ADR index (docs/adr, ADR-0001)
-        run: python test/check_adr_index.py
-      - name: Explicit control flow (AGENTS.md)
-        run: python test/selftest_control_flow.py && python test/check_control_flow.py
-      - run: python test/selftest_context_check.py
-      - run: python test/selftest_threat_review.py
-      - run: python test/selftest_trusted_gate.py
-      - name: Third-party references are pinned (ADR-0055)
-        run: python test/selftest_pinned_references.py && python test/check_pinned_references.py
-      - name: Decision training data matches its builders and the model (ADR-0077)
-        run: python test/selftest_training_data.py && python test/check_training_data.py
-      - name: Privacy threshold folds (ADR-0078)
-        run: python test/selftest_privacy_threshold.py
-      - run: python test/selftest_log_hygiene.py
-      - run: python test/selftest_log_hygiene_paths.py
-      - run: python test/selftest_client_limits.py
-      - run: python test/selftest_posture.py
-      - name: TLS key exchange prefers hybrid post-quantum groups (ADR-0207..0209)
-        run: python test/selftest_tls_key_exchange.py
-      - run: python test/selftest_process_view.py
-      - run: python test/selftest_init.py
-      - run: python test/selftest_install.py
-      - name: Router container image files (ADR-0116)
-        run: python test/selftest_container_image.py
-      - name: Every image Dependabot updates is built in CI (ADR-0127)
-        run: python test/selftest_service_images.py
+      - name: Self-tests and checks, in parallel (ADR-0218)
+        # Each file runs as its own process with a temporary folder of its own, as many at a time as the
+        # runner has CPUs; one SELFTEST line per file, a failing file's whole output together. The list is
+        # explicit: CI discovers no tests by itself (AGENTS.md).
+        run: |
+          tests=(
+            test/selftest_check_config_example.py         # The example configuration lists every schema key (ADR-0203)
+            test/check_config_example.py
+            test/check_adr_index.py                       # ADR index (docs/adr, ADR-0001)
+            test/selftest_control_flow.py                 # Explicit control flow (AGENTS.md)
+            test/check_control_flow.py
+            test/selftest_context_check.py
+            test/selftest_threat_review.py
+            test/selftest_trusted_gate.py
+            test/selftest_pinned_references.py            # Third-party references are pinned (ADR-0055)
+            test/check_pinned_references.py
+            test/selftest_training_data.py                # Decision training data matches its builders and the model (ADR-0077)
+            test/check_training_data.py
+            test/selftest_privacy_threshold.py            # Privacy threshold folds (ADR-0078)
+            test/selftest_log_hygiene.py
+            test/selftest_log_hygiene_paths.py
+            test/selftest_client_limits.py
+            test/selftest_posture.py
+            test/selftest_tls_key_exchange.py             # TLS key exchange prefers hybrid post-quantum groups (ADR-0207..0209)
+            test/selftest_process_view.py
+            test/selftest_init.py
+            test/selftest_install.py
+            test/selftest_container_image.py              # Router container image files (ADR-0116)
+            test/selftest_service_images.py               # Every image Dependabot updates is built in CI (ADR-0127)
+            test/selftest_privilege_paths.py
+            test/selftest_state_dir.py
+            test/selftest_render_env.py                   # render-env.sh renders further secret keys (ADR-0080)
+            test/selftest_dependency_audit.py             # Dependency audit also runs weekly (ADR-0081)
+            test/selftest_lock_freshness.py               # The weekly lock freshness check (ADR-0144)
+            test/selftest_live_memory_image.py            # The live memory smoke runs only a signed Hindsight image (ADR-0197)
+            test/selftest_sbom.py
+            test/selftest_deletion_lifecycle.py
+            test/selftest_browser.py
+            test/selftest_model_listing.py
+            test/selftest_model_allowlist.py
+            test/selftest_audit_rotation.py
+            test/selftest_hostile_load.py
+            test/selftest_client_cloud_budget.py
+            test/selftest_enrollment_networks.py
+            test/selftest_admin_networks.py
+            test/selftest_proxy_hosting.py
+            test/selftest_iis_package.py
+            test/selftest_heartbeat_plausibility.py
+            test/selftest_report_crosscheck.py
+            test/selftest_agent_revocation.py
+            test/selftest_key_rotation.py
+            test/selftest_update_signature.py             # hybrid Ed25519 + ML-DSA-65 agent-update signature (ADR-0213)
+            test/selftest_english_names.py
+            test/selftest_toolcall_rescue.py
+            test/selftest_availability.py
+            test/selftest_vram_real.py
+            test/selftest_bench_api.py
+            test/selftest_context_sharing.py
+            test/selftest_children_vram.py
+            test/selftest_cpu_node.py
+            test/selftest_ollama_push.py
+            test/selftest_ollama_unmanaged_reason.py
+            test/selftest_ollama_update_spill.py
+            test/selftest_tool_call_ids.py
+            test/selftest_run_selftests.py
+            test/selftest_quality_gate.py
+            test/selftest_game_prewarm.py
+            test/selftest_quiet.py
+            test/selftest_temporary_grants.py
+            test/selftest_ollama_runners.py
+            test/selftest_ollama_offload.py
+            test/selftest_ollama_env.py
+            test/selftest_upstream_profile.py
+            test/selftest_power.py
+            test/selftest_standby_switch.py
+            test/selftest_upstream_window.py
+            test/selftest_server_while_standby.py
+            test/selftest_switch_waits_for_gap.py
+            test/selftest_hold_waits_for_server_start.py
+            test/selftest_upstream_blocked.py
+            test/selftest_cloud_errors.py
+            test/selftest_cloud_transport.py
+            test/selftest_institutional_provider.py
+            test/selftest_config_load.py
+            test/selftest_control_flow_admin.py
+            test/selftest_control_flow_rest.py
+            test/selftest_tunnel_cancel.py
+            test/selftest_protocol.py                     # Router-agent protocol matches its specification (ADR-0107)
+            test/selftest_anthropic_messages.py
+            test/selftest_responses_api.py                # OpenAI Responses API (ADR-0189)
+            test/selftest_keepalive.py
+            test/selftest_max_parallel.py
+            test/selftest_catalog_merge.py
+            test/selftest_sessions.py
+            test/selftest_memory.py
+            test/selftest_isolation_rotation.py
+            test/selftest_cloud_final_payload.py
+            test/selftest_rerank.py
+            test/selftest_context.py
+            test/selftest_interoperability.py
+            test/selftest_memory_review.py
+            test/selftest_memory_skills.py                # Reviewed shared skills (ADR-0198/0199)
+            test/selftest_memory_mcp.py                   # Memory tools through the MCP endpoint (ADR-0188)
+            test/selftest_reliability.py
+            test/selftest_verified_delivery.py
+            test/selftest_memory_backend.py
+            test/selftest_rerank_server.py
+            test/selftest_speech.py                       # Speech services through the router (ADR-0184/0185)
+            test/selftest_speech_hardening.py             # Speech services hardening (TM-17)
+            test/selftest_slowness_signals.py
+            test/selftest_problems.py
+            test/selftest_storage_problems.py
+            test/selftest_openai_node.py
+            test/selftest_openai_node_release.py
+            test/selftest_openai_node_standby.py
+            test/selftest_llama_server.py                 # llama-server in router mode loads and unloads models one by one (ADR-0187)
+            test/selftest_role_options.py
+            test/selftest_role_tiers.py
+            test/selftest_system_append.py
+            test/selftest_cloud_wait_for_load.py
+            test/selftest_fallback_keeps_busy_model.py
+            test/selftest_context_tiers.py
+            test/selftest_node_assessment.py
+            test/selftest_poll_yields_to_push.py
+            test/selftest_poll_node_faults.py
+            test/selftest_poll_answers.py
+            test/selftest_node_proxy_token.py
+            test/selftest_cloud_reasoning.py
+            test/selftest_reasoning_levels.py
+            test/selftest_request_options.py
+            test/selftest_answer_retry.py
+            test/selftest_prefix_affinity.py
+            test/selftest_privacy_check.py
+            test/selftest_request_overhead.py
+            test/selftest_locale_neutral.py
+            test/selftest_ui_client_settings.py
+            test/selftest_shape.py
+            test/selftest_stream_truncation.py
+            test/selftest_wakers.py
+            test/selftest_release_source.py
+            test/selftest_privacy_redactors.py
+            test/integration_live_memory.py
+            # Session store contract on SQLite (ADR-0114), no server needed; the PostgreSQL half runs in sessions-postgres.
+            test/integration_sessions.py
+            test/integration_context.py
+            test/integration_deletion_lifecycle.py
+            test/integration_interoperability.py
+            test/benchmark_context.py
+          )
+          python test/run_selftests.py "${tests[@]}"
       - run: pwsh -NoProfile -File test/selftest_ollama_loopback.ps1
       - run: pwsh -NoProfile -File test/selftest_ollama_protected.ps1
-      - run: python test/selftest_privilege_paths.py
-      - run: python test/selftest_state_dir.py
-      - name: render-env.sh renders further secret keys (ADR-0080)
-        run: python test/selftest_render_env.py
       - name: Python locks are consistent (ADR-0074)
         run: python test/selftest_pydeps.py && python tools/security/lock_requirements.py check
-      - name: Dependency audit also runs weekly (ADR-0081)
-        run: python test/selftest_dependency_audit.py
-      - name: The weekly lock freshness check (ADR-0144)
-        run: python test/selftest_lock_freshness.py
-      - name: The live memory smoke runs only a signed Hindsight image (ADR-0197)
-        run: python test/selftest_live_memory_image.py
-      - run: python test/selftest_sbom.py
-      - run: python test/selftest_deletion_lifecycle.py
-      - run: python test/selftest_browser.py
-      - run: python test/selftest_model_listing.py
-      - run: python test/selftest_model_allowlist.py
-      - run: python test/selftest_audit_rotation.py
-      - run: python test/selftest_hostile_load.py
-      - run: python test/selftest_client_cloud_budget.py
-      - run: python test/selftest_enrollment_networks.py
-      - run: python test/selftest_admin_networks.py
-      - run: python test/selftest_proxy_hosting.py
-      - run: python test/selftest_iis_package.py
-      - run: python test/selftest_heartbeat_plausibility.py
-      - run: python test/selftest_report_crosscheck.py
-      - run: python test/selftest_agent_revocation.py
-      - run: python test/selftest_key_rotation.py
-      - run: python test/selftest_update_signature.py   # hybrid Ed25519 + ML-DSA-65 agent-update signature (ADR-0213)
-      - run: python test/selftest_english_names.py
-      - run: python test/selftest_toolcall_rescue.py
-      - run: python test/selftest_availability.py
-      - run: python test/selftest_vram_real.py
-      - run: python test/selftest_bench_api.py
-      - run: python test/selftest_context_sharing.py
-      - run: python test/selftest_children_vram.py
-      - run: python test/selftest_cpu_node.py
-      - run: python test/selftest_ollama_push.py
-      - run: python test/selftest_ollama_unmanaged_reason.py
-      - run: python test/selftest_ollama_update_spill.py
-      - run: python test/selftest_tool_call_ids.py
-      - run: python test/selftest_quality_gate.py
-      - run: python test/selftest_game_prewarm.py
-      - run: python test/selftest_quiet.py
-      - run: python test/selftest_temporary_grants.py
-      - run: python test/selftest_ollama_runners.py
-      - run: python test/selftest_ollama_offload.py
-      - run: python test/selftest_ollama_env.py
-      - run: python test/selftest_upstream_profile.py
-      - run: python test/selftest_power.py
-      - run: python test/selftest_standby_switch.py
-      - run: python test/selftest_upstream_window.py
-      - run: python test/selftest_server_while_standby.py
-      - run: python test/selftest_switch_waits_for_gap.py
-      - run: python test/selftest_hold_waits_for_server_start.py
-      - run: python test/selftest_upstream_blocked.py
-      - run: python test/selftest_cloud_errors.py
-      - run: python test/selftest_cloud_transport.py
-      - run: python test/selftest_institutional_provider.py
-      - run: python test/selftest_config_load.py
-      - run: python test/selftest_control_flow_admin.py
-      - run: python test/selftest_control_flow_rest.py
-      - run: python test/selftest_tunnel_cancel.py
-      - name: Router-agent protocol matches its specification (ADR-0107)
-        run: python test/selftest_protocol.py
-      - run: python test/selftest_anthropic_messages.py
-      - name: OpenAI Responses API (ADR-0189)
-        run: python test/selftest_responses_api.py
-      - run: python test/selftest_keepalive.py
-      - run: python test/selftest_max_parallel.py
-      - run: python test/selftest_catalog_merge.py
-      - run: python test/selftest_sessions.py
-      - run: python test/selftest_memory.py
-      - run: python test/selftest_isolation_rotation.py
-      - run: python test/selftest_cloud_final_payload.py
-      - run: python test/selftest_rerank.py
-      - run: python test/selftest_context.py
-      - run: python test/selftest_interoperability.py
-      - run: python test/selftest_memory_review.py
-      - name: Reviewed shared skills (ADR-0198/0199)
-        run: python test/selftest_memory_skills.py
-      - name: Memory tools through the MCP endpoint (ADR-0188)
-        run: python test/selftest_memory_mcp.py
-      - run: python test/selftest_reliability.py
-      - run: python test/selftest_verified_delivery.py
-      - run: python test/selftest_memory_backend.py
-      - run: python test/selftest_rerank_server.py
-      - name: Speech services through the router (ADR-0184/0185)
-        run: python test/selftest_speech.py
-      - name: Speech services hardening (TM-17)
-        run: python test/selftest_speech_hardening.py
-      - run: python test/selftest_slowness_signals.py
-      - run: python test/selftest_problems.py
-      - run: python test/selftest_storage_problems.py
-      - run: python test/selftest_openai_node.py
-      - run: python test/selftest_openai_node_release.py
-      - run: python test/selftest_openai_node_standby.py
-      - name: llama-server in router mode loads and unloads models one by one (ADR-0187)
-        run: python test/selftest_llama_server.py
-      - run: python test/selftest_role_options.py
-      - run: python test/selftest_role_tiers.py
-      - run: python test/selftest_system_append.py
-      - run: python test/selftest_cloud_wait_for_load.py
-      - run: python test/selftest_fallback_keeps_busy_model.py
-      - run: python test/selftest_context_tiers.py
-      - run: python test/selftest_node_assessment.py
-      - run: python test/selftest_poll_yields_to_push.py
-      - run: python test/selftest_poll_node_faults.py
-      - run: python test/selftest_poll_answers.py
-      - run: python test/selftest_node_proxy_token.py
-      - run: python test/selftest_cloud_reasoning.py
-      - run: python test/selftest_reasoning_levels.py
-      - run: python test/selftest_request_options.py
-      - run: python test/selftest_answer_retry.py
-      - run: python test/selftest_prefix_affinity.py
-      - run: python test/selftest_privacy_check.py
-      - run: python test/selftest_request_overhead.py
-      - run: python test/selftest_locale_neutral.py
-      - run: python test/selftest_ui_client_settings.py
-      - run: python test/selftest_shape.py
-      - run: python test/selftest_stream_truncation.py
-      - run: python test/selftest_wakers.py
-      - run: python test/selftest_release_source.py
-      - run: python test/selftest_privacy_redactors.py
-      - run: python test/integration_live_memory.py
-      # Session store contract on SQLite (ADR-0114), no server needed; the PostgreSQL half runs in sessions-postgres.
-      - run: python test/integration_sessions.py
-      - run: python test/integration_context.py
-      - run: python test/integration_deletion_lifecycle.py
-      - run: python test/integration_interoperability.py
-      - run: python test/benchmark_context.py
       - name: Personal and site information, generic rules (ADR-0182, ADR-0215)
         env:
           NEUTRAL_SITE_TERMS: "none: CI has no site term list; the maintainer runs the full check locally (ADR-0182)"

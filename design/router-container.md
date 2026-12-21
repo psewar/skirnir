@@ -86,7 +86,9 @@ service, a locally built `skirnir-embed` image). Images from a registry are dige
   (`test/smoke_container_cert.py`), starts the container as `compose.yaml` does and checks the health probe,
   `/api/version` over the published port, uid 10001 without capabilities, a read-only configuration and program folder,
   a writable state folder, the posture report and a log without errors. `--selftests` runs the router's self-tests
-  inside the image, on its Python and packages. It runs on Linux or inside WSL; under Git Bash (MSYS2) or Cygwin, which
+  inside the image, on its Python and packages, in parallel with `test/run_selftests.py`: as many at a time as the
+  container may use CPUs (`--jobs N` sets the number, `--jobs 1` runs one at a time), each in its own process and
+  temporary folder, one report line per test, the self-tests `ci.yml` names except those of repository tooling ([ADR-0218](../docs/adr/0218-self-tests-run-in-parallel-each-in-its-own-process-and-temporary-folder.md)). It runs on Linux or inside WSL; under Git Bash (MSYS2) or Cygwin, which
   rewrite the container paths it passes, it refuses before building anything and names the `wsl` command instead.
 
 ## Not yet

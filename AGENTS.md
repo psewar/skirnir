@@ -46,7 +46,10 @@ A pull request is complete when it contains, as far as they apply:
 
 - **Tests.** A behaviour change comes with a self-test (`test/selftest_<topic>.py`, runs without router and network) or
   new checks in an existing one; a bug fix with a test that fails without the fix. A new self-test file is added to the
-  explicit list in a workflow under `.github/workflows/` (usually `ci.yml`); CI does not discover tests by itself.
+  explicit list in a workflow under `.github/workflows/` (usually the list of the parallel step in `ci.yml`'s job
+  `python`); CI does not discover tests by itself. Self-tests run in parallel, in that job and inside the router image
+  (ADR-0218): a self-test must not depend on another test or on running alone (no fixed port, no fixed path outside its
+  temporary folder, no state another test leaves, no time bound that only holds on an idle machine).
 - **Version.** The router version is `VERSION` in `router/skirnir_router/common.py` (patch for fixes, minor for new
   behaviour or breaking changes while below 1.0). The agent version is set at build time (`agent/build.sh <version>`) and
   recorded in the changelog.
@@ -89,6 +92,7 @@ python tools/security/lock_requirements.py check               # Python locks co
 python test/check_training_data.py                             # decision data = its builders, spelling, model (ADR-0077)
 python test/selftest_control_flow.py && python test/check_control_flow.py   # explicit control flow (below)
 python test/selftest_<topic>.py                                # the self-tests your change touches
+python test/run_selftests.py test/selftest_*.py                # all self-tests in parallel, one line each (ADR-0218)
 python test/run_tests.py       # end-to-end suite, ~3 min; needs the loopback ports 21434/21435 and 210xx free
 python test/check_public_changes.py                            # public-data scan of your added lines
 python tools/check_neutral.py                                  # personal and site information, files + commits (ADR-0182)
@@ -109,7 +113,8 @@ bash test/unit_hardening_check.sh    # router under its real systemd unit: insta
 - A change to `router/skirnir-router.service` runs `bash test/unit_hardening_check.sh` before the pull request (it starts
   the router under the unit in a throwaway systemd container; not in CI, ADR-0138).
 - The router image (`router/Dockerfile`, `router/compose.yaml`) ships the same program files as `router/install.sh`;
-  CI's `container` job builds and starts it and runs the router self-tests inside it. A new program file goes into both.
+  CI's `container` job builds and starts it and runs the router self-tests inside it, in parallel
+  (`test/run_selftests.py`, ADR-0218). A new program file goes into both.
 - The decision service images (`decision-embed/`, `decision-jevlike/`) are built by `.github/workflows/decision-images.yml`
   when a file that goes into them changes, and weekly (ADR-0127); a red run blocks the merge like any failing check.
   A new directory in Dependabot's docker list, or a new file a Dockerfile copies, needs its entry there;
