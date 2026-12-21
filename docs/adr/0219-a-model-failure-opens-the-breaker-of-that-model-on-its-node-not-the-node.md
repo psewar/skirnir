@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-21
 decision-makers: maintainer (asked for a breaker per node and model after one model's failures took a whole node out; proposed by Claude)
 ---
