@@ -2,17 +2,36 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "0a9196b291ba44eed71cdd051f62839610bebc33",
- "change_digest": "f0f6c6f350dd3d311c8a5dd7a9767b3d3edc76ecfc7c8edcb9f5b5a5e1d3c335",
+ "base_sha": "8014c3287c1fdce1718dcfabf845815e4d4924e5",
+ "change_digest": "650b2e2ac09f3a35b28732f2fa0b9c3428b2369e6c183f0e4b10f5c4a0910026",
  "reviewed_paths": [
-  "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "docs/security/reviews/current.json",
+  "monitoring/compose.yaml"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.78.0 / agent 0.46.0 (tag v0.84.0): the changelog row v0.84.0 takes the table's link form, and the row v0.83.0 (router 0.77.0) becomes 'included in v0.84.0, not released on its own', the form the table already uses for v0.82.1. These were the only two unreleased rows. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The changed lines name only the public release URL of this repository.",
+ "risk_ids": [
+  "TM-16"
+ ],
+ "boundaries": [
+  "B9"
+ ],
+ "summary": "Dependabot update of the optional monitoring stack, not the router or the agent: the Prometheus image in monitoring/compose.yaml moves from v3.16.0 to v3.17.0 and stays pinned by digest (ADR-0055). Dependabot's evidence exemption covers only Go requirements and actions (ADR-0050), so this follows the ordinary review path. Supply chain (TM-16, B9): the new digest sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c equals the one Docker Hub reports for prom/prometheus:v3.17.0 (tag active, pushed 2026-12-11; amd64, arm, arm64, ppc64le, riscv64, s390x), so the pin names the official image of that release. Nothing else in the service changes: user 65534, command flags (config file, TSDB path, listen address, lifecycle API), ports, volumes, memory limit, restart policy and health check stay; no new port, volume, flag or environment variable. Release notes of 3.17.0 read: three security fixes (Go 1.26.10, golang.org/x/net, an open redirect in the UI's /graph compatibility redirect, relevant because the UI listens on 9090); the changes concern Kubernetes service discovery, the OTLP delta feature flag, an empty selector in the experimental info() function, relabelling and alert labels named __type__/__unit__; monitoring/prometheus.yml.tmpl, the compose command and the Grafana provisioning use none of these (no feature flag, no OTLP, no Kubernetes SD, no remote write, no metric_relabel_configs, no info()). The new features are behind flags the stack does not set. The branch merges origin/main so the record binds to the current base.",
  "findings": [],
  "tests": [
+  {
+   "command": "Docker Hub registry lookup of prom/prometheus:v3.17.0",
+   "result": "passed",
+   "evidence": "hub.docker.com tag API: digest sha256:a6f2ddb4... equals the pinned digest; tag_status active, pushed 2026-12-11."
+  },
+  {
+   "command": "Prometheus v3.17.0 release notes (GitHub release API)",
+   "result": "passed",
+   "evidence": "published 2026-12-11; security fixes, changes and feature flags read and checked against monitoring/compose.yaml, monitoring/prometheus.yml.tmpl and the Grafana provisioning (grep for info(, __type__, __unit__, otlp, kubernetes_sd, enable-feature, remote_write, metric_relabel: none)."
+  },
+  {
+   "command": "python test/check_pinned_references.py",
+   "result": "passed",
+   "evidence": "run after staging this record."
+  },
   {
    "command": "python test/check_public_changes.py",
    "result": "passed",
@@ -30,6 +49,7 @@
   }
  ],
  "limitations": [
-  "Scope is the first cell of two rows of CHANGELOG.md; nothing else was reviewed for this change. The content of v0.83.0 and v0.84.0 was reviewed in PR 301 and PR 302."
+  "The new Prometheus image was not started here; its behaviour with the rendered prometheus.yml is confirmed only by the next deployment of the monitoring stack.",
+  "The CVE identifiers in the release notes were not looked up individually; the fixes are in components the image ships (Go runtime, x/net, UI)."
  ]
 }
