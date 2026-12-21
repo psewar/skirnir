@@ -502,6 +502,29 @@ async def tts_cases(port):
     voices = [v["name"] for v in tail[0].data["tts"][0]["voices"]]
     check("describe: voices from the node's cached list", voices == ["Voice", "Voice-A"], str(voices))
 
+    # a text pack (ADR-0220): "Fr." does not end the sentence, the engine gets francs, a decimal comma and units in words
+    before = state.CFG.services["tts"]
+    state.CFG.services["tts"] = parse_service("tts", {**TTS, "listen": f"127.0.0.1:{port}",
+                                                      "tts": {"voice": "Voice-A", "text": "ch-de"}})
+    speech.VOICES.by_node.clear()
+    a = node("gpu-a")
+    state.NODES = {"gpu-a": a}
+    c = await Client.connect(port)
+    await c.send("synthesize-start", {"voice": {"name": "Voice-A"}})
+    for part in ("Strom kostet Fr.", " 0.26 pro kWh. Es ist 24.", "6 Grad. "):
+        await c.send("synthesize-chunk", {"text": part})
+    await c.send("synthesize-stop", {})
+    await c.events(until="synthesize-stopped")
+    await c.close()
+    got = [x.kw["json"]["text"] for x in a.tunnel.paths("/v2/generate")]
+    check("TTS text pack ch-de: sentences cut by the pack, numbers rewritten before the engine",
+          got == ["Strom kostet 26 Rappen pro Kilowattstunde.", "Es ist 24,6 Grad."], str(got))
+    ev = await tts_round(port, "Es ist 24.6 Grad hier.")
+    check("TTS text pack ch-de: a whole synthesize is rewritten too",
+          a.tunnel.paths("/v2/generate")[-1].kw["json"]["text"] == "Es ist 24,6 Grad hier.", str(types_of(ev)))
+    state.CFG.services["tts"] = before
+    speech.VOICES.by_node.clear()
+
     state.NODES = {"gpu-a": node("gpu-a", hb=False)}
     c = await Client.connect(port)
     await c.send("synthesize", {"text": "Hallo."})
