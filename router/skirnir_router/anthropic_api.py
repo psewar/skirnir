@@ -15,7 +15,7 @@ import time
 from aiohttp import web
 
 from . import context_check, proxy, state, values
-from .common import anthropic_error, anthropic_error_body, log, parse_tool_args, read_json
+from .common import anthropic_error, anthropic_error_body, log, parse_tool_args, read_json, tool_call_ref
 from .outcome import failed
 from .shape import Shape
 
@@ -50,8 +50,9 @@ def image_data(block):
     return None, f"image source type {src.get('type')!r} is not supported by the router (only base64)"
 
 
-def _tool_result(block, names, preserve_tool_ids=False):
-    """tool_result -> one Ollama message with role=tool. The tool name comes from the matching tool_use in the history."""
+def _tool_result(block, names):
+    """tool_result -> one Ollama message with role=tool. The tool name comes from the matching tool_use in the history;
+    `tool_use_id` passes as `tool_call_id` (router 0.78.0, ADR-0217)."""
     content = block.get("content")
     text = text_of(content)
     images = []
@@ -64,9 +65,10 @@ def _tool_result(block, names, preserve_tool_ids=False):
     if block.get("is_error"):
         text = TOOL_ERROR_PREFIX + text
     msg = {"role": "tool", "content": text}
-    if preserve_tool_ids and block.get("tool_use_id"):
-        msg["tool_call_id"] = block["tool_use_id"]
-    name = names.get(block.get("tool_use_id"))
+    ref = tool_call_ref(block.get("tool_use_id"))
+    if ref:
+        msg["tool_call_id"] = ref
+    name = names.get(tool_call_ref(block.get("tool_use_id")))
     if name:
         msg["tool_name"] = name
     if images:
@@ -74,7 +76,7 @@ def _tool_result(block, names, preserve_tool_ids=False):
     return msg, None
 
 
-def messages_to_native(messages, preserve_tool_ids=False):
+def messages_to_native(messages):
     """History Anthropic -> Ollama. Returns (messages, None) or (None, plaintext for 400).
 
     A user turn with tool_result blocks becomes one role=tool message each (in order), followed by its text and images
@@ -108,10 +110,14 @@ def messages_to_native(messages, preserve_tool_ids=False):
                     return None, f"messages.{i}.content.{j}: {err}"
                 images.append(data)
             elif typ == "tool_use" and role == "assistant":
-                names[b.get("id")] = b.get("name") or ""
-                calls.append({"function": {"name": b.get("name") or "", "arguments": parse_tool_args(b.get("input"))}})
+                if tool_call_ref(b.get("id")):
+                    names[b["id"]] = b.get("name") or ""
+                call = {"function": {"name": b.get("name") or "", "arguments": parse_tool_args(b.get("input"))}}
+                if tool_call_ref(b.get("id")):
+                    call["id"] = b["id"]   # the tool_use id, so the tool_result can name its call (ADR-0217)
+                calls.append(call)
             elif typ == "tool_result" and role == "user":
-                msg, err = _tool_result(b, names, preserve_tool_ids)
+                msg, err = _tool_result(b, names)
                 if err:
                     return None, f"messages.{i}.content.{j}: {err}"
                 tool_msgs.append(msg)
@@ -210,7 +216,7 @@ def to_native(b, think_mode="auto"):
         return None, "messages is required"
     if b.get("max_tokens") is not None and not isinstance(b["max_tokens"], int):
         return None, "max_tokens must be an integer"
-    msgs, err = messages_to_native(b["messages"], preserve_tool_ids=isinstance(b.get("routing"), dict) and bool(b["routing"].get("session")))
+    msgs, err = messages_to_native(b["messages"])
     if err:
         return None, err
     tools = tools_to_native(b.get("tools"))

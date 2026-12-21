@@ -24,6 +24,7 @@ Ollama request (Chat, Generate, Embed; Tools, Images, format, Stream) to the pro
 Ollama format - then the same paths apply as for local nodes (Shapes for /v1, Routing-Info, Metrics, Usage).
 """
 
+import hashlib
 import json
 import re
 import time
@@ -283,7 +284,8 @@ def _class_block_reason(t, req):
 def _texts(body):
     """Every text of the request a provider would receive, for the credential scan: message contents as a string or as
     the text of content parts (the native chat path hands a list to OpenAI-style providers unchanged), the arguments of
-    tool calls in the history (an object as its JSON text), prompt, system and embedding input."""
+    tool calls in the history (an object as its JSON text), the IDs of tool calls and results (a client's IDs reach the
+    provider since router 0.78.0, ADR-0217), prompt, system and embedding input."""
     out = []
     for m in body.get("messages") or []:
         if not isinstance(m, dict):
@@ -293,8 +295,12 @@ def _texts(body):
             out.append(content)
         elif isinstance(content, list):
             out += [p["text"] for p in content if isinstance(p, dict) and isinstance(p.get("text"), str)]
+        if isinstance(m.get("tool_call_id"), str):
+            out.append(m["tool_call_id"])
         calls = m.get("tool_calls")
         for call in calls if isinstance(calls, list) else []:
+            if isinstance(call, dict) and isinstance(call.get("id"), str):
+                out.append(call["id"])
             fn = call.get("function") if isinstance(call, dict) else None
             args = fn.get("arguments") if isinstance(fn, dict) else None
             if isinstance(args, str):
@@ -415,7 +421,7 @@ def _model_id(model):
     return e.get("provider_model") or model.split(":", 1)[1] if ":" in model else model
 
 
-def _oa_messages(body, path):
+def _oa_messages(body, path, local_server=False):
     msgs = []
     if path == "/api/generate":
         if body.get("system"):
@@ -426,12 +432,14 @@ def _oa_messages(body, path):
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img}} for img in body["images"]]
         msgs.append(u)
         return msgs
-    call_ids = []
+    pairs = _CallPairs(body.get("messages"), "call", keep_any=local_server)
     for m in body.get("messages") or []:
         if not isinstance(m, dict):
             continue
         role = m.get("role", "user")
         o = {"role": role}
+        if role == "assistant":
+            pairs.start_turn()
         content = m.get("content") or ""
         if m.get("images"):
             o["content"] = [{"type": "text", "text": content}] + [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img}} for img in m["images"]]
@@ -439,23 +447,86 @@ def _oa_messages(body, path):
             o["content"] = content
         if role == "assistant" and m.get("tool_calls"):
             tcs = []
-            for _i, tc in enumerate(m["tool_calls"]):
-                fn = (tc or {}).get("function") or {}
-                cid = tc.get("id") or f"call_{len(call_ids) + 1}"
-                call_ids.append(cid)
+            for tc in m["tool_calls"] if isinstance(m["tool_calls"], list) else []:
+                tc = tc if isinstance(tc, dict) else {}
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                cid = pairs.call(tc.get("id"))
                 args = fn.get("arguments", {})
                 tcs.append({"id": cid, "type": "function", "function": {"name": fn.get("name", ""), "arguments": args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)}})
             o["tool_calls"] = tcs
             if not content:
                 o["content"] = None
         if role == "tool":
-            o["tool_call_id"] = m.get("tool_call_id") or (call_ids.pop(0) if call_ids else "call_1")
+            o["tool_call_id"] = pairs.result(m.get("tool_call_id"))
         msgs.append(o)
     return msgs
 
 
+# Letters, digits, _ and - (the pattern the Anthropic API requires of tool_use ids), at most 40 characters. The IDs
+# that the router, Ollama and the cloud APIs issue fit it.
+TARGET_CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
+
+
+class _CallPairs:
+    """The tool call IDs of a native history as an OpenAI- or Anthropic-API target receives them (router 0.78.0,
+    ADR-0217). Since then the client APIs keep the client's IDs, so they reach this point also without a managed session.
+
+    A call keeps the client's ID when the target takes it: any text for an OpenAI-compatible server (`keep_any`; its
+    template may render the ID), TARGET_CALL_ID for a cloud provider, else an ID derived from it (the same for the call
+    and its result, and in the next turn). A call without an ID, or with an ID already used in the same turn, gets a new
+    one that no ID of the request uses. A result names the open call of the last assistant turn with its ID; without an
+    ID, or with an ID where the open calls carry none, the first open call that has no ID, else the first open call."""
+
+    def __init__(self, messages, prefix, keep_any=False):
+        self.prefix, self.keep_any = prefix, keep_any
+        self.open, self.turn = [], set()   # open: [client ID or None, target ID] of calls not answered yet
+        self.taken = set()
+        for m in messages if isinstance(messages, list) else []:
+            calls = m.get("tool_calls") if isinstance(m, dict) else None
+            refs = [m.get("tool_call_id")] if isinstance(m, dict) else []
+            refs += [c.get("id") for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+            self.taken.update(t for t in map(self.target, refs) if t)
+
+    def target(self, ref):
+        """The ID the target receives for a client's ID, or None without one."""
+        if not isinstance(ref, str) or not ref:
+            return None
+        if self.keep_any or TARGET_CALL_ID.fullmatch(ref):
+            return ref
+        # surrogatepass: JSON may carry a lone surrogate, which strict UTF-8 cannot encode
+        return f"{self.prefix}_{hashlib.sha256(ref.encode('utf-8', 'surrogatepass')).hexdigest()[:24]}"
+
+    def _fresh(self):
+        n = 1
+        while f"{self.prefix}_{n}" in self.taken:
+            n += 1
+        self.taken.add(f"{self.prefix}_{n}")
+        return f"{self.prefix}_{n}"
+
+    def start_turn(self):
+        self.open, self.turn = [], set()
+
+    def call(self, ref):
+        target = self.target(ref)
+        if target is None or target in self.turn:
+            target = self._fresh()
+        self.turn.add(target)
+        self.open.append([ref if isinstance(ref, str) and ref else None, target])
+        return target
+
+    def result(self, ref):
+        ref = ref if isinstance(ref, str) and ref else None
+        at = next((i for i, (r, _) in enumerate(self.open) if ref is not None and r == ref), None)
+        if at is None and (ref is None or not any(r for r, _ in self.open)):
+            bare = [i for i, (r, _) in enumerate(self.open) if r is None]
+            at = (bare or [0])[0] if self.open else None
+        if at is not None:
+            return self.open.pop(at)[1]
+        return self.target(ref) or f"{self.prefix}_1"   # a result of no open call keeps its ID, as before
+
+
 def _oa_body(body, path, model, model_id, stream, local_server=False):
-    oa = {"model": model_id, "messages": _oa_messages(body, path), "stream": stream}
+    oa = {"model": model_id, "messages": _oa_messages(body, path, local_server), "stream": stream}
     if body.get("tools"):
         oa["tools"] = body["tools"]
     fmt = body.get("format")
@@ -543,16 +614,18 @@ def _an_body(body, path, model_id, stream):
         parts += [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": img}} for img in body.get("images") or []]
         msgs.append({"role": "user", "content": parts})
     else:
-        pending_ids = []
+        pairs = _CallPairs(body.get("messages"), "toolu")
         for m in body.get("messages") or []:
             if not isinstance(m, dict):
                 continue
             role, content = m.get("role", "user"), m.get("content") or ""
+            if role == "assistant":
+                pairs.start_turn()
             if role == "system":
                 system.append(content)
                 continue
             if role == "tool":
-                cid = m.get("tool_call_id") or (pending_ids.pop(0) if pending_ids else "toolu_1")
+                cid = pairs.result(m.get("tool_call_id"))
                 msgs.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "content": content}]})
                 continue
             parts = []
@@ -561,10 +634,11 @@ def _an_body(body, path, model_id, stream):
             for img in m.get("images") or []:
                 parts.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": img}})
             if role == "assistant":
-                for _i, tc in enumerate(m.get("tool_calls") or []):
-                    fn = (tc or {}).get("function") or {}
-                    cid = tc.get("id") or f"toolu_{len(pending_ids) + 1}"
-                    pending_ids.append(cid)
+                calls = m.get("tool_calls")
+                for tc in calls if isinstance(calls, list) else []:
+                    tc = tc if isinstance(tc, dict) else {}
+                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    cid = pairs.call(tc.get("id"))
                     parts.append({"type": "tool_use", "id": cid, "name": fn.get("name", ""), "input": parse_tool_args(fn.get("arguments", {}))})
             if not parts:
                 parts = [{"type": "text", "text": " "}]

@@ -146,14 +146,14 @@ def t_history():
     want = [
         {"role": "user", "content": "Lies a.txt und b.txt"},
         {"role": "assistant", "content": "Ich lese die Dateien.", "tool_calls": [
-            {"function": {"name": "read_file", "arguments": {"path": "a.txt"}}},
-            {"function": {"name": "read_file", "arguments": {"path": "b.txt"}}}]},
-        {"role": "tool", "content": "Inhalt A", "tool_name": "read_file"},
-        {"role": "tool", "content": "Error: nicht gefunden", "tool_name": "read_file"},
+            {"id": "toolu_1", "function": {"name": "read_file", "arguments": {"path": "a.txt"}}},
+            {"id": "toolu_2", "function": {"name": "read_file", "arguments": {"path": "b.txt"}}}]},
+        {"role": "tool", "content": "Inhalt A", "tool_name": "read_file", "tool_call_id": "toolu_1"},
+        {"role": "tool", "content": "Error: nicht gefunden", "tool_name": "read_file", "tool_call_id": "toolu_2"},
         {"role": "user", "content": "Und jetzt?"},
         {"role": "assistant", "content": "Fertig."},
     ]
-    check("tool_use/tool_result pairs, id -> tool_name, is_error prefix", out == want, json.dumps(out, ensure_ascii=False))
+    check("tool_use/tool_result pairs, id -> tool_name, the ids pass (ADR-0217), is_error prefix", out == want, json.dumps(out, ensure_ascii=False))
     check("thinking/redacted_thinking in history discarded", "Ich lese beide." not in json.dumps(out) and "xyz" not in json.dumps(out))
 
     # Claude Code 2.1.284: role system in the middle of the conversation (text block with cache_control) - the public API does not know this
@@ -166,7 +166,7 @@ def t_history():
 
     out, _ = A.messages_to_native([{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_9", "content": "x"}]}])
     check("tool_result alone -> only the tool message (without empty user message), no tool_name if name is unknown",
-          out == [{"role": "tool", "content": "x"}], out)
+          out == [{"role": "tool", "content": "x", "tool_call_id": "toolu_9"}], out)
 
 
 def t_answer():

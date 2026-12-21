@@ -111,17 +111,18 @@ class TranslationTests(unittest.TestCase):
         self.assertEqual(native["messages"], [
             {"role": "user", "content": "Read a.txt and b.txt"},
             {"role": "assistant", "content": "Reading.", "tool_calls": [
-                {"function": {"name": "read_file", "arguments": {"path": "a.txt"}}},
-                {"function": {"name": "read_file", "arguments": {"path": "b.txt"}}}]},
-            {"role": "tool", "content": "content A", "tool_name": "read_file"},
-            {"role": "tool", "content": "content B", "tool_name": "read_file"},
-            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "c.txt"}}}]},
-            {"role": "tool", "content": "content C", "tool_name": "read_file"}])
+                {"id": "call_a", "function": {"name": "read_file", "arguments": {"path": "a.txt"}}},
+                {"id": "call_b", "function": {"name": "read_file", "arguments": {"path": "b.txt"}}}]},
+            {"role": "tool", "content": "content A", "tool_name": "read_file", "tool_call_id": "call_a"},
+            {"role": "tool", "content": "content B", "tool_name": "read_file", "tool_call_id": "call_b"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "call_c", "function": {"name": "read_file", "arguments": {"path": "c.txt"}}}]},
+            {"role": "tool", "content": "content C", "tool_name": "read_file", "tool_call_id": "call_c"}])
         self.assertEqual(native["tools"], [{"type": "function", "function": {
             "name": "read_file", "description": "Read a file", "parameters": TOOLS[0]["parameters"]}}])
         managed, _ = translated(body(routing={"session": {"id": "x"}}, input=[
             {"type": "function_call_output", "call_id": "call_a", "output": "x"}]))
-        self.assertEqual(managed["messages"][0].get("tool_call_id"), "call_a", "a managed session keeps the call reference")
+        self.assertEqual(managed["messages"][0].get("tool_call_id"), "call_a", "a managed session keeps the call reference too")
         self.assertEqual(managed["routing"], {"session": {"id": "x"}}, "the routing block passes as on the other paths")
 
     def test_images_only_as_data_urls(self):
@@ -522,8 +523,9 @@ class EnabledTests(ApiTests):
         self.assertEqual(r.status, 200, await r.text())
         self.assertEqual((await r.json())["output"][0]["content"][0]["text"], "A says hello.")
         self.assertEqual(CALLS[1][1]["messages"][1:], [
-            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "a.txt"}}}]},
-            {"role": "tool", "content": "hello", "tool_name": "read_file"}])
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": call["call_id"], "function": {"name": "read_file", "arguments": {"path": "a.txt"}}}]},
+            {"role": "tool", "content": "hello", "tool_name": "read_file", "tool_call_id": call["call_id"]}])
 
     async def test_streaming(self):
         ANSWERS.append([part(content="Hal"), part(content="lo"), final()])

@@ -558,7 +558,11 @@ Schranken (`router.cloud`):
 - **Credential-Scan** (`block`): Prompts mit erkennbaren Schlüsseln (`sk-…`, `AKIA…`, `ghp_…`, JWT, `PRIVATE KEY`, `password: …`)
   gehen nicht in die Cloud; lokal laufen sie normal. Er liest jeden Text, den der Anbieter erhielte: Nachrichteninhalte
   (auch als Inhaltsteile), Werkzeugergebnisse, die Argumente von Werkzeugaufrufen im Verlauf, Prompt und System (seit
-  Router 0.42.6; vorher blieben Inhaltsteile und Argumente von Werkzeugaufrufen ungelesen).
+  Router 0.42.6; vorher blieben Inhaltsteile und Argumente von Werkzeugaufrufen ungelesen) und die IDs von
+  Werkzeugaufrufen und -ergebnissen (seit Router 0.78.0, der die IDs des Clients weitergibt; eine ID aus anderen Zeichen
+  als Buchstaben, Ziffern, `_` und `-` oder mit mehr als 40 Zeichen erreicht den Anbieter ersetzt durch eine daraus
+  abgeleitete; Werkzeugergebnisse erreichen die Datenschutzprüfung nur mit dem Namen vom Client oder aus ihrer
+  Aufruf-ID, nie nach der Reihenfolge, [ADR-0217](adr/0217-tool-results-are-named-and-keep-their-call-ids-on-every-path-into-ollama.md)).
 - **Budget** je Anbieter und Monat (`budget_month`), in der Währung der Katalogpreise (`price_per_m`, je Million Tokens);
   erschöpft = Anbieter fällt als Stufe weg, ab `warn_at_percent` ein HA-Problem. Kosten je Anfrage in Usage und Metriken.
   Siehe [Währung](#währung-von-preisen-und-budgets). Ein Client kann zusätzlich eine eigene Monatsgrenze über alle

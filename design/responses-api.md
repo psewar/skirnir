@@ -46,10 +46,11 @@ with `param`); the first problem ends the translation. In order:
      system); content a string or parts `input_text`, `output_text`, `refusal` (joined by a blank line) and
      `input_image` with a base64 data URL in user messages;
    - `function_call`: needs `name` and `call_id`; appended to the `tool_calls` of the assistant message right before
-     it, or starts an empty assistant message; arguments as JSON text become an object (`parse_tool_args`);
+     it, or starts an empty assistant message, with the `call_id` as the call's `id`; arguments as JSON text become an
+     object (`parse_tool_args`);
    - `function_call_output`: a `tool` message whose `tool_name` comes from the call with the same `call_id`; content a
-     string or parts, images allowed; with a managed session (`routing.session`) the `call_id` is kept as
-     `tool_call_id`;
+     string or parts, images allowed; the `call_id` is kept as `tool_call_id`, since router 0.78.0 also without a
+     managed session ([ADR-0217](../docs/adr/0217-tool-results-are-named-and-keep-their-call-ids-on-every-path-into-ollama.md));
    - `reasoning`: skipped;
    - `item_reference` and every other type -> `unsupported_input_item`.
 6. `tools`: each of `type: function` with a name, an optional schema object and description -> native function;

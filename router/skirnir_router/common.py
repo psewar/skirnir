@@ -11,7 +11,7 @@ from aiohttp import web
 
 from .outcome import Problem
 
-VERSION = "0.77.0"
+VERSION = "0.78.0"
 GIB = 2 ** 30
 AUDIT_LOG_KEEP_DEFAULT = 5   # rotated audit log generations kept when client_auth.audit_log_max_mib is set (ADR-0132)
 log = logging.getLogger("router")
@@ -111,6 +111,56 @@ def basic_credentials(value):
         return None
     user, _, password = base64.b64decode(value).decode("utf-8", errors="replace").partition(":")
     return user, password
+
+
+def tool_call_ref(value):
+    """A tool call's ID as the client sent it, if it can serve as one: a nonempty string. Anything else is left out
+    rather than passed on, because Ollama decodes the field as text and would refuse the whole request. The client
+    APIs keep these IDs on the native messages (router 0.78.0, ADR-0217)."""
+    return value if isinstance(value, str) and value else None
+
+
+def name_tool_results(messages, by_position=True):
+    """Ollama chat messages with every tool result named, for templates that refuse a tool message with neither a tool
+    name nor a call ID (router 0.78.0, ADR-0217).
+
+    A role=tool message without `tool_name` takes the name of the call it answers in the assistant turn before it: the
+    call with the same `tool_call_id`, or, with `by_position` and where the calls carry no IDs to compare, the first call
+    not answered yet that has no ID (else the first one; a named result answers the first open call of its name). A
+    result whose ID matches none of the calls that carry IDs is left as it is. Without `by_position` only an ID names a
+    result: the client APIs name that way before the privacy check, and position is used only in the body for an Ollama
+    node (proxy._backend_body). Messages that need no change come back as they are; a named result is a copy. Anything
+    but a list is returned as is."""
+    if not isinstance(messages, list):
+        return messages
+    out, open_calls = [], []   # open_calls: [ID or None, name] of the last assistant turn's calls not answered yet
+    for m in messages:
+        if isinstance(m, dict) and m.get("role") == "assistant":
+            calls = m.get("tool_calls")
+            open_calls = []
+            for c in calls if isinstance(calls, list) else []:
+                fn = c.get("function") if isinstance(c, dict) else None
+                name = fn.get("name") if isinstance(fn, dict) else None
+                open_calls.append([tool_call_ref(c.get("id")) if isinstance(c, dict) else None,
+                                   name if isinstance(name, str) else ""])
+        if not (isinstance(m, dict) and m.get("role") == "tool" and open_calls):
+            out.append(m)
+            continue
+        ref, own = tool_call_ref(m.get("tool_call_id")), m.get("tool_name")
+        ids = [cid for cid, _ in open_calls]
+        if ref is not None and ref in ids:
+            at = ids.index(ref)
+        elif (ref is not None and any(ids)) or not by_position:
+            at = None   # the calls carry IDs and none is this one, or naming by position is not wanted: no guess
+        else:
+            same = [i for i, (_, name) in enumerate(open_calls) if own and name == own]
+            bare = [i for i, cid in enumerate(ids) if cid is None]
+            at = (same or bare or [0])[0]
+        answered = open_calls.pop(at) if at is not None else None
+        if answered and answered[1] and not own:
+            m = {**m, "tool_name": answered[1]}
+        out.append(m)
+    return out
 
 
 def parse_tool_args(args):
