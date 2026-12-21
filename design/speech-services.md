@@ -2,7 +2,8 @@
 
 > Decisions (why): [ADR-0184](../docs/adr/0184-nodes-offer-services-the-router-chooses-a-node-per-service.md) (services on
 > nodes, node choice, availability), [ADR-0185](../docs/adr/0185-the-router-speaks-wyoming-and-fails-over-between-nodes.md)
-> (Wyoming in the router, failover)
+> (Wyoming in the router, failover),
+> [ADR-0220](../docs/adr/0220-text-packs-rewrite-numbers-units-and-amounts-before-speech-synthesis.md) (text packs)
 
 The router can offer speech-to-text (STT) and text-to-speech (TTS) to Home Assistant over the Wyoming protocol, served by
 engines that run as agent children on the nodes. The client configures one address per service; the router chooses the
@@ -81,6 +82,7 @@ router:
         sentence: stream             # stream (default) | hold
         hedge_after_ms: 0            # 0 = off
         max_chars: 2000
+        text: off                    # off (default) | de | ch-de: text pack, see "Text packs" below
     stt:
       kind: stt
       engine: skirnir-stt
@@ -129,6 +131,29 @@ Per sentence:
 
 When no node with the same `compat` is left, the session ends with `audio-stop` after the last complete sentence and the
 connection closes.
+
+### Text packs
+
+A TTS engine reads numbers by the conventions of its language, but a model writes them as it learned them. A German engine
+takes a point between digits for a thousands or date separator, so "24.6 Grad" is read as a date, a unit like `kWh` after
+a number becomes a guessed word, and "Fr. 0.26" is cut into two sentences after the abbreviation. `tts.text` chooses a pack
+(`router/skirnir_router/speech_text.py`, ADR-0220) that the router applies before the engine:
+
+* **Sentence ends** (the pack's splitter replaces the one above): a point after an abbreviation (`Fr.`, `ca.`, `z. B.`,
+  a single lower-case letter, ...), a point followed by a lower-case word, and "<day>. <month name>" do not end a
+  sentence; an end with nothing after it yet is not cut while chunks still arrive. Merging two sentences by mistake only
+  makes one request longer; cutting one by mistake changes how it is read.
+* **`de`**, per sentence: thousands apostrophes removed (`12'480` -> `12480`); a decimal point becomes a decimal comma
+  when a unit or measure follows, or when nothing marks the number as something else: it stays for a date (`24.6.`,
+  `am 24.6.`, `24.6.2026`), a time (`7.30 Uhr`, `um 12.15`), a German thousands group (`5.328`, but `0.125` is a decimal)
+  and anything glued to a word or another point (versions, addresses); units after a number are written out
+  (`kWh` -> `Kilowattstunden`, singular after 1), and after `pro` (`pro kWh` -> `pro Kilowattstunde`). `°C`, `%` and
+  `Grad` stay: the engine reads them once the comma is right.
+* **`ch-de`**: `de` plus Swiss franc amounts: `Fr. 12.50`, `CHF 12.50` and `12.50 Franken` -> `12 Franken 50`,
+  `Fr. 0.26` -> `26 Rappen`, `Fr. 12.–` and `CHF 12.00` -> `12 Franken`.
+
+`off` (the default) leaves text and splitting as above. A pack changes only what the engine is sent; `max_chars` counts
+the client's text. `test/selftest_speech_text.py` holds the sentences each pack must change and must leave alone.
 
 ## describe
 

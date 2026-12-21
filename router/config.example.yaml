@@ -111,6 +111,7 @@ router:
   #       sentence: stream      # stream: audio as it comes (a failed node's sentence repeats); hold: whole sentences
   #       hedge_after_ms: 0     # >0: also ask the next node when the first audio is this late (costs GPU time)
   #       max_chars: 2000
+  #       # text: off           # off | de | ch-de: rewrite numbers, units and amounts before the engine (ADR-0220)
   #   stt:
   #     kind: stt
   #     engine: skirnir-stt

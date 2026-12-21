@@ -157,7 +157,10 @@ zweiten Knoten mitfragen, wenn der erste langsam ist (`tts.hedge_after_ms`). Kan
 Router die Verbindung sofort, und die Home-Assistant-Entität „<Name> verfügbar“ ist AUS, sodass der Ausweichweg des
 Clients sofort greift. Jeder Listener nimmt nur die Netze aus `allow` an und begrenzt jede Größe, auch die Zeit, die ein Client zum Lesen
 braucht; Wyoming hat weder Authentifizierung noch TLS, darum meldet der Lagebericht einen Listener auf einer
-Netzadresse und ein `allow`, das weiter als ein /24 reicht (`speech_listener_on_network`, `speech_allow_broad`). Engines: `skirnir-stt`
+Netzadresse und ein `allow`, das weiter als ein /24 reicht (`speech_listener_on_network`, `speech_allow_broad`).
+`tts.text` (Vorgabe `off`, dazu `de` und `ch-de`) schreibt Zahlen, Einheiten und Frankenbeträge um, bevor die Engine sie
+bekommt. So liest eine deutsche Engine einen Dezimalpunkt nicht als Datum, und Abkürzungen wie `Fr.` beenden keinen Satz
+(ADR-0220). Engines: `skirnir-stt`
 (ein kleiner HTTP-Vertrag, den der STT-Dienst eines Knotens umsetzt) und `zonos3`. Siehe
 [Konfiguration, Engines und Ausweichen (Englisch)](../design/speech-services.md).
 

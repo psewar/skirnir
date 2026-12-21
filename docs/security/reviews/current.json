@@ -2,26 +2,64 @@
  "schema_version": 1,
  "status": "completed",
  "reviewer": "Claude Code (Opus 5.5) repository security review",
- "base_sha": "681170182cf2ea895192b78d27b9089f11f2b83c",
- "change_digest": "4acd2fbbe3fdbcff9e5908c382c655805e1680e5074d33d404c27bd9bfe1fab9",
+ "base_sha": "320e6c8df6f2eb70a74972c6ecb3a41736c6edbf",
+ "change_digest": "dbe6abb1cf8c2ae62b60abe66a359e24805d9325936c1b7402fb2af76dba59f1",
  "reviewed_paths": [
+  ".github/workflows/ci.yml",
   "CHANGELOG.md",
-  "docs/security/reviews/current.json"
+  "design/speech-services.md",
+  "docs/adr/0220-text-packs-rewrite-numbers-units-and-amounts-before-speech-synthesis.md",
+  "docs/adr/README.md",
+  "docs/reference.de.md",
+  "docs/reference.md",
+  "docs/security/reviews/current.json",
+  "router/config.example.yaml",
+  "router/skirnir_router/common.py",
+  "router/skirnir_router/services_config.py",
+  "router/skirnir_router/speech.py",
+  "router/skirnir_router/speech_engines.py",
+  "router/skirnir_router/speech_text.py",
+  "test/selftest_speech.py",
+  "test/selftest_speech_text.py"
  ],
- "risk_ids": [],
- "boundaries": [],
- "summary": "Documentation only, release preparation for router 0.79.0 / agent 0.46.0 (tag v0.85.0): the changelog row v0.85.0 takes the table's link form; it was the only unreleased row. No text of a row, no code, configuration, workflow, dependency or review tooling changes, so no trust boundary is touched. The changed line names only the public release URL of this repository.",
+ "risk_ids": [
+  "TM-17"
+ ],
+ "boundaries": [
+  "B9"
+ ],
+ "summary": "Router 0.80.0 (ADR-0220, proposed): new optional key services.<name>.tts.text (off | de | ch-de, default off), validated by services_config._options against the fixed tuple speech_text.PACKS; any other value (other names, empty, None, numbers, wrong case) refuses the configuration (tested). Packs are code in the repository; nothing is loaded from files or the network. speech.TtsSession takes the pack from the service configuration at session start; with off (None) split() is the former SENTENCE_END.split and prepare() returns the sentence unchanged, so existing configurations behave as before (tested). With a pack, split() decides sentence ends (abbreviations, a point before a lower-case word, '<day>. <month>', no cut at the end of the buffer) and prepare() rewrites each sentence just before ZonosSentence sends it: thousands apostrophes, Swiss franc amounts (ch-de), decimal point to comma, units to words. Traced: the text comes only from a Wyoming client already admitted by the allow list (TM-17 controls unchanged: allow list before any read, frame and data bounds, max_chars on the client's text, max_sessions, idle_s); the rewritten text goes only to the engine request body of the session's chosen node, as before; logs and metrics are unchanged and do not contain the text. No new endpoint, key that the web UI can change, file, network access, dependency or permission. Resource use: all rules are regular expressions without nested quantifiers; the look-back of the splitter and of the decimal rule is bounded to 24 characters and look-ahead uses match at a position instead of slicing, so work stays linear in the text (a self-test runs 100,000 characters of points that never end a sentence: 0.05 s). Merging sentences can make one engine request longer than before, but never longer than the client's whole text, which max_chars bounds as before (a text without any sentence end was already one request). Expansion: writing a unit out makes the engine text at most about four times the client's characters (for example '1h' -> '1 Stunde'); bounded by max_chars and the per-sentence timeout_s, and only with a pack the operator chose. ci.yml only gains one test file in the existing parallel list (no new action, permission, secret or event data in a shell).",
  "findings": [],
  "tests": [
   {
-   "command": "python test/check_public_changes.py",
+   "command": "python test/selftest_speech_text.py",
    "result": "passed",
-   "evidence": "run after staging this record."
+   "evidence": "per pack the sentences it must change (decimal point with unit, at sentence end, units, apostrophes, francs and rappen) and must leave alone (dates, times, German thousands groups, addresses, versions, already-correct text), off leaves text and splitting unchanged, the splitter's cases, the bounded-work case, and the configuration: off default, de and ch-de accepted; en, empty, None, 1 and CH-DE refused."
   },
   {
-   "command": "python tools/check_neutral.py",
+   "command": "python test/selftest_speech.py; python test/selftest_speech_hardening.py",
    "result": "passed",
-   "evidence": "files and branch commits, with the private site term lists; run after committing."
+   "evidence": "new: a streaming synthesis with chunks that cut 'Fr.' and '24.' apart and a whole synthesize through a real Wyoming session with ch-de; the fake engine receives the rewritten sentences; all earlier speech and hardening cases unchanged."
+  },
+  {
+   "command": "python test/run_selftests.py test/selftest_*.py (Windows, Python 3.12, 24 jobs)",
+   "result": "passed",
+   "evidence": "135 passed, 0 failed, 39 s."
+  },
+  {
+   "command": "python test/run_tests.py",
+   "result": "passed",
+   "evidence": "end-to-end suite on Windows: 350 PASS, 0 failures."
+  },
+  {
+   "command": "ruff check .; python router/router.py --check router/config.example.yaml --pure; python test/check_config_example.py; python test/check_adr_index.py; python test/selftest_control_flow.py; python test/check_control_flow.py",
+   "result": "passed",
+   "evidence": "all clean; the example configuration names the new key with its default."
+  },
+  {
+   "command": "python test/check_public_changes.py; python tools/check_neutral.py (with the private site-term list)",
+   "result": "passed",
+   "evidence": "run before staging this record and again after committing; the test address was changed to the documentation range 192.0.2.0/24."
   },
   {
    "command": "python tools/security/review.py check --base origin/main --head INDEX",
@@ -30,6 +68,8 @@
   }
  ],
  "limitations": [
-  "Scope is the first cell of one row of CHANGELOG.md; nothing else was reviewed for this change. The content of v0.85.0 was reviewed in PR 305."
+  "The rewrite rules are heuristics for German text; a number whose meaning only context shows (a date written without its final point, a decimal at the end of a sentence after a date word) can be read the other way. The test sentences fix the chosen behaviour; they are not a proof for every text.",
+  "Checked against the engine's real audio only before the change (transcription of test sentences); the comparison after the change needs a rollout with the pack configured.",
+  "The node's engine has no per-request text bound of its own in the router; the rewritten sentence is bounded only by max_chars times the unit expansion and by timeout_s."
  ]
 }

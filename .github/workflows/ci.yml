@@ -132,6 +132,7 @@ jobs:
             test/selftest_rerank_server.py
             test/selftest_speech.py                       # Speech services through the router (ADR-0184/0185)
             test/selftest_speech_hardening.py             # Speech services hardening (TM-17)
+            test/selftest_speech_text.py                  # Text packs for speech synthesis (ADR-0220)
             test/selftest_slowness_signals.py
             test/selftest_problems.py
             test/selftest_storage_problems.py

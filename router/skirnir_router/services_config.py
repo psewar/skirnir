@@ -9,7 +9,7 @@
         busy: keep               # keep: a node with a running game still serves (a free node first); yield: it does not
         listen: 0.0.0.0:10200    # the Wyoming listener for this service
         allow: [192.0.2.10/32]   # client networks; required, an empty list refuses everyone (Wyoming has no authentication)
-        tts: {voice: Voice-A, language: de, sentence: stream, hedge_after_ms: 0, max_chars: 2000}
+        tts: {voice: Voice-A, language: de, sentence: stream, hedge_after_ms: 0, max_chars: 2000, text: off}
 
 Returns the value or a Problem (outcome.py). Strict: unknown keys, kinds and engines refuse the whole configuration, so a
 typo cannot leave a speech service silently open or silently off."""
@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field, fields
 
 from .outcome import failed, invalid
+from .speech_text import PACKS as TEXT_PACKS
 from .values import finite
 
 KINDS = ("stt", "tts")
@@ -43,6 +44,7 @@ class TtsOptions:
     sentence: str = "stream"      # stream: audio as it comes; hold: a sentence's audio only once it is complete (no repeat)
     hedge_after_ms: int = 0       # 0 = off; otherwise also ask the next node when the first audio is this late
     max_chars: int = 2000         # whole text of one synthesis
+    text: str = "off"             # text pack for numbers, units and amounts before synthesis (speech_text.py, ADR-0220)
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,8 @@ def _options(cls, raw, where):
         return invalid(f"{where}.voice is required: the voice a request without one gets")
     if v["sentence"] not in SENTENCE:
         return invalid(f"{where}.sentence must be one of {SENTENCE}")
+    if v["text"] not in TEXT_PACKS:
+        return invalid(f"{where}.text must be one of {TEXT_PACKS}")
     for key, low, high in (("hedge_after_ms", 0, 60000), ("max_chars", 1, 100000)):
         if type(v[key]) is not int or not low <= v[key] <= high:
             return invalid(f"{where}.{key} must be an integer between {low} and {high}")

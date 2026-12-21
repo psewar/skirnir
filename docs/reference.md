@@ -163,6 +163,8 @@ When no node can serve, the router closes the connection at once, and the Home A
 OFF, so the client's fallback starts at once. Each listener accepts only the networks in `allow` and bounds every size, the time a client may take to read included;
 Wyoming has no authentication or TLS, so the posture report names a listener on a network address and an allow list
 wider than a /24 (`speech_listener_on_network`, `speech_allow_broad`).
+`tts.text` (`off` by default, `de`, `ch-de`) rewrites numbers, units and franc amounts before the engine, so a German
+engine does not read a decimal point as a date, and keeps abbreviations like `Fr.` from ending a sentence (ADR-0220).
 Engines: `skirnir-stt` (a small HTTP contract a node's STT service implements) and `zonos3`. See
 [configuration, engines and failover](../design/speech-services.md).
 

@@ -11,21 +11,21 @@ TTS  The text is split into sentences (also while synthesize-chunk events still 
      the sentence goes to the next node, nothing is lost. During a sentence: the next node repeats it from its start
      (tts.sentence: hold sends a sentence only once complete, so nothing repeats). A node whose first audio is later than
      tts.hedge_after_ms: the next node is asked as well, the first to answer wins, the other is cancelled.
+     With tts.text set to a pack (speech_text.py, ADR-0220), the pack decides where a sentence ends and rewrites each
+     sentence's numbers, units and amounts before it goes to the engine.
 
 Refusal: when no node can serve, the connection is closed at once (STT: no transcript, TTS: no audio-start), so the
 client's fallback starts at once; the availability entity is OFF at the same time (services.view)."""
 import asyncio
-import re
 import time
 from collections import deque
 
-from . import metrics, services, state, wyoming
+from . import metrics, services, speech_text, state, wyoming
 from . import speech_engines as engines
 from .common import VERSION, log
 from .outcome import Problem, failed
 from .services_config import LANG_RE, VOICE_RE, ipaddress_or_none
 
-SENTENCE_END = re.compile(r"(?<=[.!?:;])\s+")
 ATTRIBUTION = {"name": "Skirnir", "url": "https://github.com/psewar/skirnir"}
 STT_RATES = (8000, 48000)
 ACTIVE = {}                     # service name -> open client connections (admin state, max_sessions)
@@ -193,6 +193,7 @@ class TtsSession:
         self.node = None                # the session's node: the same voice for every sentence
         self.compat = None
         self.voice = svc.tts.voice
+        self.text_pack = speech_text.pack(svc.tts.text)   # None = text and sentence splitting as before (ADR-0220)
         self.audio_open = False
         self.stream_text = None         # None = no streaming synthesis open, otherwise the text not yet spoken
         self.streamed = False           # a streaming round happened: the late synthesize is the client's compat copy
@@ -230,7 +231,7 @@ class TtsSession:
                 self.why = "text_too_long"
                 return False
             self.stream_text += text
-            parts = SENTENCE_END.split(self.stream_text)
+            parts = speech_text.split(self.stream_text, self.text_pack)
             self.stream_text = parts[-1]
             for sentence in parts[:-1]:
                 if not await self._speak(sentence):
@@ -252,7 +253,7 @@ class TtsSession:
         return False
 
     async def _speak_all(self, text):
-        for sentence in SENTENCE_END.split(text):
+        for sentence in speech_text.split(text, self.text_pack):
             if not await self._speak(sentence):
                 return False
         return True
@@ -287,7 +288,7 @@ class TtsSession:
 
     async def _speak(self, sentence):
         """One sentence, with failover. False when no node could speak it (self.why says why) or the client is gone."""
-        sentence = sentence.strip()
+        sentence = speech_text.prepare(sentence.strip(), self.text_pack)
         if not sentence:
             return True
         tried, last = [], None
