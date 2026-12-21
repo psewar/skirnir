@@ -7,6 +7,7 @@ was marked "free". The router only replied "no node available"; the agent client
 """
 import os
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "router"))
 from skirnir_router import scheduler as S   # noqa: E402
@@ -33,8 +34,9 @@ class FakeNode:
     """Only what scheduler.assess reads. budget_gib like Node.budget_gib: free VRAM + Ollama's own - reserve."""
 
     def __init__(self, name, models, st="free", free=30.0, total=31.8, foreign=0.0, loaded=(), breaker="closed",
-                 draining_until=0.0, busy_reason="", gpu_util=0, game=None, memory=None, mem_pressure=False):
+                 draining_until=0.0, busy_reason="", gpu_util=0, game=None, memory=None, mem_pressure=False, failing=()):
         self.name, self.models, self.state = name, set(models), st
+        self.failing = set(failing)   # ADR-0219: models whose breaker on this node is open
         self.vram_free_gib, self.vram_total_gib, self._foreign = free, total, foreign
         self.loaded = {m: 20.0 for m in loaded}
         self.breaker, self.draining_until, self.busy_reason, self.gpu_util = breaker, draining_until, busy_reason, gpu_util
@@ -45,6 +47,12 @@ class FakeNode:
 
     def breaker_would_allow(self, now):
         return self.breaker == "closed"
+
+    def model_breaker_allows(self, model, now):   # router 0.79.0 (ADR-0219)
+        return model not in self.failing
+
+    def model_breaker(self, model):
+        return SimpleNamespace(breaker="open") if model in self.failing else None
 
     def offers(self, model):   # router 0.15.0: no standby switch on this fake node
         return model in self.models
@@ -146,6 +154,20 @@ add_node(FakeNode("gpu-desktop", ["qwen3.6:35b-a3b"], draining_until=10.0))
 check("agent update running -> node_draining", S.unavailable(NIGHT, None, 0)["code"] == S.NODE_DRAINING)
 add_node(FakeNode("gpu-desktop", ["qwen3.6:35b-a3b"], breaker="open"))
 check("Breaker offen -> node_failing", S.unavailable(NIGHT, None, 0)["code"] == S.NODE_FAILING)
+# ADR-0219: the model's breaker on the node is open - the code names the model, the node's other models stay candidates
+TWO = [NIGHT[0], {"model": "klein:8b", "num_ctx": 8192, "busy_ok": False}]
+add_node(FakeNode("gpu-desktop", ["qwen3.6:35b-a3b", "klein:8b"], failing=["qwen3.6:35b-a3b"]))
+u = S.unavailable(NIGHT, None, 0)
+check("model breaker open -> model_failing with breaker and model, Retry-After", u["code"] == S.MODEL_FAILING
+      and u["blockers"] == [{"tier": 0, "model": "qwen3.6:35b-a3b", "num_ctx": 131072, "node": "gpu-desktop", "code": S.MODEL_FAILING,
+                             "breaker": "open"}] and u["retry_after_s"] == S.RETRY_AFTER_S[S.MODEL_FAILING], str(u))
+check("... the detail names model and node", "qwen3.6:35b-a3b is failing on gpu-desktop" in u["detail"], u["detail"])
+check("... the next tier on the same node is no blocker (not node_failing)",
+      [b["tier"] for b in S.blockers(TWO, None, 0)] == [0] and S.candidates_for(TWO[1], None, 0)[1][0].name == "gpu-desktop",
+      str(S.blockers(TWO, None, 0)))
+add_node(FakeNode("gpu-desktop", ["qwen3.6:35b-a3b"], breaker="open", failing=["qwen3.6:35b-a3b"]))
+check("node breaker and model breaker open -> node_failing (the node's breaker is judged first)",
+      S.unavailable(NIGHT, None, 0)["code"] == S.NODE_FAILING)
 
 # --- no node has the model ---
 add_node(FakeNode("gpu-desktop", ["klein:8b"]))
@@ -155,6 +177,13 @@ check("Model nowhere present -> model_missing", S.unavailable(NIGHT, None, 0)["c
 add_node(FakeNode("gpu-desktop", ["qwen3.6:35b-a3b"], free=30.0))
 u = S.unavailable(NIGHT, None, 0, exclude={"gpu-desktop"})
 check("operable node in tried -> attempt_failed", u["code"] == S.ATTEMPT_FAILED, str(u))
+# ADR-0219: only the model left out after its own failure: that tier is attempt_failed, the node's next tier serves
+add_node(FakeNode("gpu-desktop", ["qwen3.6:35b-a3b", "klein:8b"], free=30.0))
+out = {("gpu-desktop", "qwen3.6:35b-a3b")}
+check("(node, model) in tried -> attempt_failed for that tier only, the next tier on the node is a candidate",
+      [(b["tier"], b["code"]) for b in S.blockers(TWO, None, 0, exclude=out)] == [(0, S.ATTEMPT_FAILED)]
+      and S.candidates_for(TWO[0], None, 0, out)[1] == [] and len(S.candidates_for(TWO[1], None, 0, out)[1]) == 1,
+      str(S.blockers(TWO, None, 0, exclude=out)))
 
 # --- client context smaller than the tier is adopted ---
 add_node(FakeNode("gpu-desktop", ["qwen3.6:35b-a3b"], free=20.4, foreign=5.0))

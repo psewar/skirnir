@@ -154,6 +154,9 @@ class Routing:
         # ids of the tiers left out (the failed one, those before it, those with its model), answer_check: code of the
         # retry's answer if it failed too}
         self.retry = None
+        # ADR-0219: whose failure the last attempt's failure before the first byte was (nodes.NODE or nodes.MODEL, set
+        # by proxy._Relay._fail), None when it did not fail that way; the selection leaves out only what failed
+        self.failed_scope = None
         # ADR-0175: PrefixKey (client, keyed hash of the conversation's start) when the role has prefix affinity on and no
         # session id was sent (prefix_key), else None. The hash is never logged, journalled or sent; the routing block
         # says only affinity: "prefix".

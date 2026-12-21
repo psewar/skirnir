@@ -543,24 +543,33 @@ def main():
         pe = state()["perf"].get("qwen3.6:35b-a3b@big") or {}
         check("Statistics: EWMA tok/s and result counters per Model@Node", (pe.get("ewma") or {}).get("gen_tps") and (pe.get("outcomes") or {}).get("ok", 0) >= 1
               and ri.get("priority") == "normal", str({k: pe.get(k) for k in ("ewma", "outcomes")}))
-        # Circuit Breaker: three backend errors (500 before first byte) -> big OPEN (2 s in test); requests go to small,
-        # although qwen is warm on big; after open_s a probe (half_open) -> success -> closed
+        # Circuit Breaker: three backend errors (500 before first byte) of qwen on big -> qwen's breaker on big OPEN (2 s in
+        # test), big's own breaker stays closed (ADR-0219); requests go to the next tier, although qwen is warm on big;
+        # after open_s a probe (half_open) -> success -> closed
         for _ in range(3):
             st, raw = http(R + "/api/chat", {"model": "qwen3.6:35b-a3b", "messages": msg, "stream": False, "fail_status": 500})
         nb = state()["nodes"]["big"]
-        check("Breaker: after 3 errors big is OPEN, the client received 503", st == 503 and nb.get("breaker") == "open", f"{st} {nb.get('breaker')}")
+        mbq = (nb.get("model_breakers") or {}).get("qwen3.6:35b-a3b") or {}
+        check("Breaker: after 3 errors of qwen its breaker on big is OPEN, big's stays closed, the client received 503",
+              st == 503 and mbq.get("state") == "open" and nb.get("breaker") == "closed", f"{st} {nb.get('breaker')} {nb.get('model_breakers')}")
+        st, raw = http(C + "/admin/problems?lang=en")
+        mf = [p for p in (json.loads(raw).get("problems") or []) if p["code"] == "model_failing"] if st == 200 else []
+        check("/admin/problems: model_failing for qwen on big", [(p["node"], p["subject"]) for p in mf] == [("big", "qwen3.6:35b-a3b")], str(mf))
         st, raw = chat("standard:latest", ctx=4096, stream=False)
         d = route()
-        check("Breaker OPEN: standard@4096 goes to small (granite), although qwen on big is warm", st == 200 and d["node"] == "small", str(d))
+        check("Breaker OPEN: standard@4096 goes to the next tier (granite), although qwen on big is warm",
+              st == 200 and d["model"].startswith("granite"), str(d))
         pe = state()["perf"].get("qwen3.6:35b-a3b@big") or {}
         check("Statistics count the errors", (pe.get("outcomes") or {}).get("error", 0) >= 3, str(pe.get("outcomes")))
         time.sleep(2.2)
         st, raw = chat("standard:latest", ctx=4096, stream=False)
         d = route()
         nb = state()["nodes"]["big"]
-        check("Breaker HALF_OPEN: Probe on big succeeds -> CLOSED, Route back to big/qwen warm", st == 200 and d["node"] == "big" and nb.get("breaker") == "closed", f"{d} {nb.get('breaker')}")
-        ev = [x["state"] for x in state()["decisions"] if x["event"] == "breaker"]
-        check("Breaker events logged (open, half_open, closed)", ev[-3:] == ["open", "half_open", "closed"], str(ev))
+        check("Breaker HALF_OPEN: Probe of qwen on big succeeds -> CLOSED, Route back to big/qwen warm", st == 200 and d["node"] == "big"
+              and d["model"] == "qwen3.6:35b-a3b" and nb.get("model_breakers") == {} and nb.get("breaker") == "closed",
+              f"{d} {nb.get('breaker')} {nb.get('model_breakers')}")
+        ev = [x["state"] for x in state()["decisions"] if x["event"] == "model_breaker" and x.get("model") == "qwen3.6:35b-a3b"]
+        check("Model breaker events logged (open, half_open, closed)", ev[-3:] == ["open", "half_open", "closed"], str(ev))
         # Admission: big max_inflight 1 (Policy). One long request runs (1.5 s); batch and interactive wait;
         # interactive is admitted first. deadline_ms 300 -> 503 instead of waiting. Then Policy back.
         http(C + f"/admin/nodes/{big['fp']}/policy", {"max_inflight": 1})
@@ -608,9 +617,9 @@ def main():
         check("/metrics: 200, Prometheus-Text with requests, nodes, histogram, tokens, events", st == 200
               and 'skirnir_requests_total{' in txt and 'role="standard"' in txt and 'skirnir_node_state{node="big",state="free"} 1' in txt
               and "skirnir_request_duration_seconds_bucket{" in txt and 'skirnir_tokens_total{' in txt and 'kind="completion"' in txt
-              and 'skirnir_events_total{event="breaker",node="big",state="open"} 1' in txt and 'skirnir_node_breaker{node="big",state="closed"} 1' in txt
+              and 'skirnir_events_total{event="model_breaker",node="big",state="open"} 1' in txt and 'skirnir_node_breaker{node="big",state="closed"} 1' in txt
               and 'skirnir_perf_gen_tps{model="qwen3.6:35b-a3b",node="big"}' in txt and 'skirnir_role_ready{role="standard"} 1' in txt,
-              " | ".join(l for l in txt.splitlines() if l.startswith(("skirnir_requests_total", "skirnir_events_total{event=\"breaker")))[:400])
+              " | ".join(l for l in txt.splitlines() if l.startswith(("skirnir_requests_total", "skirnir_events_total{event=\"model_breaker")))[:400])
         st, raw = http(C + "/metrics", auth=False)
         check("/metrics requires Basic Auth like /admin", st == 401, str(st))
         u = json.loads(http(C + "/admin/usage")[1])

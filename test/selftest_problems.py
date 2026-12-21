@@ -80,7 +80,11 @@ def scenario(now):
                  guard_ts=now)
     lying = node("lying-node", hb_ts=now, report_mismatch={"free_vram": {"since": now, "free": 20.0, "loaded": 14.0, "room": 10.0},
                                                            "gpu_idle": {"since": now, "util": 0}})   # ADR-0142
-    state.NODES = {n.name: n for n in (silent, spill, guard, lying)}
+    flaky = node("flaky-node", hb_ts=now)   # ADR-0219: one model's breaker open, one probing, one closed again
+    for model, breaker in (("synth-model:27b", "open"), ("synth-small:4b", "half_open"), ("synth-tiny:1b", "closed")):
+        mb = flaky.model_breakers[model] = nodes.ModelBreaker(flaky, model)
+        mb.breaker, mb.reason = breaker, "HTTP 500"
+    state.NODES = {n.name: n for n in (silent, spill, guard, lying, flaky)}
     state.REG = SimpleNamespace(nodes={
         "a" * 64: {"name": "upd-failed", "state": "approved", "update": {"state": "failed", "message": "checksum mismatch"}},
         "b" * 64: {"name": "upd-stalled", "state": "approved", "update": {"state": "stalled", "message": "no report for 31 min"}},
@@ -141,6 +145,14 @@ GERMAN = {   # the sentences of router 0.34, byte for byte
     ("cloud_budget_warning", None): "Cloud synth-cloud: 85 % des Monatsbudgets (8.50/10.00)",
     ("cloud_budget_exhausted", None): "Cloud synth-spent: Monatsbudget erschoepft (5.25/5.00)",
 }
+check("model_failing (ADR-0219): one record per model whose breaker is not closed, model as subject, warning",
+      sorted((r["node"], r["subject"], r["severity"], r["params"]["breaker"]) for r in by_code.get("model_failing", []))
+      == [("flaky-node", "synth-model:27b", "warning", "open"), ("flaky-node", "synth-small:4b", "warning", "half_open")],
+      str(by_code.get("model_failing")))
+check("... German text names the node, the model, the reason and the breaker",
+      [r["message"] for r in by_code.get("model_failing", []) if r["subject"] == "synth-model:27b"]
+      == ["Knoten flaky-node: synth-model:27b scheitert wiederholt (HTTP 500), sein Breaker ist open; die uebrigen Modelle des "
+          "Knotens bedienen weiter"], str(by_code.get("model_failing")))
 for (code, nd), text in GERMAN.items():
     got = [r["message"] for r in by_code.get(code, []) if r["node"] == nd]
     check(f"{code}: German text as before", got == [text], str(got))

@@ -474,6 +474,8 @@ modes:
   breaker:                  # Circuit Breaker je Knoten: nach `failures` Backend-Fehlern (Verbindung, 5xx vor dem ersten Byte)
     failures: 3             #   binnen window_s ist der Knoten open_s lang kein Kandidat; danach eine Probe (half_open),
     window_s: 60            #   Erfolg = closed, Fehler = wieder open. Ein Neustart des Knotens (offline -> online) setzt zurueck.
+                            #   Dieselben Schwellen gelten je Modell auf einem Knoten (Router 0.79.0, ADR-0219): ein
+                            #   Fehlerstatus des Servers ausser 502/503/504 zaehlt nur fuer das Modell, die anderen bedienen.
     open_s: 30
   agent_update:               # Agent-Update ueber den Router (deploy.py --agent legt Manifest + Binaries ab)
     enabled: true             # Rollout-Schleife fuer Knoten mit Policy auto_update

@@ -121,8 +121,9 @@ G = "Circuit Breaker"
 _e("modes.breaker.failures", "int", "Fehler bis open", "", G, 3, min=1, max=100, label_en="failures until open")
 _e("modes.breaker.window_s", "float", "Fenster s", "Fehler zaehlen innerhalb dieses Fensters", G, 60, min=1, max=86400,
    label_en="Window s", help_en="failures count within this window")
-_e("modes.breaker.open_s", "float", "offen s", "so lange ist der Knoten kein Kandidat, dann eine Probe", G, 30, min=1, max=86400,
-   label_en="open s", help_en="the node is no candidate for this long, then one probe")
+_e("modes.breaker.open_s", "float", "offen s", "so lange ist der Knoten (oder ein Modell auf ihm) kein Kandidat, dann eine Probe",
+   G, 30, min=1, max=86400, label_en="open s",
+   help_en="the node (or one model on it, ADR-0219) is no candidate for this long, then one probe")
 
 G = "GPU-Schutz"
 _e("modes.gpu_guard.enabled", "bool", "Status beachten", "aus = der Router ignoriert den GPU-Schutz-Status aller Knoten (kein Deckel, kein Score-Abzug, kein HA-Problem); der Agent setzt sein Limit trotzdem", G, True,

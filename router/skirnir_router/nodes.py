@@ -73,9 +73,31 @@ def empty_room_gib(node, reserve_for):
     return node.capacity_gib() - node.reserve_gib(reserve_for)
 
 
+# Whose failure a failed attempt is (router 0.79.0, ADR-0219): the node's (connection, timeout, tunnel, a server-wide
+# status, a stream that stops) or the model's (the node's server answered the request with an error status of its own).
+NODE, MODEL = "node", "model"
+# 502, 503 and 504 speak for the whole server: a gateway that could not reach it or a server that is unavailable as a
+# whole (RFC 9110, 15.6.3-15.6.5). Every other error status the server answers with is about the request it got.
+SERVER_WIDE_STATUSES = frozenset({502, 503, 504})
+
+
+def failure_scope(status):
+    """Whose failure an HTTP error status before the first byte is (ADR-0219): the node answered, so it and the way to
+    it work, and the status belongs to the model the request named - except the server-wide ones."""
+    return NODE if status in SERVER_WIDE_STATUSES else MODEL
+
+
 class Breaker:
     """Circuit breaker per target (stage 3): closed -> open after `failures` errors in window -> after open_s half_open with exactly
-    one probe. Shared for Node and CloudTarget (both carry name, inflight, breaker, breaker_fails, breaker_until)."""
+    one probe. Shared for Node and CloudTarget (both carry name, inflight, breaker, breaker_fails, breaker_until) and, since
+    router 0.79.0, ModelBreaker for one model on one node (ADR-0219). breaker_label and breaker_entry name what it guards
+    in the log and the journal."""
+
+    def breaker_label(self):
+        return self.name
+
+    def breaker_entry(self, state_):
+        return {"event": "breaker", "node": self.name, "state": state_}
 
     def breaker_would_allow(self, now):
         """Pure view without state change (HA view, /metrics): is a request allowed now?"""
@@ -92,26 +114,65 @@ class Breaker:
         ranked with its probe penalty as before (ADR-0108)."""
         if self.breaker == "open" and now >= self.breaker_until:
             self.breaker = "half_open"
-            log.info("%s: breaker half_open - one probe", self.name)
-            state.remember({"event": "breaker", "node": self.name, "state": "half_open"})
+            log.info("%s: breaker half_open - one probe", self.breaker_label())
+            state.remember(self.breaker_entry("half_open"))
 
-    def breaker_fail(self, now, why):
+    def breaker_fail(self, now, why, at=None):
+        """Count one failure at `now`, or the failures at the times `at` (Node.failed counts the failures of several
+        models after the fact, ADR-0219). Only failures within window_s of `now` count."""
         cfg = state.CFG.breaker
-        self.breaker_fails = [t for t in self.breaker_fails if now - t <= cfg["window_s"]] + [now]
+        times = [now] if at is None else list(at)
+        self.breaker_fails = sorted(t for t in self.breaker_fails + times if now - t <= cfg["window_s"])
         if self.breaker == "half_open" or len(self.breaker_fails) >= cfg["failures"]:
             self.breaker, self.breaker_until, self.breaker_fails = "open", now + cfg["open_s"], []
-            log.warning("%s: breaker OPEN for %.0fs (%s)", self.name, cfg["open_s"], why)
-            state.remember({"event": "breaker", "node": self.name, "state": "open", "reason": why})
+            log.warning("%s: breaker OPEN for %.0fs (%s)", self.breaker_label(), cfg["open_s"], why)
+            state.remember(dict(self.breaker_entry("open"), reason=why))
 
     def breaker_ok(self):
         if self.breaker != "closed":
             self.breaker = "closed"
-            log.info("%s: breaker closed (probe succeeded)", self.name)
-            state.remember({"event": "breaker", "node": self.name, "state": "closed"})
+            log.info("%s: breaker closed (probe succeeded)", self.breaker_label())
+            state.remember(self.breaker_entry("closed"))
         self.breaker_fails = []
 
     def breaker_reset(self):
         self.breaker, self.breaker_fails, self.breaker_until = "closed", [], 0.0
+
+    def failed(self, model, now, why, scope):
+        """An attempt failed before the first byte (proxy._Relay._fail). Returns whose failure it was counted as, NODE or
+        MODEL, so the request leaves out the same (ADR-0219). A target with one breaker (a cloud provider: its models
+        share the account, the endpoint and the budget) counts every failure as its own; Node overrides this."""
+        self.breaker_fail(now, why)
+        return NODE
+
+    def answered(self, model):
+        """An attempt ended well: the breaker closes."""
+        self.breaker_ok()
+
+
+class ModelBreaker(Breaker):
+    """Circuit breaker of one model on one node (router 0.79.0, ADR-0219), with the node's thresholds (modes.breaker).
+    It counts the failures that belong to the model (failure_scope MODEL); while it is open, the selection leaves this
+    model on this node out and the node's other models keep serving. Its probe in half_open is one request of the model."""
+
+    def __init__(self, node, model):
+        self.node, self.model, self.name = node, model, node.name
+        self.breaker, self.breaker_fails, self.breaker_until = "closed", [], 0.0
+        self.reason = ""   # the last failure's reason as the router names it (e.g. "HTTP 500"), never upstream text
+
+    def breaker_fail(self, now, why, at=None):
+        self.reason = why
+        super().breaker_fail(now, why, at)
+
+    @property
+    def inflight(self):
+        return self.node.inflight_models[self.model]
+
+    def breaker_label(self):
+        return f"{self.name} {self.model}"
+
+    def breaker_entry(self, state_):
+        return {"event": "model_breaker", "node": self.name, "model": self.model, "state": state_}
 
 
 openai_node_serving_ollama = "ollama"   # OLLAMA frame serving (agent tunnel.upstream_fallback); openai_node.SERVING_OLLAMA
@@ -122,6 +183,58 @@ model_load_llama_server = "llama-server"
 
 class Node(Breaker):
     is_cloud = False   # CloudTarget (cloud.py) returns True; Proxy/Ops distinguish by this, no getattr needed
+
+    def failed(self, model, now, why, scope):
+        """An attempt of `model` failed before the first byte (ADR-0219). NODE: the node's breaker counts it, as every
+        failure did before router 0.79.0. MODEL: the model's breaker counts it, the node's other models keep serving.
+        Failures of two or more models within window_s with no answer of the node ending well between them speak against
+        the node, not one model: then the node's breaker counts each of them, once, and the failure is the node's.
+        Returns whose failure it was counted as (NODE or MODEL)."""
+        if scope == NODE:
+            self.breaker_fail(now, why)
+            return NODE
+        mb = self.model_breakers.get(model)
+        if mb is None:
+            mb = self.model_breakers[model] = ModelBreaker(self, model)
+        mb.breaker_fail(now, why)
+        window = state.CFG.breaker["window_s"]
+        self.model_fails = [f for f in self.model_fails if now - f[0] <= window] + [[now, model, False]]
+        models = {f[1] for f in self.model_fails}
+        if len(models) < 2:
+            return MODEL
+        due = [f for f in self.model_fails if not f[2]]
+        for f in due:
+            f[2] = True
+        self.breaker_fail(now, f"{why}; {len(models)} models failing", at=[f[0] for f in due])
+        return NODE
+
+    def answered(self, model):
+        """An attempt of `model` ended well: the node's breaker and the model's close, and the node has answered, so
+        earlier failures of other models no longer add up against it (ADR-0219)."""
+        self.breaker_ok()
+        mb = self.model_breakers.get(model)
+        if mb is not None:
+            mb.breaker_ok()
+        self.model_fails = []
+
+    def breaker_reset(self):
+        """A node coming online again starts without old failures, the node's and its models' (Stage 3; ADR-0219)."""
+        super().breaker_reset()
+        self.model_breakers, self.model_fails = {}, []
+
+    def model_breaker(self, model):
+        """The breaker of `model` on this node (ModelBreaker), or None while the model has not failed here."""
+        return self.model_breakers.get(model)
+
+    def model_breaker_allows(self, model, now):
+        """Pure view: may a request of `model` go to this node as far as the model's breaker goes (ADR-0219)?"""
+        mb = self.model_breakers.get(model)
+        return mb is None or mb.breaker_would_allow(now)
+
+    def model_breakers_view(self, now):
+        """{model: {state, open_s}} of the models whose breaker is not closed (open_s: seconds until the probe)."""
+        return {m: {"state": mb.breaker, "open_s": round(max(0.0, mb.breaker_until - now), 1) if mb.breaker == "open" else None}
+                for m, mb in sorted(self.model_breakers.items()) if mb.breaker != "closed"}
 
     def set_fingerprint(self, hexfp):
         """Adopt TLS fingerprint. False if not a SHA-256 fingerprint (caller reports it)."""
@@ -277,6 +390,10 @@ class Node(Breaker):
         self.breaker = "closed"
         self.breaker_fails = []
         self.breaker_until = 0.0
+        # ADR-0219: a breaker per model that failed here (ModelBreaker), and the model failures since the node's last
+        # answer that ended well, as [time, model, counted for the node] - failures of two models count for the node
+        self.model_breakers = {}
+        self.model_fails = []
         self.max_inflight = int(spec["max_inflight"]) if spec.get("max_inflight") else None
         # Busy thresholds per node (policy in register, 2026-09-11): a 16-GiB card where Ollama holds 8 GiB leaves
         # a game never 6 GiB of "foreign" VRAM - gpu-laptop stayed free while gaming (util 35-40 %, foreign 3.9 GiB) and gemma4 stayed
@@ -741,7 +858,8 @@ class Node(Breaker):
             "heartbeat_age_s": round(now - self.hb_ts, 1) if self.hb_ts else None,
             "wol": self.wol, "waker": self.waker, "tunnel": self.tunnel is not None, "tls": self.tls, "proxy_token": self.proxy_token_state(), "fingerprint": self.fp[:16] if self.fp else None, "baseline_gib": round(self.baseline_gib(), 2), "weight": self.weight, "tls_fingerprint": self.tls_fp[:16] if self.tls_fp else None, "last_wake_age_s": round(now - self.last_wake, 1) if self.last_wake else None,
             "gpu": self.gpu, "sensors": self.sensors, "gpu_guard": self.guard_view(now), "loaded_names_by_digest": sorted(m for m in self.models if self.is_loaded(m)),
-            "breaker": self.breaker, "max_inflight": self.effective_max_inflight(), "draining": now < self.draining_until, "ollama_source": "push" if self.ollama_push_active(now) else "poll",
+            "breaker": self.breaker, "model_breakers": self.model_breakers_view(now),   # 0.79.0 (ADR-0219)
+            "max_inflight": self.effective_max_inflight(), "draining": now < self.draining_until, "ollama_source": "push" if self.ollama_push_active(now) else "poll",
             "game": self.game, "memory": self.memory, "memory_pressure": self.mem_pressure,   # Agent >= 0.17.0
             "ollama_runners": self.runners_known(now),   # Agent >= 0.37.0 (ADR-0148): count 0 = runner memory released
             "game_heavy": self.game_heavy, "game_heavy_why": self.game_heavy_why,             # 0.8.7

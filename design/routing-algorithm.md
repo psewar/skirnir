@@ -214,6 +214,8 @@ assess(node, tier, ctx, now):
     busy and not tier.busy_ok                 -> gpu_busy (busy_reason, game name)
     breaker does not allow (open, or a half-open probe running)
                                               -> node_failing
+    the model's breaker on the node does not allow (ADR-0219)
+                                              -> model_failing (breaker: its state)
     release of the held server (standby serves, the server's model is asked for):
         measurement or benchmark on the node  -> node_measuring (running: the models)
         memory pressure                       -> memory_pressure (node RAM figures)
@@ -238,8 +240,37 @@ fit(need, budget):
 The selection changes no node. Its one former side effect, moving an expired open breaker to `half_open` (one probe)
 with a journal entry, is a separate step, `probe_breakers(tiers, now, exclude, req)`, that the request path
 (`proxy._Acquire`) and a shadow run call right before they select; it reaches the same targets the selection judges
-(tiers the request does not block, targets not excluded, nodes past the state gate). Views (Home Assistant, `/metrics`,
-availability, fallback observation) never call it.
+(tiers the request does not block, targets not excluded, nodes past the state gate; a model's breaker once its node's
+breaker lets requests through). Views (Home Assistant, `/metrics`, availability, fallback observation) never call it.
+
+### Breakers of the node and of its models (router 0.79.0, ADR-0219)
+
+A failure before the first byte counts for one breaker, chosen by facts, never by error text:
+
+```
+_Relay._fail(outcome, reason, scope)          # scope from where the failure happened
+    connection failure, timeout, lost tunnel, cut stream       -> NODE
+    HTTP status the node's server answered with (5xx except 501; 404 = model missing, no breaker case):
+        502, 503, 504 (server-wide, nodes.SERVER_WIDE_STATUSES) -> NODE
+        any other                                               -> MODEL
+    cloud provider                                              -> its one breaker (scope ignored), left out as a whole
+
+Node.failed(model, now, reason, scope) -> whose failure it counted (NODE | MODEL):
+    NODE  -> node.breaker_fail                                  -> NODE   # as before router 0.79.0
+    MODEL -> model_breakers[model].breaker_fail                 # ModelBreaker: same states and modes.breaker thresholds
+             model_fails += (now, model); drop those older than window_s
+             one model in model_fails                           -> MODEL
+             two or more -> node.breaker_fail for each not yet counted (once each)   -> NODE
+Node.answered(model)  (an answer that ended well):
+    node.breaker_ok; model_breakers[model].breaker_ok; model_fails = []   # the node works: earlier failures stay apart
+```
+
+The request remembers what failed: `_Acquire.exclude` holds a node's name once a request went there, replaced by
+`(node, model)` when the attempt failed for its model (`req.failed_scope`, what `Node.failed` returned, is MODEL), so the
+next tier on the same node can answer in the same request; `scheduler.excluded(exclude, node, model)` reads both forms. The node's breaker is
+judged before the model's, so an open node breaker still reads `node_failing`. Journal: `breaker` for the node,
+`model_breaker` (node, model, state, reason) for a model; the node snapshot lists `model_breakers`; the problem
+`model_failing` names node and model while a model's breaker is not closed.
 
 Budgets share helpers: `nodes.empty_room_gib(node, state)` is the empty node minus that state's reserve, the card or,
 on a node without a GPU, its main memory (`budget_gib` without a fresh report, the residency room, the too-large test);
@@ -403,7 +434,7 @@ Ollama node (_complete_stream; the client's stream opens with the node's headers
     cut after the done chunk  -> ignored, the answer stands (chunked terminator lost)
     cut, or body ended without the done chunk -> _stream_cut
 translated backends (_cloud_stream; the client's stream opens with the first chunk):
-    cut before the first chunk -> _fail(error | timeout, "stream <kind>"): breaker counts, next candidate
+    cut before the first chunk -> _fail(error | timeout, "stream <kind>"): the node's breaker counts, next candidate
     cut after it               -> _stream_cut
 
 _stream_cut(cut):
