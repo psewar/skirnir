@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-29
 decision-makers: maintainer (asked for the fix; proposed by Claude)
 ---
