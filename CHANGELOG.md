@@ -1,5 +1,11 @@
 # Changelog
 
+## ADR-0221 accepted (unreleased; router and agent unchanged)
+
+- The maintainer accepted the decision of router 0.80.1: a prewarm skipped under memory pressure is made up for once the
+  pressure is over (ADR-0221). Its status and the ADR index say so; the row of release v0.86.1 keeps the word "proposed"
+  it was released with.
+
 ## ADR-0216 to ADR-0220 accepted (unreleased; router and agent unchanged)
 
 - The maintainer accepted the five decisions of router 0.77.0 to 0.80.0 and of the parallel self-tests: the spill gate
