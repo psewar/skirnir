@@ -298,7 +298,8 @@ roles:
   loaded models keep answering and nothing is unloaded. Reason code `memory_pressure` with `Retry-After` 60 s.
   `skirnir-agent game` prints what the agent detects.
 - **Prewarm.** After coming online and after `busy → free` the router preloads the rank-1 models of the roles, as many as fit
-  into VRAM together. A **residency rule** brings back an evicted rank-1 model once the evictor has not been requested for
+  into VRAM together. A prewarm skipped under memory pressure is made up for once the pressure is over and `prewarm.free_delay_s`
+  has passed, if the node is still free (0.80.1, [ADR-0221](adr/0221-a-prewarm-skipped-under-memory-pressure-is-made-up-for-afterwards.md)). A **residency rule** brings back an evicted rank-1 model once the evictor has not been requested for
   5 min – otherwise "warm first" would stay stuck on the fallback tier forever.
 - **Concrete models** (`qwen3-coder:30b`) remain directly callable (`expose_concrete_models`) and go 1:1 to a node that has
   them; otherwise 404 as with Ollama. A client needs `models: true` for them; without the setting it gets roles only and

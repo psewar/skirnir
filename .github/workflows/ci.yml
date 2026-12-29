@@ -90,6 +90,7 @@ jobs:
             test/selftest_run_selftests.py
             test/selftest_quality_gate.py
             test/selftest_game_prewarm.py
+            test/selftest_prewarm_after_memory_pressure.py   # Skipped prewarm made up for after memory pressure (ADR-0221)
             test/selftest_quiet.py
             test/selftest_temporary_grants.py
             test/selftest_ollama_runners.py

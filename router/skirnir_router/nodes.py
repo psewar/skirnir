@@ -358,7 +358,9 @@ class Node(Breaker):
         # Without GPU requirement in report (Agent < 0.19.0, measurement failed), every game is heavy - as until 0.8.6.
         self.game_heavy = False
         self.game_heavy_why = ""      # Reason as fact for /admin/state and journal
-        self.prewarm_after_game = False   # 0.8.8: Prewarm skipped due to game -> catch up when light/done
+        # Why the last prewarm was skipped, "" = none is owed: "game" (0.8.8) or "memory_pressure" (0.80.1, ADR-0221).
+        # poll.evaluate makes up for it once the reason is gone and the node is still free.
+        self.prewarm_skipped = ""
         # 0.14.0: sleep as a fact from the agent (frame POWER, Agent >= 0.24.0). None = never reported (older agent,
         # Linux, console mode); "asleep" from the suspend notice until the next resume notice or heartbeat.
         self.power = None             # "asleep" | "awake" | None
@@ -683,7 +685,7 @@ class Node(Breaker):
         if self.state != "offline":
             log.warning("node %s -> offline (%s)", self.name, why)
         self.state, self.hot_since, self.calm_since = "offline", None, None
-        self.prewarm_after_game = False   # online plans its own prewarming
+        self.prewarm_skipped = ""   # online plans its own prewarming
         self.loaded, self.loaded_digest, self.loaded_ctx, self.loading, self.ram_spill = {}, {}, {}, {}, {}
         self.ps_memory = {}
         self.model_load_api = ""   # the next agent report says it again (ADR-0187)

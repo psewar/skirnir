@@ -66,33 +66,33 @@ check("... and online prewarming is scheduled", prewarm_planned() == ["online"],
 # 2) Prewarming falls into the game_sustain window: skipped, but noted
 n = add_node(LIGHT, since=1)
 asyncio.run(poll.prewarm(n, 0, "online", since=n.free_at))
-check("Game not yet evaluated (1 s old): prewarming skipped and noted", n.prewarm_after_game is True,
-      str(n.prewarm_after_game))
+check("Game not yet evaluated (1 s old): prewarming skipped and noted", n.prewarm_skipped == "game",
+      repr(n.prewarm_skipped))
 PLANNED.clear()
 poll.evaluate(n, time.time())
-check("... not yet caught up within the window", prewarm_planned() == [] and n.prewarm_after_game is True, str(PLANNED))
+check("... not yet caught up within the window", prewarm_planned() == [] and n.prewarm_skipped == "game", str(PLANNED))
 
 # 3) Window passed, game is light -> retry (once)
 n.game_since = time.time() - SUSTAIN - 1
 PLANNED.clear()
 poll.evaluate(n, time.time())
 check("Game evaluated as light -> prewarming caught up (reason game-light), note deleted",
-      prewarm_planned() == ["game_light"] and n.prewarm_after_game is False and n.state == "free", f"{PLANNED} {n.state}")
+      prewarm_planned() == ["game_light"] and not n.prewarm_skipped and n.state == "free", f"{PLANNED} {n.state}")
 PLANNED.clear()
 poll.evaluate(n, time.time())
 check("... only once", prewarm_planned() == [], str(PLANNED))
 
 # 4) Game requires GPU -> no retry; node becomes busy (busy -> free prewarms later on its own)
 n = add_node(HEAVY, since=SUSTAIN + 1)
-n.prewarm_after_game = True
+n.prewarm_skipped = "game"
 PLANNED.clear()
 poll.evaluate(n, time.time())
 check("heavy game: busy, no catch-up, note deleted", n.state == "busy" and prewarm_planned() == []
-      and n.prewarm_after_game is False, f"{n.state} {PLANNED} {n.prewarm_after_game}")
+      and not n.prewarm_skipped, f"{n.state} {PLANNED} {n.prewarm_skipped!r}")
 
 # 5) Game ended before evaluation -> retry (reason: game-ended)
 n = add_node()
-n.prewarm_after_game = True
+n.prewarm_skipped = "game"
 PLANNED.clear()
 poll.evaluate(n, time.time())
 check("Game ended, node free -> prewarming caught up (game-over)", prewarm_planned() == ["game_ended"], str(PLANNED))
@@ -100,11 +100,11 @@ check("Game ended, node free -> prewarming caught up (game-over)", prewarm_plann
 # 6) Memory pressure holds back the retry (prewarming would pause there anyway). Without a running game: a
 #    light game under memory pressure is treated as heavy since 0.8.7 and makes the node busy - the E2E run checks this.
 n = add_node()
-n.prewarm_after_game, n.mem_pressure = True, True
+n.prewarm_skipped, n.mem_pressure = "game", True
 PLANNED.clear()
 poll.evaluate(n, time.time())
-check("Memory pressure: no catch-up, note remains", prewarm_planned() == [] and n.prewarm_after_game is True,
-      f"{PLANNED} {n.prewarm_after_game} {n.state} {n.game_heavy_why}")
+check("Memory pressure: no catch-up, note remains", prewarm_planned() == [] and n.prewarm_skipped == "game",
+      f"{PLANNED} {n.prewarm_skipped!r} {n.state} {n.game_heavy_why}")
 
 print(f"\n{'ALLE OK' if not FAILS else str(len(FAILS)) + ' FEHLER: ' + ', '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

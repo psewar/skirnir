@@ -606,7 +606,7 @@ function tn(s, vars) {   // like t(), but a placeholder may be a node (e.g. a bo
 const VALUE_DE = {
   off: 'aus', unavailable: 'nicht verfügbar', normal: 'normal', high_load: 'Hochlast', throttled: 'gedrosselt', recovery: 'Erholung',
   deselected: 'abgewählt', start: 'Start', warmup: 'aufwärmen', done: 'fertig', error: 'Fehler',
-  game_light: 'Spiel leicht', game_ended: 'Spiel vorbei', fallback: 'ausweichen', cloud_skipped: 'Cloud übersprungen', no_node: 'kein Knoten',
+  game_light: 'Spiel leicht', game_ended: 'Spiel vorbei', memory_ok: 'Speicher wieder frei', fallback: 'ausweichen', cloud_skipped: 'Cloud übersprungen', no_node: 'kein Knoten',
   free: 'frei', busy: 'belegt', offline: 'offline', disabled: 'deaktiviert', available: 'verfügbar', enabled: 'aktiv', unknown: 'unbekannt',
   foreign_vram: 'fremdes VRAM', gpu_util: 'GPU-Last', game: 'Spiel', memory_pressure: 'Speicherdruck',
 };
