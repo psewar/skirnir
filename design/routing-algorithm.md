@@ -39,6 +39,8 @@ busy -> free   erst wenn beide Bedingungen busy_exit.below_for_s lang nicht erf√
                (Grund game: busy_exit.game_quiet_s nach dem Spielende, falls laenger)
 Speicherdruck  RAM verfuegbar oder Commit frei < memory_pressure.min_free_gib, memory_pressure.polls
                Heartbeats lang: kein Kaltladen, kein Prewarm, nichts entladen (Zustand bleibt free/busy)
+               Ein deshalb ausgelassener Prewarm wird free_delay_s nach dem Ende des Drucks nachgeholt, wenn der
+               Knoten noch free ist (0.80.1, ADR-0221; die Residenz-Regel fragt selbst wieder)
 ```
 Warum `inflight == 0`: Ollama-Last, die der Router selbst erzeugt hat, darf den
 Knoten nicht als "fremd belegt" erscheinen lassen. Fremde Ollama-Nutzung (z. B. direkt

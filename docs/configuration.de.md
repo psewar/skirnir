@@ -309,7 +309,8 @@ roles:
   (8 GiB), steht der Knoten unter Speicherdruck: nichts wird kalt geladen, kein Prewarm; geladene Modelle antworten weiter,
   entladen wird nichts. Grund-Code `memory_pressure` mit `Retry-After` 60 s. `skirnir-agent game` zeigt, was der Agent erkennt.
 - **Prewarm.** Nach dem Online-Gehen und nach `busy → free` lädt der Router die Rang-1-Modelle der Rollen wieder vor, so viele
-  zusammen ins VRAM passen. Eine **Residenz-Regel** holt ein verdrängtes Rang-1-Modell zurück, wenn der Verdränger 5 min nicht
+  zusammen ins VRAM passen. Ein unter Speicherdruck ausgelassener Prewarm wird nachgeholt, sobald der Druck vorbei und
+  `prewarm.free_delay_s` vergangen ist, wenn der Knoten noch frei ist (0.80.1, [ADR-0221](adr/0221-a-prewarm-skipped-under-memory-pressure-is-made-up-for-afterwards.md)). Eine **Residenz-Regel** holt ein verdrängtes Rang-1-Modell zurück, wenn der Verdränger 5 min nicht
   mehr gefragt wurde – sonst bliebe „warm zuerst“ dauerhaft auf der Ausweichstufe hängen.
 - **Konkrete Modelle** (`qwen3-coder:30b`) sind weiter direkt aufrufbar (`expose_concrete_models`) und gehen 1:1 an einen Knoten,
   der sie hat; sonst 404 wie bei Ollama. Ein Client braucht dafür `models: true`; ohne die Einstellung bekommt er nur Rollen,

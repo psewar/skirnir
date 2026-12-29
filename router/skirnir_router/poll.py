@@ -321,7 +321,7 @@ def evaluate(node, now):
             state.mqtt_dirty()
         if node.state == "free":
             node.state = "busy"
-            node.prewarm_after_game = False   # busy -> free prewarms anyway
+            node.prewarm_skipped = ""   # busy -> free prewarms anyway
             node.busy_reason = "game" if game else ("gpu_util" if hot_long else "foreign_vram")
             log.info("node %s -> busy (%s util=%s foreign=%.1fGiB)", node.name, node.busy_reason,
                      node.gpu_util, node.foreign_vram_gib())
@@ -344,11 +344,17 @@ def evaluate(node, now):
     # 0.8.8: retry a prewarm that was blocked by an unassessed game (game_sustain window), as soon as the
     # game is deemed light or finished and the node remains free. Found 2026-10-21: after agent update, came
     # A gaming PC online with a running game, prewarm fell into the window, and the card stayed idle next to the light game.
-    if (node.state == "free" and node.prewarm_after_game and not node.mem_pressure and not game_blocks_prewarm(node, now)):
-        node.prewarm_after_game = False
-        why = "game_light" if node.game_since is not None else "game_ended"
+    # 0.80.1 (ADR-0221): the same for a prewarm skipped under memory pressure. The state stays free when the pressure ends, so
+    # nothing else would plan it. It waits free_delay_s: free memory often dips again right after a game, and a prewarm that
+    # meets new pressure after the delay is skipped and noted again.
+    if node.state == "free" and node.prewarm_skipped and not node.mem_pressure and not game_blocks_prewarm(node, now):
+        if node.prewarm_skipped == "memory_pressure":
+            why, delay = "memory_ok", state.CFG.prewarm_free_delay
+        else:
+            why, delay = "game_light" if node.game_since is not None else "game_ended", 0
+        node.prewarm_skipped = ""
         log.info("node %s: prewarm caught up (%s)", node.name, why)
-        state.spawn(prewarm(node, 0, why, since=node.free_at))
+        state.spawn(prewarm(node, delay, why, since=node.free_at))
 
 
 def game_blocks_prewarm(node, now):
@@ -437,10 +443,13 @@ async def prewarm(node, delay, reason, since=None):
         return
     # A game requiring the GPU or still under evaluation (game_sustain window) blocks prewarming; a light one
     # (0.8.7) does not - otherwise the card would sit idle next to a small game. If it needs the GPU later, it becomes heavy,
-    # the node turns busy, and the large model is evicted. Blocked by a game: evaluate() retrieves it later (prewarm_after_game, 0.8.8).
+    # the node turns busy, and the large model is evicted. Blocked by a game: evaluate() retrieves it later (prewarm_skipped, 0.8.8).
     game_blocks = game_blocks_prewarm(node, time.time())
     if game_blocks:
-        node.prewarm_after_game = True
+        node.prewarm_skipped = "game"
+    elif node.mem_pressure and reason != "residency":
+        # The residency rule asks again by itself every residency_check_s and spares a displacer that is in use again
+        node.prewarm_skipped = "memory_pressure"
     if node.mem_pressure or game_blocks:
         # Agent >= 0.17.0: RAM is tight or a game is reported (e.g., still in game_sustain window) - no loading, as that
         # would further fill memory; only after the game ends and memory pressure subsides (no load-evict ping-pong)
