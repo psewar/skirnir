@@ -9,7 +9,7 @@
 # mounted files. The router runs as its own unprivileged account (uid/gid 10001, like skirnir-router on a host, ADR-0086),
 # reads /etc/skirnir-router (mounted read-only) and writes only /var/lib/skirnir-router (router.state_dir) and
 # /var/log/skirnir-router (client_auth.audit_log); its log goes to stdout.
-FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
